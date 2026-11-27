@@ -76,9 +76,10 @@ Rules that hold for every group:
     - `validate.test.ts`: a passing plan, and a failing plan for each rule;
     - `plan.test.ts`: unparseable then valid gives a plan; invalid twice fails with reasons; a story-call failure is retried; enums hold only the day's keys.
     - _Requirements: 7.1–7.3_
+  - [ ] 6.4 Move `plan.ts` and `validate.ts` off the old types that groups 1 to 4 kept in `legacy-types.ts`, once task 5.2's `--before` run has been run with the old planner. `legacy-types.ts` itself is deleted in 7.6, because `render.ts`, `produce.ts`, `voice.ts` and `daily-job.ts` still use it until then.
 
 - [ ] 7. Voice, render, store and review
-  - [ ] 7.1 `voice.ts`: drop `VOICES` and choose the voice with `speechVoiceFor(profile.speechVoice, speechVoicesFor("generative"))`. Add `@dead-reckoning/application` to `packages/episodes/package.json`.
+  - [ ] 7.1 `voice.ts`: drop `VOICES` and choose the voice with `speechVoiceFor(profile.speechVoice, speechVoicesFor("generative"))`. `@dead-reckoning/application` is already a dependency of `packages/episodes` (group 4), and `assembleDay` already sets each Crew member's `voice` this way.
     - _Requirements: 2.2, 5.1–5.4_
   - [ ] 7.2 `produce.ts` and `render.ts`:
     - the speaker's name comes from the Crew;
@@ -94,7 +95,13 @@ Rules that hold for every group:
     - _Requirements: 3.8_
   - [ ] 7.5 Rewrite the tests that pin two speakers with fixture Crews. Add the no-names test, the voice tests, and a render test with a Thought and a member line.
     - _Requirements: 2.2, 5.2, 7.3_
-  - [ ] 7.6 Open the pull request. It lists each changed test and the requirement that replaces it.
+  - [ ] 7.6 Delete the old path that groups 1 to 4 kept:
+    - `packages/episodes/src/legacy-types.ts`: the old `EpisodeMaterial`, `MaterialItem`, `MaterialKind`, `PreviousEpisode`, `SPEAKERS`, `Speaker`, `BEATS`, `Beat`, `Shot` and `EpisodePlan`;
+    - `packages/episodes/src/legacy-assemble.ts` (`assembleLegacyDay`, `LegacyDayInput`, `LegacyAssembledDay`, `LegacyMediaFetcher`) and its export from `packages/episodes/src/index.ts`;
+    - in `daily-job.ts`, the `assembleLegacyDay` call, the old `EpisodeMaterial` type and `EXPERIENCE_SERIES`, moving the job to `assembleDay` and Day_Material;
+    - `render.ts`, `produce.ts` and `voice.ts` imports from `./legacy-types.js`;
+    - the tests still on the old path: `daily.test.ts` (it tests `assembleLegacyDay`), `episodes.test.ts` and `social/daily-drafts.test.ts` (types from `legacy-types.js`), rewritten with fixture Crews in 7.5.
+  - [ ] 7.7 Open the pull request. It lists each changed test and the requirement that replaces it.
 
 - [ ] 8. Choose the model (by hand: calls models)
   - [ ] 8.1 Run `npm run episode:eval -- --runs 3 --judge <judge>` for each candidate writer: Kimi K3, a Claude model on Bedrock and a Gemini model on Vertex. Save the Scorecard beside the before plans, as `apps/api/scripts/episodes/scorecard.md`, and say which model wins and why.

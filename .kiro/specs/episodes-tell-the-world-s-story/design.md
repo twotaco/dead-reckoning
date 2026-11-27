@@ -16,10 +16,12 @@ Nothing the Mates or the Director are given changes. The Channel worker gains on
 | Piece | Today | After |
 |---|---|---|
 | `packages/postgres/src/episode-repository.ts` `loadDay` | Observations, media, `character_turn`, Mate names, last 3 episodes | Adds Channel_Lines, Thoughts, actions, World_Facts, Memories and Beliefs of the day, the Crew's profiles and voices, members' names, the World's description and Scenario, the Summary_Version at the start of the day, and earlier episodes' Open_Questions and covers. Drops `character_turn`. |
-| `packages/episodes/src/assemble.ts` | Flat items from Observations and old turns | Day_Material grouped by Moment, with exclusions and a budget |
+| `packages/episodes/src/assemble.ts` | Flat items from Observations and old turns | `assembleDay(DayRecords, { dayNumber, fetchMedia, budget? })`: Day_Material grouped by Moment, with exclusions and a budget. Also exports `withinBudget`, `shownMaterial`, `readingsOf` and `DAY_MATERIAL_BUDGET` |
+| `packages/episodes/src/legacy-assemble.ts`, `legacy-types.ts` | — | The old assembler (`assembleLegacyDay`, Observations only) and the old material, plan and shot types, kept for the current planner and the Episode_Eval's `--before` run until groups 6 and 7 delete them |
+| `packages/application/src/short-ids.ts` | Prefixes `m b l r p f` | Adds the `ShortIdPrefix` union with `c t a y e k`, and `ShortIds` is exported from the package. The Channel's keys are unchanged |
 | `packages/episodes/src/plan.ts` | One call, a hard-coded premise and two characters, and no retry on unreadable JSON | Story call and script call, World-driven instructions, schemas built per World, a retry on every failure |
 | `packages/episodes/src/validate.ts` | Visuals, beat order, words ≤ 24, 20 to 60 s | Adds the Requirement 7 checks |
-| `packages/episodes/src/types.ts` | `SPEAKERS = moulder, scullery, none` | Speakers are the Crew's ids, and a shot has a `kind` |
+| `packages/episodes/src/types.ts` | `SPEAKERS = moulder, scullery, none` | Day_Material, Moment, Day_Story, Episode_Plan, Shot, and the stored plan's `StoredShot` and `StoredEpisodePlan`. Speakers are the Crew's keys, and a shot has a `kind` |
 | `packages/episodes/src/voice.ts` | `VOICES` map of two names | `speechVoiceFor` from `@dead-reckoning/application` |
 | `packages/episodes/src/render.ts` | Name from the speaker key, one caption style | Name from the Crew, a Thought style, member text with no voice, and the World's name as the series |
 | `packages/episodes/src/daily-job.ts` | `EXPERIENCE_SERIES` map | The World's name, plus a `--plan-only` run |
@@ -30,25 +32,27 @@ Nothing the Mates or the Director are given changes. The Channel worker gains on
 
 ## Loading the day
 
-Everything runs as the World's character agent with operation `episode_write`, in one read transaction per query group, as `loadDay` does today. The local day is the same `[local midnight, next local midnight)` range.
+Everything runs as the World's character agent with operation `episode_write`, in one read transaction per query group, as `loadDay` does today. The local day is the same `[local midnight, next local midnight)` range, and `DayRecords` gives it as `day: { localDate, from, to }`.
 
 | Rows | Source | Notes |
 |---|---|---|
 | World | `app.environment` | name, description, `director->>'scenario'`, time zone |
-| Crew | `app.mate` | id, `display_name`, `profile` (identity, traits, voice, background, sample lines, `speechVoice`), and its Body's senses and actions from the same query `ChannelRepository.crew` uses |
+| Crew | `app.mate` | every Mate of the World, a paused one too: id, `display_name`, `profile` as stored (identity, traits, voice, background, sample lines, `speechVoice`), and its live Body. The Body is its capabilities that are neither hidden nor removed, with reads and queries only when turned on, each with its registry summary, read with the same registry lookup `ChannelRepository.crew` uses. The rest of that query is not needed |
 | Members | `app.member_profile` | the name each member uses in the World |
 | Channel_Lines | `app.channel_message` | in range: sender kind, Mate id or member id, label, body, `media_ids`, `observation_ids`, `request->>'picture'` |
 | Thoughts | `app.mate_thought` | in range: Mate, `perception_id`, `perception_kind`, `moment_id`, `thought`, `importance`, `spoke`, `channel_message_id` |
-| Actions | `app.action_record` | created in range: Mate, what it asked for, `channel_message_id` (the line that proposed it), `asked_in_message_id`, status, `outcome`, `outcome_reason`, `result_observation_id` |
+| Actions | `app.action_record` | created in range: Mate, `requested_by`, the device and capability, `purpose` (what it asked for), `channel_message_id` (the line that proposed it), `asked_in_message_id`, `approval_status`, `command_status`, `outcome`, `outcome_reason`, `blocked_reason`, `result_observation_id` |
 | Observations and media | as today | with today's filters: hidden or turned-off capabilities and `NOT_HEARD_SQL` |
-| Excluded observation ids | `app.observation` | in range, failing either filter, so their Moments can be dropped |
-| World_Facts | `app.world_fact` | those holding at the end of the day, and those whose `since` falls in the day, with the fact each replaced |
-| Memories | `app.mate.continuity` | active memories with `createdAt` in the day, plus up to 5 per Mate by importance that bear on the day (sharing a cited id with the day) |
-| Beliefs | `app.mate.continuity` | active beliefs, with `formedAt`, `changedAt` and `earlier` where present |
+| Excluded observation ids | `app.observation` | failing either filter, and either in range or referred to by the day's Thoughts (`perception_id`), lines (`observation_ids`), actions (`result_observation_id`), Memories or Beliefs (their sources), so their Moments can be dropped. Only the ids are read |
+| World_Facts | `app.world_fact` | those holding at the end of the day (established before it ended and not retired by then), and those established during the day. `since` is `established_at`, and `before` is the statement of the fact it replaced |
+| Memories | `app.mate.continuity` | active memories with `createdAt` in the day, plus up to 5 per Mate by importance, the newest first on a tie, created before the day ended, that bear on the day (a source cites one of the day's Observations or lines) |
+| Beliefs | `app.mate.continuity` | active beliefs, except one formed after the day, with `formedAt`, `changedAt` and `earlier` where present. A Belief changed today when `changedAt` or `formedAt` falls in the day |
 | Summary at start | `app.world_summary_version` | the latest version saved before local midnight, else `app.world_summary` |
 | Earlier episodes | `app.episode` | last 3 drafts or approved: title, summary, `plan->'openQuestions'`, and the cover capture's stored media id, `object_key` and day number |
 
 Thoughts need the new policy (migration below). The other tables already allow a read in scope under any operation.
+
+The two Observation filters are one SQL fragment, `OBSERVATION_SHOWN_SQL`, used for the day's Observations and for the excluded ids, so the two can never drift apart. The filters themselves are unchanged.
 
 ## Day_Material
 
@@ -59,39 +63,58 @@ type DayMaterial = {
   members: { key: string; memberId: string; name: string }[];
   summaryAtStart: string;
   previousEpisodes: { dayNumber: number; title: string; summary: string; openQuestions: string[]; cover?: Capture }[];
-  facts: { key: string; text: string; since: string; before?: string; changedToday: boolean }[];
-  beliefs: { key: string; mateKey: string; summary: string; disposition: string; changedToday: boolean; before?: string }[];
-  memories: { key: string; mateKey: string; account: string; take: string; keptToday: boolean }[];
+  facts: { key: string; storedId: string; text: string; since: string; before?: string; changedToday: boolean }[];
+  beliefs: { key: string; storedId: string; mateKey: string; summary: string; disposition: string; changedToday: boolean; before?: string }[];
+  memories: { key: string; storedId: string; mateKey: string; account: string; take: string; keptToday: boolean }[];
   moments: Moment[];
   leftOut: { moments: number; reason: string } | null;
+};
+type CrewProfile = { identity: string; traits: string[]; voice: string; background: string; sampleLines: string[] };
+type Capture = {
+  key: string; kind: "still" | "clip" | "reading";
+  storedId: string;                         // the media object's id for a still or clip, the Observation's for a reading
+  observationId: string; at: string; localTime: string; source: string; text: string;
+  mediaPath?: string; reading?: { label: string; value: string; unit?: string };
 };
 type Moment = {
   key: string; startedAt: string; localTime: string;
   began: { kind: "sensed" | "told" | "result"; captureKeys: string[]; lineKey?: string };
-  captures: Capture[];                      // still | clip | reading, with storedId and mediaPath
-  thoughts: { key: string; mateKey: string; text: string; spoke: boolean; importance: number; lineKey?: string }[];
-  lines: { key: string; by: { kind: "mate" | "member" | "director" | "card"; key?: string; label: string };
+  captures: Capture[];
+  thoughts: { key: string; storedId: string; mateKey: string; text: string; spoke: boolean; importance: number; lineKey?: string }[];
+  lines: { key: string; storedId: string; by: { kind: "mate" | "member" | "director" | "card"; key?: string; label: string };
            text: string; pictureNote?: string; captureKeys: string[] }[];
-  actions: { key: string; mateKey: string; asked: string; lineKey?: string; outcome: string; reason?: string; resultCaptureKeys: string[] }[];
+  actions: { key: string; storedId: string; mateKey?: string; asked: string; lineKey?: string; outcome: string; reason?: string;
+             resultCaptureKeys: string[] }[];
 };
 ```
 
-**Keys.** The model sees short keys (`c03`, `t12`, `l07`, `a02`, `f04`, `b01`, `y02`, and a Mate's `m1`), made with `short-ids.ts` as the Channel does. They are shorter than uuids, and they leave no stored id for the model to copy. Every item keeps its stored id beside its key. The saved plan holds both (Requirement 6.5).
+Where the fields come from:
+
+- **Crew.** `body` is the Body as one line of text, `"<alias>. Senses: …. Does: …."`, and is empty when the Mate has none. `voice` is `speechVoiceFor(profile.speechVoice, speechVoicesFor("generative"))`. `CrewProfile` maps `identitySummary`, `personalityTraits`, `voice`, `background` and `sampleLines`. A profile with no `background` gets its `lens`, `recurringConcerns` and `establishedFacts` joined instead, as the Mate page folds them.
+- **Members.** A member who wrote but has no name in the World is named by the line's label.
+- **Memories.** `take` is empty when the Memory has none.
+- **Actions.** `mateKey` is absent for an action the owner asked for directly. `asked` is `purpose`. `outcome` is the stored outcome, or else the approval status, or `no outcome yet` when approved. `reason` is `outcome_reason`, or else `blocked_reason`.
+- **Lines.** A member's line that only showed a picture reads `<name> showed a picture`, as the Mates were told it. A line's `captureKeys` are the pictures it showed and the captures of the Observations it cites. `pictureNote` is given only to a line that is not a member's and showed a picture.
+
+**Keys.** The model sees short keys, made with `short-ids.ts` as the Channel does: `m` a Mate, `y` a member, `c` a capture, `t` a Thought, `l` a line, `a` an action, `f` a fact, `b` a Belief, `e` a Memory and `k` a Moment, numbered without padding (`c3`, `t12`). Each prefix is numbered on its own, so the Channel's keys are unchanged. They are shorter than uuids, and they leave no stored id for the model to copy. Every item keeps its stored id beside its key. The saved plan holds both (Requirement 6.5). Keys are given in a fixed order before the budget leaves anything out, so the same rows always give the same keys and trimming never renumbers them.
 
 **Grouping into Moments** (Requirement 1.3):
 
-- A Thought belongs to its `moment_id`. A Moment begins with its Perception. For `sensed` and `result` that is an Observation id, whose captures join the Moment. For `told` it is a Channel_Line id.
+- A Thought belongs to its `moment_id`. A Moment begins with the Perception of its earliest Thought. A `perception_id` is matched to an Observation first, whose captures join the Moment, then to a Channel_Line, otherwise to nothing. A `told` Perception is a line. A `sensed` one is usually an Observation. A `result` is an Observation, or a line for a Director's refusal. A Perception the platform gives a Mate privately matches nothing.
+- A Moment's `startedAt` is when its Perception arrived, when that is known, otherwise its first Thought's time. So a card posted for a reading before the first Thought about it joins that Moment.
 - A Mate line belongs to the Moment of the Thought whose `channel_message_id` is that line.
-- A member's line belongs to the Moment it began, which is the Moment whose `told` Perception is that line.
-- A Director note or card with no Thought joins the latest Moment that started before it, or starts its own.
-- An action joins the Moment of the line that proposed it. Its result Observation's captures join that action.
-- Captures in no Moment, such as readings nobody remarked on, form one Moment each, so the writer can still use a reading card.
+- Any other line that began a Moment belongs to it: a member's line, a Director's refusal, or any line no Thought became.
+- A line no Thought places joins the latest kept Moment that started before it, or starts its own.
+- An action joins the Moment of the line that proposed it. Its result Observation's captures join that action. An action whose proposing line is not in the day has a Moment of its own, which begins with `result`.
+- Captures in no Moment, such as readings nobody remarked on, form one Moment for each Observation they came from, so the writer can still use a reading card.
 
 **Exclusions** (Requirements 1.4, 1.5):
 
-- A Moment whose Perception is an excluded observation id is dropped whole: its captures, Thoughts, lines and actions. So is a Moment whose `told` line came from a Mate whose own Perception was dropped.
+- A Moment is dropped whole, with its captures, Thoughts, lines and actions, when any of its Thoughts is about an excluded observation id or about a line that was dropped. So is a Moment that holds a line citing an excluded observation id. This repeats until nothing more is dropped, so a Moment told from a dropped one goes too.
+- A line that cites an excluded observation id is dropped, and so is an action whose proposing line was dropped.
+- A Memory or Belief whose sources cite an excluded observation id, or a line that was dropped, is left out.
 - A member's line keeps its words and loses its `media_ids`.
-- Assembly writes nothing.
+- Assembly writes nothing and changes nothing it is given. Media is fetched only after the budget, for the captures kept and the earlier episodes' covers.
 
 **Budget** (Requirement 1.6). The Day_Material sent to the model is capped at 60,000 characters of JSON. Past the cap, Moments are ranked and kept whole, in this order:
 
@@ -100,7 +123,7 @@ type Moment = {
 3. the highest Thought `importance`;
 4. the most lines.
 
-Assembly keeps the top Moments in time order and sets `leftOut`.
+The size is the JSON the model is sent: the Day_Material without media paths, with the `leftOut` note counted at its longest. Assembly keeps Moments from the top of the ranking, the earlier first on a tie, until the next would not fit. It keeps them in time order and sets `leftOut`.
 
 **Too little to show.** The existing rule stands (21.7): with fewer than 2 still, clip or reading captures, the day is skipped.
 
@@ -194,12 +217,12 @@ Nothing else in the look changes.
 `app.episode.plan` and `plan.json` hold:
 
 - the Day_Story;
-- the shots, each with its key and stored id for every capture and source;
+- the shots, each with its key and stored id for every capture and source: `shots[i].captureId` is the media object's id for a still or clip and the Observation's id for a reading, and `shots[i].sourceIds` holds the sources' stored ids (`StoredShot` and `StoredEpisodePlan` in `types.ts`);
 - `openQuestions` with their cites;
 - `leftOut`;
 - the writer's model id.
 
-The first shot's capture with a stored media id is the episode's cover. `Episodes.tsx` shows reviewers the throughline (or "No story today") and the Open_Questions under the summary (Requirement 3.8). The Instagram caption still comes from `post_text`.
+The first shot whose `captureId` is a still or clip that is still available is the episode's cover. `loadDay` finds it that way. A plan stored before this story has no `captureId`, so its episode has no cover. `openQuestions` are read back as strings, or from the `text` of each. `Episodes.tsx` shows reviewers the throughline (or "No story today") and the Open_Questions under the summary (Requirement 3.8). The Instagram caption still comes from `post_text`.
 
 ## History (Requirement 9)
 
