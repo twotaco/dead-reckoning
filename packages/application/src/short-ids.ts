@@ -1,16 +1,16 @@
 import type { ConsolidationInput, EstablishInput, ReflectionInput } from "./channel.js";
 
 /**
- * Short ids for the model. A model copies a 36-character UUID badly, so everything it is asked to name (memories,
- * beliefs, lines, readings, members, facts) is shown as m1, b1, l1, r1, p1, f1 and mapped back to the real id here,
- * before any validator sees it. An id the model made up maps to itself, so the validators still reject it.
- */
-/**
- * The prefixes a short id may take. The Channel uses m, b, l, r, p and f as above; a Daily Episode's Day_Material also
+ * The prefixes a short id may take. The Channel uses m, b, l, r, p and f (see ShortIds); a Daily Episode's Day_Material also
  * uses c (capture), t (Thought), a (action), y (member), e (Memory) and k (Moment), with m for a Mate there.
  */
 export type ShortIdPrefix = "m" | "b" | "l" | "r" | "p" | "f" | "c" | "t" | "a" | "y" | "e" | "k";
 
+/**
+ * Short ids for the model. A model copies a 36-character UUID badly, so everything it is asked to name (memories,
+ * beliefs, lines, readings, members, facts) is shown as m1, b1, l1, r1, p1, f1 and mapped back to the real id here,
+ * before any validator sees it. An id the model made up maps to itself, so the validators still reject it.
+ */
 export class ShortIds {
   readonly #toReal = new Map<string, string>();
   readonly #toShort = new Map<string, string>();
