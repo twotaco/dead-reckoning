@@ -62,7 +62,18 @@ export function withOverlay(scene: Scene): Scene {
 }
 
 export function dayRecords(played: Played): DayRecords {
+  // The exclusions below are empty, which holds only for a scene with nothing heard, hidden, turned off or shown by a member.
+  for (const [device, capabilities] of Object.entries(played.scene.bodies)) {
+    for (const capability of capabilities) {
+      if (capability.heard === true || capability.ownerEnabled === false) {
+        throw new Error(`${device}'s ${capability.name} is heard or turned off; a recorded day cannot leave its readings out yet`);
+      }
+    }
+  }
+  if (played.scene.steps.some((step) => step.show !== undefined)) throw new Error("A member shows a picture in this scene; a recorded day cannot leave it out yet");
   const timeZone = played.config.timeZone ?? "UTC";
+  // As loadDay orders them: Mates by name, then id.
+  const mates = [...played.mates].sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
   const localDate = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" })
     .format(new Date(played.scene.steps[0]!.at));
   const from = zonedMidnight(localDate, timeZone);
@@ -77,7 +88,10 @@ export function dayRecords(played: Played): DayRecords {
     mediaIds: [...line.mediaIds], observationIds: [...(line.observationIds ?? [])],
     picture: typeof line.request?.picture === "string" && line.request.picture.trim() !== "" ? line.request.picture : null,
   }));
-  const thoughts = played.thoughts.filter((thought) => inDay(thought.createdAt)).map((thought) => ({
+  // By time, as loadDay orders them; Thoughts saved at the same moment keep the order the scene saved them in.
+  const thoughts = played.thoughts.map((thought, index) => ({ thought, index }))
+    .sort((left, right) => left.thought.createdAt.localeCompare(right.thought.createdAt) || left.index - right.index)
+    .map(({ thought }) => thought).filter((thought) => inDay(thought.createdAt)).map((thought) => ({
     id: thought.id, at: thought.createdAt, mateId: thought.mateId, perceptionId: thought.perceptionId, perceptionKind: thought.perceptionKind,
     momentId: thought.momentId, text: thought.text, importance: thought.importance, spoke: thought.spoke, lineId: thought.channelMessageId,
     cites: [...thought.cites],
@@ -104,7 +118,7 @@ export function dayRecords(played: Played): DayRecords {
       changedToday: inDay(fact.establishedAt), ...citedIds(fact.sources),
     }));
   const { memories, beliefs, citedMemories } = dayContinuity({
-    mates: played.mates.map((mate) => ({ id: mate.id, continuity: mate.continuity })),
+    mates: mates.map((mate) => ({ id: mate.id, continuity: mate.continuity })),
     day: { from, to },
     dayIds: new Set([...observations.map((reading) => reading.id), ...lines.map((line) => line.id)]),
     citedByThoughts: new Set(thoughts.flatMap((thought) => thought.cites)),
@@ -115,7 +129,7 @@ export function dayRecords(played: Played): DayRecords {
       scenario: played.config.director.scenario, timeZone,
     },
     day: { localDate, from, to },
-    crew: played.mates.map((mate) => ({
+    crew: mates.map((mate) => ({
       id: mate.id, name: mate.name, profile: mate.profile,
       body: mate.body === null ? null : {
         alias: mate.body.alias,
@@ -128,7 +142,7 @@ export function dayRecords(played: Played): DayRecords {
     thoughts,
     actions,
     observations,
-    // No scene step is heard or of a hidden capability.
+    // Checked above: no capability is heard or turned off, and no member shows a picture.
     excludedObservationIds: [],
     excludedLineIds: [],
     citedMemories,

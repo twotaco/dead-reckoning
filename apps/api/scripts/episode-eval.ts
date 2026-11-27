@@ -62,7 +62,7 @@ if (flags.has("--record")) {
     writeFileSync(join(OUT, `${day}.day.json`), `${JSON.stringify({
       $comment: `${day} played once through the real Channel (${models.mate} for the Mates, ${models.director} for the Director) by `
         + `episode-eval.ts --record. ${OVERLAY_NOTE} \`records\` is what loadDay would read for the day; \`material\` is assembleDay's `
-        + "Day_Material. No real person's words or pictures.",
+        + "Day_Material. Thoughts saved at the same moment are in the order the scene saved them. No real person's words or pictures.",
       day, playedWith: models, overlay: OVERLAY, assembled: assembled.kind, ...(assembled.kind === "insufficient" ? { reason: assembled.reason } : {}),
       records, material,
     }, null, 2)}\n`);
@@ -70,7 +70,8 @@ if (flags.has("--record")) {
   }
 } else if (flags.has("--before")) {
   const writer = value("writer") ?? TODAYS_WRITER;
-  const runs = Math.max(1, Number(value("runs") ?? 3));
+  const runs = Number(value("runs") ?? 3);
+  if (!Number.isInteger(runs) || runs < 1) throw new Error(`--runs must be a whole number from 1, not ${value("runs")}`);
   mkdirSync(join(OUT, "before"), { recursive: true });
   for (const day of days) {
     const saved = JSON.parse(readFileSync(join(OUT, `${day}.day.json`), "utf8")) as { records: DayRecords };

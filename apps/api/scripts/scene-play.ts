@@ -360,6 +360,7 @@ export async function play(file: string, models: PlayModels, loaded?: Scene): Pr
       claimExploreInvitation: async () => false,
       openLoop: async () => (loopOpen ? { id: "loop-1", used: moves.length, budget, approval: "loop_request", sequences: moves.map((move) => ({
         id: move.id, finished: move.response !== null, response: move.response })) } : null),
+      // A move is kept only as a card and a proposal line, never as an action, so a recorded day has no movement actions.
       proposeBoundedMovement: async (record: { mateId: string; reason: string; approvedCommandJson: string; grounds?: { id: string; label: string }[];
         intendedResult?: string }) => {
         const name = mates.get(record.mateId)?.name;

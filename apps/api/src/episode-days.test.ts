@@ -96,6 +96,16 @@ describe("the Episode_Eval's recorded days (Requirement 8.1)", () => {
     } as unknown as Played;
 
     const records = dayRecords(played);
+    // Mates in name order, as loadDay reads them.
+    const twoMates = { ...played, mates: [{ ...played.mates[0]!, id: "mate-1", name: "Zed", body: null }, ...played.mates] } as Played;
+    expect(dayRecords(twoMates).crew.map((mate) => mate.name)).toEqual(["Rumble", "Zed"]);
+    // A scene with anything heard, turned off, or shown by a member cannot be recorded, since nothing is left out.
+    const withCapability = (extra: object) => ({ ...played, scene: { ...scene, bodies: { ...scene.bodies,
+      "Deck cam": [...scene.bodies["Deck cam"]!, { name: "x", kind: "read", summary: "x", status: "available", ...extra }] } } }) as Played;
+    expect(() => dayRecords(withCapability({ heard: true }))).toThrow(/heard or turned off/u);
+    expect(() => dayRecords(withCapability({ ownerEnabled: false }))).toThrow(/heard or turned off/u);
+    expect(() => dayRecords({ ...played, scene: { ...scene, steps: [...scene.steps, { title: "show", at: scene.steps[0]!.at, show: "x.jpg" }] } } as Played))
+      .toThrow(/shows a picture/u);
     expect(records.day).toEqual({ localDate: "2026-11-14", from: "2026-11-13T15:00:00.000Z", to: "2026-11-14T15:00:00.000Z" });
     expect(records.lines.map((line) => line.id)).toEqual(["m1", "m2"]);
     expect(records.lines[0]).toMatchObject({ mateId: "mate-0", picture: "A deer among trees.", observationIds: ["obs-1"] });
