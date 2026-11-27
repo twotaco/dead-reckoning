@@ -1,7 +1,7 @@
 import { ACTIVE_MEMORIES_MAX, FACT_HISTORY_GIVEN as MEMORY_FACT_HISTORY_GIVEN, mateSystem, mateTurnSchema, MOMENT_CAP, noteModelUsage, THINK_SYSTEM, thinkSchema } from "@dead-reckoning/application";
 import fc from "fast-check";
 import type {
-  ChannelModel, Consolidation, ConsolidationInput, DirectorChoice, EstablishInput, Established, DirectorInput, MateThought, MateTurn, MateTurnInput, Reflection, ReflectionInput, SearchStepInput, SearchStepResult, SpeechService, SummaryInput, ThoughtInput,
+  ChannelModel, Consolidation, ConsolidationInput, DecideInput, Decided, DirectorChoice, EstablishInput, Established, DirectorInput, MateThought, MateTurn, MateTurnInput, Reflection, ReflectionInput, SearchStepInput, SearchStepResult, SpeechService, SummaryInput, ThoughtInput,
 } from "@dead-reckoning/application";
 import { ROOMBA_960_BOUNDED_MOVEMENT_POLICY, resolveMovementSettings } from "@dead-reckoning/domain";
 import { DeviceActionError, FACT_HISTORY_GIVEN, VoiceError } from "@dead-reckoning/postgres";
@@ -106,6 +106,9 @@ function harness(options: Readonly<{
   const addedFacts: Record<string, unknown>[] = [];
   const retiredFacts: unknown[][] = [];
   const replacedFacts: unknown[][] = [];
+  const addedDecisions: Record<string, unknown>[] = [];
+  const retiredDecisions: unknown[][] = [];
+  const supersededDecisions: unknown[][] = [];
   const posted: Record<string, unknown>[] = [];
   const summaries: unknown[] = [];
   const continuities: unknown[][] = [];
@@ -149,9 +152,9 @@ function harness(options: Readonly<{
       replaceWorldFact: async (_env: string, replacedId: string, fact: Record<string, unknown>) => { replacedFacts.push([replacedId, fact]); return true; },
       retireWorldFact: async (...args: unknown[]) => { retiredFacts.push(args); return true; },
       worldDecisions: async () => options.decisions ?? [],
-      addWorldDecision: async () => [],
-      supersedWorldDecision: async () => true,
-      retireWorldDecision: async () => true,
+      addWorldDecision: async (_env: string, decision: Record<string, unknown>) => { addedDecisions.push(decision); return []; },
+      supersedWorldDecision: async (_env: string, supersededId: string, decision: Record<string, unknown>) => { supersededDecisions.push([supersededId, decision]); return true; },
+      retireWorldDecision: async (...args: unknown[]) => { retiredDecisions.push(args); return true; },
       saveSummary: async (_env: string, summary: { thoughtsThroughId?: string | null }) => {
         summaries.push(summary);
         // The summary remembers how far the Thoughts were reflected on, as the database does.
@@ -246,6 +249,7 @@ function harness(options: Readonly<{
     next: vi.fn<(input: DirectorInput) => Promise<DirectorChoice>>(async () => ({ mateId: null, request: null })),
     heartbeat: vi.fn<(input: DirectorInput) => Promise<DirectorChoice>>(async () => ({ mateId: null, request: null })),
     establish: vi.fn<(input: EstablishInput) => Promise<Established>>(async () => ({ add: [], retire: [] })),
+    decide: vi.fn<(input: DecideInput) => Promise<Decided>>(async () => ({ add: [], withdraw: [] })),
     consolidate: vi.fn<(input: ConsolidationInput) => Promise<Consolidation>>(async () => ({ beliefs: [], mergeBeliefs: [], merge: [], lower: [], contradicted: [] })),
     think: vi.fn<(input: ThoughtInput) => Promise<MateThought | null>>(async () => null),
     summarize: vi.fn<(input: SummaryInput) => Promise<string>>(async () => "Moulder suspects the deck; Scullery wants the frame."),
@@ -283,7 +287,7 @@ function harness(options: Readonly<{
   const run = (kind: ClaimedWork["kind"], payload: Record<string, unknown>, attempts = 1) => handlers[kind]!({
     id: "job", organizationId: "org", environmentId: ENV, kind, payload, attempts, agentPrincipalId: "agent",
   }, as);
-  return { run, logged, thoughts, posted, queued, proposed, model, stills, summaries, continuities, turnInputs, usage, addedFacts, retiredFacts, replacedFacts, voiced, speechAudio };
+  return { run, logged, thoughts, posted, queued, proposed, model, stills, summaries, continuities, turnInputs, usage, addedFacts, retiredFacts, replacedFacts, addedDecisions, retiredDecisions, supersededDecisions, voiced, speechAudio };
 }
 
 /** The step whose number an Urge reaches, for stubs that think in numbers. */
@@ -823,6 +827,74 @@ describe("the Channel's work", () => {
 
   it("reads as many earlier States for a fact as the Mate is given", async () => {
     expect(FACT_HISTORY_GIVEN).toBe(MEMORY_FACT_HISTORY_GIVEN);
+  });
+
+  it("adds a decision the Exchange reached with a checked Source, and drops one with no valid source", async () => {
+    const exchange = [4, 5, 6].map((n) => ({
+      id: `m${n}`, sequence: n, senderKind: n === 4 ? "member" as const : "mate" as const,
+      senderMateId: n === 4 ? null : "moulder", senderLabel: n === 4 ? "Owner" : "Moulder", body: "Let's stay inside.",
+      observationIds: [], createdAt: "2026-11-07T02:20:00.000Z",
+    }));
+    const { run, model, addedDecisions } = harness({ since: exchange });
+    model.decide.mockResolvedValueOnce({
+      add: [
+        { statement: "Stay inside tonight.", status: "standing", agreedBy: ["Owner", "Moulder"], supersedes: "", importance: 4,
+          sources: [{ kind: "told_by_member", ids: ["m4"] }, { kind: "told_by_mate", ids: ["m5"] }] },
+        { statement: "A ghost did it.", status: "standing", agreedBy: ["Moulder"], supersedes: "", importance: 2,
+          sources: [{ kind: "concluded", ids: ["m6"] }] },
+      ],
+      withdraw: [],
+    });
+    await run("wrap_up", {});
+    expect(model.decide).toHaveBeenCalled();
+    expect(addedDecisions).toHaveLength(1);
+    expect(addedDecisions[0]).toMatchObject({ statement: "Stay inside tonight.", importance: 4 });
+  });
+
+  it("supersedes a held decision and logs when the held decision was already retired", async () => {
+    const exchange = [4, 5, 6].map((n) => ({
+      id: `m${n}`, sequence: n, senderKind: "mate" as const, senderMateId: "moulder", senderLabel: "Moulder", body: "Changed.",
+      observationIds: ["obs-motion"], createdAt: "2026-11-07T02:20:00.000Z",
+    }));
+    const { run, model, logged } = harness({
+      decisions: [{ id: "d1", statement: "Old plan.", status: "standing", agreedBy: ["Ash"], sources: [], establishedAt: "2026-11-06T00:00:00.000Z" }],
+      since: exchange,
+      extra: { channel: { supersedWorldDecision: async () => false } },
+    });
+    model.decide.mockResolvedValueOnce({
+      add: [{ statement: "New plan.", status: "standing", agreedBy: ["Ash", "Moulder"], supersedes: "d1", importance: 3,
+        sources: [{ kind: "sensed", ids: ["obs-motion"] }] }],
+      withdraw: [],
+    });
+    await run("wrap_up", {});
+    expect(logged.some((l) => l.includes("d1") && l.includes("was no longer held"))).toBe(true);
+  });
+
+  it("withdraws a held decision", async () => {
+    const exchange = [4, 5, 6].map((n) => ({
+      id: `m${n}`, sequence: n, senderKind: "member" as const, senderMateId: null, senderLabel: "Owner", body: "Never mind.",
+      observationIds: [], createdAt: "2026-11-07T02:20:00.000Z",
+    }));
+    const { run, model, retiredDecisions } = harness({
+      decisions: [{ id: "d1", statement: "Old plan.", status: "standing", agreedBy: ["Ash"], sources: [], establishedAt: "2026-11-06T00:00:00.000Z" }],
+      since: exchange,
+    });
+    model.decide.mockResolvedValueOnce({ add: [], withdraw: [{ id: "d1", reason: "Owner said never mind." }] });
+    await run("wrap_up", {});
+    expect(retiredDecisions).toEqual([[ENV, "d1", "Owner said never mind."]]);
+  });
+
+  it("gives every Mate turn and Thought the World's decisions", async () => {
+    const { run, model } = harness({
+      decisions: [{ id: "d1", statement: "Stay inside.", status: "standing", agreedBy: ["Ash"], sources: [], establishedAt: "2026-11-06T00:00:00.000Z",
+        importance: 4, history: [], changes: 0, firstAt: "2026-11-06T00:00:00.000Z" }],
+    });
+    model.think.mockResolvedValueOnce({ urgeStep: "new", urge: 1, importance: 3, reason: "It matters.", text: "Something.", cites: [] });
+    await run("perceive", { perception: { id: "obs-motion", from: "reading", kind: "sensed", source: "Deck cam", summary: "Motion.", at: "2026-11-07T02:14:00.000Z" }, receiverMateIds: ["deep-focus"], momentId: "moment-1", mateLines: 0 });
+    const thoughtDecisions = model.think.mock.calls[0]?.[0]?.decisions;
+    expect(thoughtDecisions).toEqual([expect.objectContaining({ text: "Stay inside.", status: "standing" })]);
+    const speakDecisions = model.speak.mock.calls[0]?.[0]?.decisions;
+    expect(speakDecisions).toEqual(thoughtDecisions);
   });
 
   describe("Consolidation", () => {

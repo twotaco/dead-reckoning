@@ -2,6 +2,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import { DECISION_HISTORY_GIVEN, DECISIONS_GIVEN_MAX, givenDecisions, OPEN_DECISIONS_GIVEN, type StoredDecision } from "./memory.js";
+import { decideSchema, validateDecided, type DecideInput } from "./channel.js";
 
 const clock = (iso: string) => `at ${iso}`;
 const time = fc.integer({ min: 0, max: 400 }).map((day) => new Date(Date.parse("2026-11-01T00:00:00.000Z") + day * 3_600_000).toISOString());
@@ -115,5 +116,76 @@ describe("the decisions a Mate is given", () => {
       text: "We will not use the main road at night.", status: "standing", agreed_by: ["Ash", "River"],
       importance: 4, since: "at 2026-11-02T00:00:00.000Z", changes: 0, first: "at 2026-11-02T00:00:00.000Z", before: [],
     });
+  });
+});
+
+const heldDecision = fc.record({
+  id: fc.uuid(),
+  statement: fc.string({ minLength: 1, maxLength: 40 }),
+  status: fc.constantFrom("open" as const, "standing" as const),
+  agreedBy: fc.array(fc.string({ minLength: 1, maxLength: 20 }), { maxLength: 4 }),
+});
+const manyHeld = fc.uniqueArray(heldDecision, { selector: (d) => d.id, maxLength: 20 });
+
+describe("the decide schema", () => {
+  // Property 7: supersedes and withdraw name only the held ids, plus empty for supersedes
+  it("allows exactly the held ids as supersedes (plus empty) and to withdraw", () => {
+    fc.assert(fc.property(manyHeld, (decisions) => {
+      const schema = decideSchema({ decisions }) as Record<string, unknown>;
+      const props = (schema as { properties: Record<string, unknown> }).properties as Record<string, { items: Record<string, unknown> }>;
+      const addItem = props.add.items as { properties: Record<string, { enum?: unknown[] }> };
+      const withdrawItem = props.withdraw.items as { properties: Record<string, { enum?: unknown[] }> };
+      const ids = decisions.map((d) => d.id);
+      expect(addItem.properties.supersedes.enum).toEqual(["", ...ids]);
+      if (ids.length === 0) {
+        expect(props.withdraw).toHaveProperty("maxItems", 0);
+      } else {
+        expect(withdrawItem.properties.id.enum).toEqual(ids);
+      }
+    }));
+  });
+
+  // Property 8: importance is only 1 to 5 and status is only open/standing
+  it("allows only 1 to 5 as importance and only open/standing as status", () => {
+    fc.assert(fc.property(manyHeld, (decisions) => {
+      const schema = decideSchema({ decisions }) as Record<string, unknown>;
+      const props = (schema as { properties: Record<string, unknown> }).properties as Record<string, { items: Record<string, unknown> }>;
+      const addItem = props.add.items as { properties: Record<string, { enum?: unknown[] }> };
+      expect(addItem.properties.importance.enum).toEqual([1, 2, 3, 4, 5]);
+      expect(addItem.properties.status.enum).toEqual(["open", "standing"]);
+    }));
+  });
+});
+
+describe("validateDecided", () => {
+  const baseInput: DecideInput = {
+    worldDescription: "A cottage.", worldScenario: "Watch it.",
+    exchange: { observations: [], lines: [] },
+    decisions: [{ id: "d1", statement: "Stay inside.", status: "standing", agreedBy: ["Ash"] }],
+  };
+
+  it("drops a supersedes id the World does not hold", () => {
+    const raw = { add: [{ statement: "Go out.", status: "standing", agreedBy: ["Ash"], supersedes: "unknown-id", importance: 3, sources: [] }], withdraw: [] };
+    const result = validateDecided(raw, baseInput);
+    expect(result.add).toHaveLength(0);
+  });
+
+  it("drops a withdraw id the World does not hold", () => {
+    const raw = { add: [], withdraw: [{ id: "unknown-id", reason: "Gone." }] };
+    const result = validateDecided(raw, baseInput);
+    expect(result.withdraw).toHaveLength(0);
+  });
+
+  it("keeps a valid supersedes", () => {
+    const raw = { add: [{ statement: "Go out.", status: "standing", agreedBy: ["Ash"], supersedes: "d1", importance: 4, sources: [{ kind: "told_by_mate", ids: ["l1"] }] }], withdraw: [] };
+    const result = validateDecided(raw, baseInput);
+    expect(result.add).toHaveLength(1);
+    expect(result.add[0]!.supersedes).toBe("d1");
+  });
+
+  it("keeps a valid withdraw", () => {
+    const raw = { add: [], withdraw: [{ id: "d1", reason: "No longer needed." }] };
+    const result = validateDecided(raw, baseInput);
+    expect(result.withdraw).toEqual([{ id: "d1", reason: "No longer needed." }]);
   });
 });

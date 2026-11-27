@@ -549,6 +549,7 @@ async function play(file: string): Promise<Played> {
     },
     summarize: (input) => bedrock.summarize(input),
     establish: (input) => bedrock.establish(input),
+    decide: (input) => bedrock.decide(input),
     consolidate: (input) => bedrock.consolidate(input),
     reflect: async (input) => {
       const reflection = await bedrock.reflect(input);

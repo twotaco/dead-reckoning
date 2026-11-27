@@ -2,7 +2,9 @@ import {
   ACTIVE_MEMORIES_MAX,
   activeMemoryCount,
   applyConsolidation,
+  checkDecisionSources,
   checkFactSources,
+  givenDecisions,
   givenFacts,
   checkPeople,
   consolidationDue,
@@ -1307,6 +1309,31 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         }
       }
 
+      // What the Exchange decided for the World: agreements, open questions, and withdrawn decisions.
+      if (readings.length > 0 || said.some((line) => line.senderKind === "member" || line.senderKind === "mate")) {
+        try {
+          const heldDecisions = await runner.run(as("character_write"), (repositories) => repositories.channel.worldDecisions(job.environmentId));
+          const decided = await metered(as, job.environmentId, null, () => model.decide({
+            worldDescription: world.description, worldScenario: scenario,
+            exchange: citedReadings,
+            decisions: heldDecisions.map((d) => ({ id: d.id, statement: d.statement, status: d.status, agreedBy: d.agreedBy })),
+          }));
+          const addDecisions = decided.add.flatMap((decision) => {
+            const sources = checkDecisionSources(decision.sources, citedReadings);
+            return sources.length === 0 ? [] : [{ statement: decision.statement, status: decision.status, agreedBy: decision.agreedBy, sources, importance: decision.importance, supersedes: decision.supersedes }];
+          });
+          await runner.run(as("character_write"), async (repositories) => {
+            for (const item of decided.withdraw) await repositories.channel.retireWorldDecision(job.environmentId, item.id, item.reason);
+            for (const { supersedes, ...decision } of addDecisions) {
+              if (!supersedes) { await repositories.channel.addWorldDecision(job.environmentId, decision); continue; }
+              if (!await repositories.channel.supersedWorldDecision(job.environmentId, supersedes, decision)) log(`the World's decision ${supersedes} was no longer held, so the new decision was not saved`);
+            }
+          });
+        } catch (error) {
+          log(`the World's decisions weren't updated: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+
       // Every Mate that spoke, and every Mate that thought about something, reflects.
       const speakers = new Set([...said.flatMap((line) => (line.senderMateId === null ? [] : [line.senderMateId])), ...thoughts.map((thought) => thought.mateId)]);
             const exchangeFrom = said[0]?.createdAt ?? thoughts[0]!.createdAt;
@@ -1771,6 +1798,7 @@ async function loadScene(repositories: TenantRepositories, environmentId: string
   const recent = await repositories.channel.recent(environmentId, RECENT_LINES);
   const summary = await repositories.channel.summary(environmentId);
   const facts = await repositories.channel.worldFacts(environmentId);
+  const worldDecisions = await repositories.channel.worldDecisions(environmentId);
   const observation = observationId === null ? null : await repositories.channel.observation(environmentId, observationId);
   const stillKey = observation === null ? null : await repositories.channel.stillKey(environmentId, observation.mediaIds);
   const clock = worldClock(direction?.timeZone ?? "UTC");
@@ -1781,6 +1809,7 @@ async function loadScene(repositories: TenantRepositories, environmentId: string
     scenario: direction?.scenario ?? "",
     situation: summary?.summary ?? "",
     facts: givenFacts(facts, clock),
+    decisions: givenDecisions(worldDecisions, clock),
     actsOnItsOwn: direction?.actsOnItsOwn ?? false,
     crew,
     /** Times in the World's own clock, for the models; `at` stays exact for the code's own checks. */
@@ -1974,6 +2003,7 @@ function speakInput(
     scenario: scene.scenario,
     situation: scene.situation,
     facts: scene.facts,
+    decisions: scene.decisions,
     // After a Look_Again in its own open loop, its answer must carry its next move or end the loop.
     mate: mateSide(scene, mate, recalled, movement !== undefined && movement.loop !== null
       && sensed?.observationType === LOOK_AGAIN && sensed.providerId === mate.body?.providerId ? { ...movement, mustMove: true } : movement),
@@ -2021,6 +2051,7 @@ function thoughtInput(
     scenario: scene.scenario,
     situation: scene.situation,
     facts: scene.facts,
+    decisions: scene.decisions,
     mate: side,
     crew: scene.crew.filter((member) => member.id !== mate.id).map((member) => crewMember(member, scene.actions)),
     recent: scene.told.filter((line) => line.kind !== "director"),
@@ -2365,6 +2396,7 @@ function turnInputsJson(
   if (scene.situation.trim() !== "") items.push({ kind: "summary", text: scene.situation });
   // What the whole cast has established comes right after it (Requirement 6.3).
   for (const fact of scene.facts) items.push({ kind: "fact", text: fact.text });
+  for (const decision of scene.decisions) items.push({ kind: "decision", status: decision.status, text: decision.text });
   if (sensed !== null) {
     items.push({ kind: "observation", label: sensed.providerAlias, text: observationSummary(sensed) });
   }
