@@ -1,4 +1,4 @@
-import type { ConsolidationInput, EstablishInput, ReflectionInput } from "./channel.js";
+import type { ConsolidationInput, DecideInput, EstablishInput, ReflectionInput } from "./channel.js";
 
 /**
  * Short ids for the model. A model copies a 36-character UUID badly, so everything it is asked to name (memories,
@@ -10,7 +10,7 @@ export class ShortIds {
   readonly #toShort = new Map<string, string>();
   readonly #counts = new Map<string, number>();
 
-  short(prefix: "m" | "b" | "l" | "r" | "p" | "f", id: string): string {
+  short(prefix: "m" | "b" | "l" | "r" | "p" | "f" | "d", id: string): string {
     const key = `${prefix}:${id}`;
     let short = this.#toShort.get(key);
     if (short === undefined) {
@@ -109,6 +109,31 @@ export function shortEstablish(input: EstablishInput): Readonly<{ shown: unknown
       ...raw,
       add: each(raw.add, (item) => withClaims(realKey(item, "replaces", ids))),
       retire: each(raw.retire, (item) => withClaims(realKey(item, "id", ids))),
+    };
+  };
+  return { shown, real };
+}
+
+/** What a decide call is shown, and the means to read its answer back. */
+export function shortDecide(input: DecideInput): Readonly<{ shown: unknown; real: (raw: unknown) => unknown }> {
+  const ids = new ShortIds();
+  const shown = {
+    ...input,
+    lines: input.lines.map((item) => ({ ...item, id: ids.short("l", item.id) })),
+    exchange: {
+      observations: input.exchange.observations.map((item) => ({ ...item, id: ids.short("r", item.id) })),
+      lines: input.exchange.lines.map((item) => ({ ...item, id: ids.short("l", item.id) })),
+      readings: input.exchange.readings.map((item) => ({ ...item, id: ids.short("r", item.id) })),
+    },
+    decisions: input.decisions.map((d) => ({ ...d, id: ids.short("d", d.id) })),
+  };
+  const real = (raw: unknown): unknown => {
+    if (!isRecord(raw)) return raw;
+    const withClaims = (item: unknown) => (isRecord(item) ? { ...item, sources: realClaims(item.sources, ids) } : item);
+    return {
+      ...raw,
+      add: each(raw.add, (item) => withClaims(realKey(item, "supersedes", ids))),
+      withdraw: each(raw.withdraw, (item) => realKey(item, "id", ids)),
     };
   };
   return { shown, real };

@@ -172,6 +172,28 @@ export type NewWorldFact = Readonly<{ statement: string; sources: readonly unkno
 /** Active World facts a World holds at most. */
 export const WORLD_FACTS_MAX = 40;
 
+/** An earlier state of a decision: its words, status, when it began, and when it was retired. */
+export type WorldDecisionBefore = Readonly<{ statement: string; status: "open" | "standing"; establishedAt: string; retiredAt: string | null }>;
+
+/** An active World decision: an agreement or open question the cast settled, with its chain. */
+export type WorldDecision = Readonly<{
+  id: string; statement: string; status: "open" | "standing"; agreedBy: readonly string[]; sources: unknown;
+  establishedAt: string; importance: number; changes: number; firstAt: string;
+  history: readonly WorldDecisionBefore[];
+}>;
+
+/** What a new decision is saved with; importance is 3 when not given. */
+export type NewWorldDecision = Readonly<{
+  statement: string; status: "open" | "standing"; agreedBy: readonly string[]; sources: readonly unknown[];
+  importance?: number;
+}>;
+
+/** Active World decisions a World holds at most. */
+export const WORLD_DECISIONS_MAX = 20;
+
+/** Earlier decision states given with one decision. */
+export const DECISION_HISTORY_GIVEN = 3;
+
 /** What a Mate thought about one Perception, as it is saved. */
 export type NewMateThought = Readonly<{
   environmentId: string;
@@ -241,6 +263,17 @@ export interface ChannelRepository {
   replaceWorldFact(environmentId: string, replacedId: string, fact: NewWorldFact): Promise<boolean>;
   /** Retires an active fact with its reason; false if it was not active. */
   retireWorldFact(environmentId: string, factId: string, reason: string): Promise<boolean>;
+  /** The World's active decisions, oldest first, each with its latest earlier states. */
+  worldDecisions(environmentId: string): Promise<readonly WorldDecision[]>;
+  /** Adds a decision; with 20 active, retires the lowest-importance oldest first. Returns the ids it retired to make room. */
+  addWorldDecision(environmentId: string, decision: NewWorldDecision): Promise<readonly string[]>;
+  /**
+   * Retires the superseded decision and adds the new one with its chain, as one change; false, changing
+   * nothing, when the superseded decision is not active in this World.
+   */
+  supersedWorldDecision(environmentId: string, supersededId: string, decision: NewWorldDecision): Promise<boolean>;
+  /** Retires an active decision with its reason; false if it was not active. */
+  retireWorldDecision(environmentId: string, decisionId: string, reason: string): Promise<boolean>;
   /** Messages after a point in the Channel, oldest first. */
   since(environmentId: string, sequence: number, limit?: number): Promise<readonly ChannelMessageRecord[]>;
   /** Saves what a Mate has come to believe; false if it changed meanwhile. */
@@ -455,6 +488,107 @@ export class PgChannelRepository implements ChannelRepository {
       UPDATE app.world_fact SET retired_at = now(), retired_reason = $4
       WHERE organization_id = $1 AND environment_id = $2 AND id = $3 AND retired_at IS NULL
     `, [this.context.organizationId, environmentId, factId, reason.slice(0, 300)]);
+    return result.rowCount === 1;
+  }
+
+  async worldDecisions(environmentId: string): Promise<readonly WorldDecision[]> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT id, statement, status, agreed_by, sources, established_at, importance, changes, first_at FROM app.world_decision
+      WHERE organization_id = $1 AND environment_id = $2 AND retired_at IS NULL
+      ORDER BY established_at, id
+    `, [this.context.organizationId, environmentId]);
+    const chains = await this.client.query<Row>(`
+      WITH RECURSIVE chain AS (
+        SELECT a.id AS root, p.statement, p.status, p.established_at, p.retired_at, p.supersedes, 1 AS depth
+        FROM app.world_decision a
+        JOIN app.world_decision p ON p.organization_id = a.organization_id AND p.environment_id = a.environment_id AND p.id = a.supersedes
+        WHERE a.organization_id = $1 AND a.environment_id = $2 AND a.retired_at IS NULL
+        UNION ALL
+        SELECT c.root, p.statement, p.status, p.established_at, p.retired_at, p.supersedes, c.depth + 1
+        FROM chain c
+        JOIN app.world_decision p ON p.organization_id = $1 AND p.environment_id = $2 AND p.id = c.supersedes
+        WHERE c.depth < $3
+      )
+      SELECT root, statement, status, established_at, retired_at FROM chain ORDER BY root, depth
+    `, [this.context.organizationId, environmentId, DECISION_HISTORY_GIVEN]);
+    const before = new Map<string, WorldDecisionBefore[]>();
+    for (const row of chains.rows) {
+      const list = before.get(String(row.root)) ?? [];
+      list.push({
+        statement: String(row.statement), status: row.status as "open" | "standing",
+        establishedAt: isoTime(row.established_at), retiredAt: row.retired_at === null ? null : isoTime(row.retired_at),
+      });
+      before.set(String(row.root), list);
+    }
+    return result.rows.map((row) => ({
+      id: String(row.id), statement: String(row.statement), status: row.status as "open" | "standing",
+      agreedBy: Array.isArray(row.agreed_by) ? row.agreed_by.map(String) : [],
+      sources: Array.isArray(row.sources) ? row.sources : [],
+      establishedAt: isoTime(row.established_at), importance: Number(row.importance),
+      history: before.get(String(row.id)) ?? [], changes: Number(row.changes), firstAt: isoTime(row.first_at),
+    }));
+  }
+
+  async addWorldDecision(environmentId: string, decision: NewWorldDecision): Promise<readonly string[]> {
+    this.#assertScope(environmentId);
+    await this.#lockDecisions(environmentId);
+    const made = await this.#makeDecisionRoom(environmentId);
+    await this.client.query(`
+      INSERT INTO app.world_decision (organization_id, environment_id, statement, status, agreed_by, sources, importance, established_at, first_at)
+      SELECT $1, $2, $3, $4, $5::text[], $6::jsonb, $7, stamp.at, stamp.at FROM (SELECT clock_timestamp() AS at) AS stamp
+    `, [this.context.organizationId, environmentId, decision.statement, decision.status,
+      decision.agreedBy, JSON.stringify(decision.sources), decision.importance ?? 3]);
+    return made;
+  }
+
+  async supersedWorldDecision(environmentId: string, supersededId: string, decision: NewWorldDecision): Promise<boolean> {
+    this.#assertScope(environmentId);
+    await this.#lockDecisions(environmentId);
+    const superseded = await this.client.query<Row>(`
+      UPDATE app.world_decision SET retired_at = clock_timestamp(), retired_reason = 'Superseded by a newer decision.'
+      WHERE organization_id = $1 AND environment_id = $2 AND id = $3 AND retired_at IS NULL
+      RETURNING changes, first_at::text AS first_at
+    `, [this.context.organizationId, environmentId, supersededId]);
+    const row = superseded.rows[0];
+    if (row === undefined) return false;
+    await this.#makeDecisionRoom(environmentId);
+    await this.client.query(`
+      INSERT INTO app.world_decision (organization_id, environment_id, statement, status, agreed_by, sources, importance, supersedes, changes, first_at)
+      VALUES ($1, $2, $3, $4, $5::text[], $6::jsonb, $7, $8, $9, $10::timestamptz)
+    `, [this.context.organizationId, environmentId, decision.statement, decision.status,
+      decision.agreedBy, JSON.stringify(decision.sources), decision.importance ?? 3,
+      supersededId, Number(row.changes) + 1, row.first_at]);
+    return true;
+  }
+
+  async #lockDecisions(environmentId: string): Promise<void> {
+    await this.client.query("SELECT pg_advisory_xact_lock(hashtextextended('world_decision:' || $1::text, 0))", [environmentId]);
+  }
+
+  async #makeDecisionRoom(environmentId: string): Promise<readonly string[]> {
+    const active = await this.client.query<Row>(`
+      SELECT id FROM app.world_decision
+      WHERE organization_id = $1 AND environment_id = $2 AND retired_at IS NULL
+      ORDER BY importance, established_at, id
+    `, [this.context.organizationId, environmentId]);
+    const room = Math.max(0, active.rows.length - (WORLD_DECISIONS_MAX - 1));
+    const made = active.rows.slice(0, room).map((row) => String(row.id));
+    if (made.length > 0) {
+      await this.client.query(`
+        UPDATE app.world_decision SET retired_at = clock_timestamp(), retired_reason = 'Made room for a newer decision.'
+        WHERE organization_id = $1 AND environment_id = $2 AND id = ANY($3::uuid[]) AND retired_at IS NULL
+      `, [this.context.organizationId, environmentId, made]);
+    }
+    return made;
+  }
+
+  async retireWorldDecision(environmentId: string, decisionId: string, reason: string): Promise<boolean> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query(`
+      UPDATE app.world_decision SET retired_at = clock_timestamp(), retired_reason = $4
+      WHERE organization_id = $1 AND environment_id = $2 AND id = $3 AND retired_at IS NULL
+    `, [this.context.organizationId, environmentId, decisionId, reason.slice(0, 300)]);
     return result.rowCount === 1;
   }
 
