@@ -633,6 +633,17 @@ export const TABLE_MANIFEST: readonly TableEntry[] = [
     writer: update("background_agent", "character_write", "summary = 'changed'"),
   },
   {
+    table: "world_summary_version",
+    class: "world",
+    ownership: "world",
+    // The world_summary seed's insert appends this World's first version through the summary's trigger.
+    seed: "",
+    key: { organization_id: "{{org}}", environment_id: "{{env}}" },
+    reader: read("administrator"),
+    writer: null,
+    ownershipNote: definerOnly,
+  },
+  {
     table: "turn_input_record",
     class: "world",
     ownership: "world",

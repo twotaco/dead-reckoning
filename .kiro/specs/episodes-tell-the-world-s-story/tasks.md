@@ -22,13 +22,13 @@ Rules that hold for every group:
 
 ## Tasks
 
-- [ ] 1. The database
-  - [ ] 1.1 Add migration `1762100000092_episodes_tell_the_world_s_story.sql` as in the design's Migration section: the `mate_thought_select_episode` policy, then `app.world_summary_version` with its grant (SELECT only), RLS, read policy, the `SECURITY DEFINER` append trigger on insert or update of `app.world_summary`, and the delete trigger. Add the Down section.
+- [x] 1. The database
+  - [x] 1.1 Add migration `1762100000092_episodes_tell_the_world_s_story.sql` as in the design's Migration section: the `mate_thought_select_episode` policy, then `app.world_summary_version` with its grant (SELECT only), RLS, read policy, the `SECURITY DEFINER` append trigger on insert or update of `app.world_summary`, and the delete trigger. Add the Down section.
     - _Requirements: 1.8, 9.1, 9.5, 9.6_
-  - [ ] 1.2 Add one entry to `packages/postgres/MIGRATIONS.md`.
-  - [ ] 1.3 Add `world_summary_version` to `packages/postgres/src/world-isolation-manifest.ts`, mirroring `world_summary`.
+  - [x] 1.2 Add one entry to `packages/postgres/MIGRATIONS.md`.
+  - [x] 1.3 Add `world_summary_version` to `packages/postgres/src/world-isolation-manifest.ts`, mirroring `world_summary`.
     - _Requirements: 9.5_
-  - [ ] 1.4 Write database tests in `packages/postgres/src/episodes-history.integration.test.ts`. The character agent:
+  - [x] 1.4 Write database tests in `packages/postgres/src/episodes-history.integration.test.ts`. The character agent:
     - reads Thoughts under `episode_write`;
     - still reads them under `character_write`;
     - reads none of another World's;
@@ -36,7 +36,7 @@ Rules that hold for every group:
 
     A member reads no Thoughts. Saving the summary twice keeps two versions in order. Deleting the summary deletes its versions.
     - _Requirements: 1.8, 9.1, 9.5, 9.6_
-  - [ ] 1.5 Run the checks on a database with every migration applied from nothing, and report the counts and that the database tests ran.
+  - [x] 1.5 Run the checks on a database with every migration applied from nothing, and report the counts and that the database tests ran.
 
 - [ ] 2. Belief_History
   - [ ] 2.1 Add `stampBeliefs(previous, next, at)` to `packages/application/src/memory.ts`, as in the design.
