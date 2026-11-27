@@ -19,6 +19,9 @@ export type SceneActionRecord = {
   resultMediaIds: readonly string[];
   /** A Mate knows its Body: a use for itself, whose result reaches only its Mate. */
   forItself?: boolean;
+  /** The line that proposed it and the member's line that asked for it, as the database keeps them; the Episode_Eval reads them. */
+  proposedIn?: string | null;
+  askedInLine?: string | null;
 };
 
 /** What a result looks like: a picture (it carries an image, or comes from a camera's frame), or another reading. */

@@ -1,0 +1,98 @@
+/**
+ * Episode_Eval (Episodes tell the World's story, Requirement 8): makes Episode_Plans for fixed days and compares them.
+ *
+ *   npm run episode:eval -- --record [--day NAME] [--mate MODEL] [--director MODEL]
+ *   npm run episode:eval -- --before [--day NAME] [--writer MODEL] [--runs N]
+ *
+ * --record plays each day's scene (apps/api/scripts/scenes/day-story-cottage.json, a Story_World, and day-calm-home.json, a
+ * Watching_World) once through the scene-test machinery, the real Channel worker against an in-memory World. It turns that
+ * World's rows into the DayRecords `loadDay` would read, assembles them, and saves both as
+ * apps/api/scripts/episodes/<day>.day.json. The scenes' reports are words only, so the same OVERLAY gives both days the
+ * fixture pictures and the readings their words already state; the scene files themselves are left as they are.
+ *
+ * --before plans each recorded day the way production did before this story (task 5.2): what `loadDay` read then, the
+ * Observations and nothing from the Channel, through the old assembler and the old planner, `runs` times (3 by default).
+ * The plans go to apps/api/scripts/episodes/before/. It is run once, before the old planner is removed.
+ *
+ * Both call hosted models, so neither is part of `npm test`. Pictures are the scenes' fixture JPEGs; no real person's
+ * words or pictures are recorded.
+ */
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { assembleDay, assembleLegacyDay, generateEpisodePlan } from "@dead-reckoning/episodes";
+import type { DayRecords } from "@dead-reckoning/postgres";
+
+import { dayRecords, describeMaterial, OVERLAY, withOverlay } from "./episode-days.js";
+import { play, type Scene } from "./scene-play.js";
+
+const SCENES = "apps/api/scripts/scenes";
+const OUT = "apps/api/scripts/episodes";
+const DAYS = ["day-story-cottage", "day-calm-home"] as const;
+const REGION = process.env.AWS_REGION ?? "us-east-1";
+/** The model the daily episode task uses today (packages/episodes/src/cli/daily.ts). */
+const TODAYS_WRITER = "global.moonshotai.kimi-k3";
+
+const flags = new Set(process.argv.slice(2).filter((arg) => arg.startsWith("--")));
+const value = (name: string): string | undefined => {
+  const at = process.argv.indexOf(`--${name}`);
+  const next = at < 0 ? undefined : process.argv[at + 1];
+  return next === undefined || next.startsWith("--") ? undefined : next;
+};
+const days = value("day") === undefined ? [...DAYS] : [value("day")!];
+
+if (flags.has("--record")) {
+  const models = { mate: value("mate") ?? "gemini-3.8-flash", director: value("director") ?? "gemini-3.8-flash", region: REGION };
+  mkdirSync(OUT, { recursive: true });
+  for (const day of days) {
+    const file = join(SCENES, `${day}.json`);
+    const scene = withOverlay(JSON.parse(readFileSync(file, "utf8")) as Scene);
+    process.stdout.write(`${day}: playing through the Channel on ${models.mate}\n`);
+    const played = await play(file, models, scene);
+    if (played.crashes.length > 0) throw new Error(`${day} did not play as written: ${played.crashes.join("; ")}`);
+    const records = dayRecords(played);
+    const assembled = await assembleDay(records, { dayNumber: 1, fetchMedia: async (media) => media.objectKey });
+    const material = assembled.material;
+    writeFileSync(join(OUT, `${day}.day.json`), `${JSON.stringify({
+      $comment: `${day} played once through the real Channel (${models.mate} for the Mates, ${models.director} for the Director) by `
+        + "episode-eval.ts --record, with its OVERLAY of fixture pictures and stated readings. `records` is what loadDay would read "
+        + "for the day; `material` is assembleDay's Day_Material. No real person's words or pictures.",
+      day, playedWith: models, overlay: OVERLAY, assembled: assembled.kind, ...(assembled.kind === "insufficient" ? { reason: assembled.reason } : {}),
+      records, material,
+    }, null, 2)}\n`);
+    process.stdout.write(`${day}: ${describeMaterial(material)} → ${join(OUT, `${day}.day.json`)}\n`);
+  }
+} else if (flags.has("--before")) {
+  const writer = value("writer") ?? TODAYS_WRITER;
+  const runs = Math.max(1, Number(value("runs") ?? 3));
+  mkdirSync(join(OUT, "before"), { recursive: true });
+  for (const day of days) {
+    const saved = JSON.parse(readFileSync(join(OUT, `${day}.day.json`), "utf8")) as { records: DayRecords };
+    const { records } = saved;
+    // What loadDay read before this story, and the daily job's series name then (its EXPERIENCE_SERIES).
+    const series = day === "day-story-cottage" ? "Dead Reckoning" : records.environment.name;
+    const assembled = await assembleLegacyDay(records, {
+      series, localDate: records.day.localDate, dayNumber: 1, fetchMedia: async (media) => media.objectKey,
+    });
+    writeFileSync(join(OUT, "before", `${day}.material.json`), `${JSON.stringify(assembled, null, 2)}\n`);
+    if (assembled.kind === "insufficient") {
+      process.stdout.write(`${day}: the old pipeline skips this day: ${assembled.reason}\n`);
+      continue;
+    }
+    for (let run = 1; run <= runs; run += 1) {
+      const started = Date.now();
+      const result = await generateEpisodePlan(assembled.material, { region: REGION, modelId: writer })
+        .then((plan) => ({ ok: true as const, plan }))
+        .catch((error: unknown) => ({
+          ok: false as const, error: error instanceof Error ? error.message : String(error),
+          problems: (error as { problems?: readonly string[] }).problems ?? [],
+        }));
+      const file = join(OUT, "before", `${day}-${run}.json`);
+      writeFileSync(file, `${JSON.stringify({ day, run, writer, seconds: (Date.now() - started) / 1000, ...result }, null, 2)}\n`);
+      process.stdout.write(`${day} run ${run}: ${result.ok ? `"${result.plan.title}", ${result.plan.shots.length} shots` : `failed: ${result.error}`} → ${file}\n`);
+    }
+  }
+} else {
+  process.stderr.write("Usage: npm run episode:eval -- --record | --before  [--day NAME] (see the file's header)\n");
+  process.exit(2);
+}

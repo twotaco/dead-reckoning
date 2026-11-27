@@ -406,60 +406,12 @@ export class PgEpisodeRepository implements EpisodeRepository {
     }));
 
     // Memories and Beliefs, from each Mate's continuity.
-    const dayIds = new Set([...observations.rows.map((row) => String(row.id)), ...lines.map((line) => line.id)]);
-    const memories: DayMemory[] = [];
-    const citedByThoughts = new Set(thoughts.flatMap((thought) => thought.cites));
-    const citedMemories: { id: string; observationIds: readonly string[]; lineIds: readonly string[] }[] = [];
-    const beliefs: DayBelief[] = [];
-    for (const row of mates) {
-      const continuity = isRecord(row.continuity) ? row.continuity : {};
-      const mateId = String(row.id);
-      const held = (Array.isArray(continuity.memories) ? continuity.memories : []).flatMap((value): DayMemory[] => {
-        if (!isRecord(value) || value.retired !== undefined || typeof value.id !== "string" || typeof value.createdAt !== "string") return [];
-        const createdAt = isoOrNull(value.createdAt);
-        if (createdAt === null || createdAt >= day.to) return [];
-        const recollection = Array.isArray(value.recollection) ? value.recollection : [];
-        const textOf = (item: unknown) => (isRecord(item) && typeof item.text === "string" ? item.text : null);
-        const cited = citedIds(value.sources);
-        return [{
-          id: value.id, mateId, title: typeof value.title === "string" ? value.title : "",
-          account: textOf(recollection[0]) ?? "", take: textOf(recollection[1]),
-          importance: typeof value.importance === "number" ? value.importance : 3,
-          createdAt, keptToday: inDay(createdAt), ...cited,
-        }];
-      });
-      const bearing = held
-        .filter((memory) => !memory.keptToday && [...memory.observationIds, ...memory.lineIds].some((id) => dayIds.has(id)))
-        .sort((left, right) => right.importance - left.importance || right.createdAt.localeCompare(left.createdAt))
-        .slice(0, MEMORIES_BEARING_PER_MATE);
-      memories.push(...held.filter((memory) => memory.keptToday), ...bearing);
-      const given = new Set(memories.map((memory) => memory.id));
-      for (const value of Array.isArray(continuity.memories) ? continuity.memories : []) {
-        if (isRecord(value) && typeof value.id === "string" && citedByThoughts.has(value.id) && !given.has(value.id)) {
-          citedMemories.push({ id: value.id, ...citedIds(value.sources) });
-        }
-      }
-      for (const value of Array.isArray(continuity.beliefs) ? continuity.beliefs : []) {
-        if (!isRecord(value) || value.retired !== undefined || typeof value.id !== "string") continue;
-        const formedAt = isoOrNull(value.formedAt);
-        const changedAt = isoOrNull(value.changedAt);
-        if (formedAt !== null && formedAt >= day.to) continue;
-        beliefs.push({
-          id: value.id, mateId,
-          summary: typeof value.summary === "string" ? value.summary : "",
-          disposition: typeof value.disposition === "string" ? value.disposition : "",
-          formedAt, changedAt,
-          earlier: (Array.isArray(value.earlier) ? value.earlier : []).flatMap((entry) => {
-            const until = isRecord(entry) ? isoOrNull(entry.until) : null;
-            return isRecord(entry) && typeof entry.summary === "string" && typeof entry.disposition === "string" && until !== null
-              ? [{ summary: entry.summary, disposition: entry.disposition, until }] : [];
-          }),
-          changedToday: inDay(changedAt) || inDay(formedAt),
-          ...citedIds(value.sources),
-        });
-      }
-    }
-    memories.sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
+    const { memories, beliefs, citedMemories } = dayContinuity({
+      mates: mates.map((row) => ({ id: String(row.id), continuity: row.continuity })),
+      day,
+      dayIds: new Set([...observations.rows.map((row) => String(row.id)), ...lines.map((line) => line.id)]),
+      citedByThoughts: new Set(thoughts.flatMap((thought) => thought.cites)),
+    });
 
     const facts = (await this.client.query<Row>(`
       SELECT f.id, f.statement, f.sources, f.established_at, f.retired_at, earlier.statement AS before
@@ -704,6 +656,75 @@ export class PgEpisodeRepository implements EpisodeRepository {
   }
 }
 
+/**
+ * A day's Memories and Beliefs from each Mate's continuity: the Memories kept that day, up to MEMORIES_BEARING_PER_MATE of
+ * the most important earlier ones that cite something of the day, every active Belief not formed after it, and the
+ * sources of any other Memory the day's Thoughts cite. Pure, so the Episode_Eval reads an in-memory World the same way.
+ */
+export function dayContinuity(input: Readonly<{
+  mates: readonly Readonly<{ id: string; continuity: unknown }>[];
+  day: Readonly<{ from: string; to: string }>;
+  /** The ids of the day's Observations and lines. */
+  dayIds: ReadonlySet<string>;
+  /** Everything the day's Thoughts cite. */
+  citedByThoughts: ReadonlySet<string>;
+}>): Readonly<{ memories: DayMemory[]; beliefs: DayBelief[]; citedMemories: DayRecords["citedMemories"][number][] }> {
+  const inDay = (at: string | null) => at !== null && at >= input.day.from && at < input.day.to;
+  const memories: DayMemory[] = [];
+  const citedMemories: DayRecords["citedMemories"][number][] = [];
+  const beliefs: DayBelief[] = [];
+  for (const row of input.mates) {
+    const continuity = isRecord(row.continuity) ? row.continuity : {};
+    const mateId = row.id;
+    const held = (Array.isArray(continuity.memories) ? continuity.memories : []).flatMap((value): DayMemory[] => {
+      if (!isRecord(value) || value.retired !== undefined || typeof value.id !== "string" || typeof value.createdAt !== "string") return [];
+      const createdAt = isoOrNull(value.createdAt);
+      if (createdAt === null || createdAt >= input.day.to) return [];
+      const recollection = Array.isArray(value.recollection) ? value.recollection : [];
+      const textOf = (item: unknown) => (isRecord(item) && typeof item.text === "string" ? item.text : null);
+      const cited = citedIds(value.sources);
+      return [{
+        id: value.id, mateId, title: typeof value.title === "string" ? value.title : "",
+        account: textOf(recollection[0]) ?? "", take: textOf(recollection[1]),
+        importance: typeof value.importance === "number" ? value.importance : 3,
+        createdAt, keptToday: inDay(createdAt), ...cited,
+      }];
+    });
+    const bearing = held
+      .filter((memory) => !memory.keptToday && [...memory.observationIds, ...memory.lineIds].some((id) => input.dayIds.has(id)))
+      .sort((left, right) => right.importance - left.importance || right.createdAt.localeCompare(left.createdAt))
+      .slice(0, MEMORIES_BEARING_PER_MATE);
+    memories.push(...held.filter((memory) => memory.keptToday), ...bearing);
+    const given = new Set(memories.map((memory) => memory.id));
+    for (const value of Array.isArray(continuity.memories) ? continuity.memories : []) {
+      if (isRecord(value) && typeof value.id === "string" && input.citedByThoughts.has(value.id) && !given.has(value.id)) {
+        citedMemories.push({ id: value.id, ...citedIds(value.sources) });
+      }
+    }
+    for (const value of Array.isArray(continuity.beliefs) ? continuity.beliefs : []) {
+      if (!isRecord(value) || value.retired !== undefined || typeof value.id !== "string") continue;
+      const formedAt = isoOrNull(value.formedAt);
+      const changedAt = isoOrNull(value.changedAt);
+      if (formedAt !== null && formedAt >= input.day.to) continue;
+      beliefs.push({
+        id: value.id, mateId,
+        summary: typeof value.summary === "string" ? value.summary : "",
+        disposition: typeof value.disposition === "string" ? value.disposition : "",
+        formedAt, changedAt,
+        earlier: (Array.isArray(value.earlier) ? value.earlier : []).flatMap((entry) => {
+          const until = isRecord(entry) ? isoOrNull(entry.until) : null;
+          return isRecord(entry) && typeof entry.summary === "string" && typeof entry.disposition === "string" && until !== null
+            ? [{ summary: entry.summary, disposition: entry.disposition, until }] : [];
+        }),
+        changedToday: inDay(changedAt) || inDay(formedAt),
+        ...citedIds(value.sources),
+      });
+    }
+  }
+  memories.sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
+  return { memories, beliefs, citedMemories };
+}
+
 function toEpisode(row: Row): EpisodeRecord {
   return {
     id: String(row.id),
@@ -730,8 +751,8 @@ function toMedia(row: Row): DayMedia {
   };
 }
 
-/** The Observation and Channel_Line ids a Memory's or Belief's stored sources cite. */
-function citedIds(sources: unknown): Readonly<{ observationIds: readonly string[]; lineIds: readonly string[] }> {
+/** The Observation and Channel_Line ids a Memory's, Belief's or World_Fact's stored sources cite. */
+export function citedIds(sources: unknown): Readonly<{ observationIds: readonly string[]; lineIds: readonly string[] }> {
   const observationIds: string[] = [];
   const lineIds: string[] = [];
   for (const source of Array.isArray(sources) ? sources : []) {
