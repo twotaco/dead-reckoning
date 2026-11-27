@@ -162,6 +162,11 @@ export type DayRecords = Readonly<{
    * excluded Observation: they cite one, or a Thought that became them was about or cited one.
    */
   excludedLineIds: readonly string[];
+  /**
+   * Memories the day's Thoughts cite that are not among `memories` (older, or retired), with what their sources cite, so a
+   * Thought resting on something heard or hidden through a Memory can be left out. Never given to the Episode_Writer.
+   */
+  citedMemories: readonly Readonly<{ id: string; observationIds: readonly string[]; lineIds: readonly string[] }>[];
   facts: readonly DayFact[];
   memories: readonly DayMemory[];
   beliefs: readonly DayBelief[];
@@ -403,6 +408,8 @@ export class PgEpisodeRepository implements EpisodeRepository {
     // Memories and Beliefs, from each Mate's continuity.
     const dayIds = new Set([...observations.rows.map((row) => String(row.id)), ...lines.map((line) => line.id)]);
     const memories: DayMemory[] = [];
+    const citedByThoughts = new Set(thoughts.flatMap((thought) => thought.cites));
+    const citedMemories: { id: string; observationIds: readonly string[]; lineIds: readonly string[] }[] = [];
     const beliefs: DayBelief[] = [];
     for (const row of mates) {
       const continuity = isRecord(row.continuity) ? row.continuity : {};
@@ -426,6 +433,12 @@ export class PgEpisodeRepository implements EpisodeRepository {
         .sort((left, right) => right.importance - left.importance || right.createdAt.localeCompare(left.createdAt))
         .slice(0, MEMORIES_BEARING_PER_MATE);
       memories.push(...held.filter((memory) => memory.keptToday), ...bearing);
+      const given = new Set(memories.map((memory) => memory.id));
+      for (const value of Array.isArray(continuity.memories) ? continuity.memories : []) {
+        if (isRecord(value) && typeof value.id === "string" && citedByThoughts.has(value.id) && !given.has(value.id)) {
+          citedMemories.push({ id: value.id, ...citedIds(value.sources) });
+        }
+      }
       for (const value of Array.isArray(continuity.beliefs) ? continuity.beliefs : []) {
         if (!isRecord(value) || value.retired !== undefined || typeof value.id !== "string") continue;
         const formedAt = isoOrNull(value.formedAt);
@@ -477,15 +490,17 @@ export class PgEpisodeRepository implements EpisodeRepository {
       ...memories.flatMap((memory) => memory.lineIds),
       ...beliefs.flatMap((belief) => belief.lineIds),
       ...facts.flatMap((fact) => fact.lineIds),
+      ...citedMemories.flatMap((memory) => memory.lineIds),
     ])].filter((id) => isUuid(id) && !dayLineIds.has(id));
     const earlierLines = earlierLineIds.length === 0 ? [] : (await this.client.query<Row>(`
       SELECT m.id, m.observation_ids,
-        coalesce((SELECT array_agg(DISTINCT cited) FROM app.mate_thought AS t
-          CROSS JOIN LATERAL unnest(array_append(t.cited_ids, t.perception_id::text)) AS cited
-          WHERE t.organization_id = m.organization_id AND t.environment_id = m.environment_id AND t.channel_message_id = m.id),
-          '{}') AS thought_cites
+        coalesce(array_agg(DISTINCT cited.id) FILTER (WHERE cited.id IS NOT NULL), '{}') AS thought_cites
       FROM app.channel_message AS m
+      LEFT JOIN app.mate_thought AS t
+        ON t.organization_id = $1 AND t.environment_id = $2 AND t.channel_message_id = ANY($3::uuid[]) AND t.channel_message_id = m.id
+      LEFT JOIN LATERAL unnest(array_append(t.cited_ids, t.perception_id::text)) AS cited(id) ON true
       WHERE m.organization_id = $1 AND m.environment_id = $2 AND m.id = ANY($3::uuid[])
+      GROUP BY m.id, m.observation_ids
     `, [org, environmentId, earlierLineIds])).rows.map((row) => ({
       id: String(row.id),
       rests: [...stringList(row.observation_ids), ...stringList(row.thought_cites)],
@@ -499,6 +514,7 @@ export class PgEpisodeRepository implements EpisodeRepository {
       ...memories.flatMap((memory) => memory.observationIds),
       ...beliefs.flatMap((belief) => belief.observationIds),
       ...facts.flatMap((fact) => fact.observationIds),
+      ...citedMemories.flatMap((memory) => memory.observationIds),
       ...earlierLines.flatMap((line) => line.rests),
     ])].filter(isUuid);
     // Two index reads, by time and by id, rather than one OR that would scan the World's Observations.
@@ -573,6 +589,7 @@ export class PgEpisodeRepository implements EpisodeRepository {
       })),
       excludedObservationIds: [...excludedIds],
       excludedLineIds,
+      citedMemories,
       facts,
       memories,
       beliefs,

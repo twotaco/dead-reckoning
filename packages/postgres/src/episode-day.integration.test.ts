@@ -357,19 +357,21 @@ describeDatabase("PostgreSQL: loading a World's day for its episode", () => {
     // Yesterday's line B came from a Thought about something heard, though the line itself cites nothing.
     await insertThought(ids.earlierThought, ids.watcher, ids.olderHeard, [], ids.earlierLineB, at("09:00", "2026-11-18"));
     await insertThought(ids.citingThought, ids.wanderer, ids.seen,
-      [ids.citedHidden, ids.earlierLineA, ids.earlierLineB, ids.earlierLineC], null, at("11:00"));
+      [ids.citedHidden, ids.earlierLineA, ids.earlierLineB, ids.earlierLineC, "mem-unrelated", "mem-today"], null, at("11:00"));
     await q(`INSERT INTO app.world_fact (id, organization_id, environment_id, statement, sources, established_at)
       VALUES ($1, $2, $3, 'The secret is kept.', $4::jsonb, $5)`,
     [ids.factRests, org, ids.world, JSON.stringify([{ kind: "sensed", observationId: ids.factHidden }]), at("11:00")]);
 
     const day = (await loadDay(agent("episode_write")))!;
     expect(day.thoughts.find((item) => item.id === ids.citingThought)?.cites)
-      .toEqual([ids.citedHidden, ids.earlierLineA, ids.earlierLineB, ids.earlierLineC]);
+      .toEqual([ids.citedHidden, ids.earlierLineA, ids.earlierLineB, ids.earlierLineC, "mem-unrelated", "mem-today"]);
     expect(day.facts.find((fact) => fact.id === ids.factRests)).toMatchObject({ observationIds: [ids.factHidden], lineIds: [] });
     expect([...day.excludedObservationIds].sort()).toEqual([
       ids.heard, ids.hidden, ids.hiddenYesterday, ids.citedHidden, ids.factHidden, ids.olderHeard, ids.olderHidden,
     ].sort());
     expect([...day.excludedLineIds].sort()).toEqual([ids.earlierLineA, ids.earlierLineB].sort());
+    // A Memory the day only cites comes with what its sources cite, so its Thought can be judged.
+    expect(day.citedMemories).toEqual([{ id: "mem-unrelated", observationIds: [ids.lastWeek], lineIds: [] }]);
     // Earlier lines are read only to judge them: they are not among the day's lines.
     expect(day.lines.map((line) => line.id)).not.toContain(ids.earlierLineC);
   });

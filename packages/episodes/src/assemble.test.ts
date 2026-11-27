@@ -49,6 +49,7 @@ function day(overrides: Partial<DayRecords> = {}): DayRecords {
     ],
     excludedObservationIds: ["obs-heard"],
     excludedLineIds: [],
+    citedMemories: [],
     lines: [
       // The Watcher's line about the deer, with its picture.
       line("line-deer", "09:02", { mediaIds: ["media-deer"], observationIds: ["obs-deer"], picture: "A deer looking at the camera." }),
@@ -312,6 +313,21 @@ describe("assembleDay: what stays out (Requirements 1.4, 1.5)", () => {
     const records = day({ lines: day().lines.map((item) => (item.id === "line-deer" ? { ...item, mediaIds: ["media-gone"] } : item)) });
     const material = ready(await assemble(records));
     expect(momentWithLine(material, "line-deer")!.lines.find((item) => item.storedId === "line-deer")).not.toHaveProperty("pictureNote");
+  });
+
+  it("leaves out a Moment whose Thought cites a Memory resting on something heard, given or only cited", async () => {
+    // mem-heard is among the day's Memories and is left out; mem-old is an older Memory the day only cites.
+    for (const memory of ["mem-heard", "mem-old"]) {
+      const records = day({
+        thoughts: day().thoughts.map((item) => (item.id === "t-wander" ? { ...item, cites: [memory] } : item)),
+        citedMemories: [{ id: "mem-old", observationIds: [], lineIds: ["line-heard"] }],
+      });
+      const text = JSON.stringify(ready(await assemble(records)));
+      for (const gone of ["t-wander", "t-deer", "line-deer", "mem-old"]) expect(text).not.toContain(gone);
+    }
+    // A Thought citing a Memory that stays is kept.
+    const kept = day({ thoughts: day().thoughts.map((item) => (item.id === "t-wander" ? { ...item, cites: ["mem-deer"] } : item)) });
+    expect(JSON.stringify(ready(await assemble(kept)))).toContain("t-wander");
   });
 
   it("writes nothing and changes nothing it is given", async () => {

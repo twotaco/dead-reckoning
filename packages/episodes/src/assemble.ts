@@ -181,6 +181,12 @@ export async function assembleDay(day: DayRecords, options: AssembleOptions): Pr
     ...day.lines.filter((line) => citesExcluded(line.observationIds)).map((line) => line.id),
     ...day.excludedLineIds,
   ]);
+  // A Memory a Thought cites, kept or not, goes when it rests on something heard or hidden or on a line that went.
+  const memorySources = new Map([...day.memories, ...day.citedMemories].map((memory) => [memory.id, memory]));
+  const memoryDropped = (id: string) => {
+    const memory = memorySources.get(id);
+    return memory !== undefined && (citesExcluded(memory.observationIds) || memory.lineIds.some((lineId) => droppedLines.has(lineId)));
+  };
   const excludedResult = (action: DayRecords["actions"][number]) => action.resultObservationId !== null && excluded.has(action.resultObservationId);
   for (let changed = true; changed;) {
     changed = false;
@@ -189,7 +195,7 @@ export async function assembleDay(day: DayRecords, options: AssembleOptions): Pr
       if (draft.dropped) continue;
       const holds = (lineId: string | null) => lineId !== null && momentOfLine.get(lineId) === momentId;
       const holdsDropped = [...droppedLines].some(holds) || day.actions.some((action) => excludedResult(action) && holds(action.lineId));
-      const restsOnDropped = (id: string) => excluded.has(id) || droppedLines.has(id);
+      const restsOnDropped = (id: string) => excluded.has(id) || droppedLines.has(id) || memoryDropped(id);
       if (holdsDropped || thoughts.some((thought) => restsOnDropped(thought.perceptionId) || thought.cites.some(restsOnDropped))) {
         draft.dropped = true;
         changed = true;
