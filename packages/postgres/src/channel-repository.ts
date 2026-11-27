@@ -172,6 +172,61 @@ export type NewWorldFact = Readonly<{ statement: string; sources: readonly unkno
 /** Active World facts a World holds at most. */
 export const WORLD_FACTS_MAX = 40;
 
+/** An earlier State of a place: the place it replaced, with when it was established and when it was retired. */
+export type WorldPlaceBefore = Readonly<{ statement: string; establishedAt: string; retiredAt: string | null }>;
+
+/** A named place in the World's space, settled from pictures, member words and Arrivals, shared by every Mate. */
+export type WorldPlace = Readonly<{
+  id: string; placeName: string; statement: string; sources: readonly unknown[]; establishedAt: string;
+  importance: number; history: readonly WorldPlaceBefore[]; changes: number; firstAt: string;
+}>;
+
+/** What a new place is saved with; importance (1 to 5) is 3 when not given. */
+export type NewWorldPlace = Readonly<{
+  placeName: string; statement: string; sources: readonly unknown[]; importance?: number;
+  replaces?: string; changes?: number; firstAt?: string;
+}>;
+
+/** The most earlier States read with one place. */
+export const PLACE_HISTORY_GIVEN = 3;
+
+/** Active World places a World holds at most. */
+export const PLACES_MAX = 20;
+
+/** A Mate's learned route to a named place, written on Arrival. */
+export type RouteFactEntry = Readonly<{
+  id: string; placeName: string; movesSummary: string; totalDistanceMm: number;
+  citedLookAgainId: string; citedActionRecordIds: readonly string[]; createdAt: string;
+}>;
+
+/** What a new Route_Fact is saved with. */
+export type NewRouteFactEntry = Readonly<{
+  placeName: string; movesSummary: string; totalDistanceMm: number;
+  citedLookAgainId: string; citedActionRecordIds: readonly string[];
+}>;
+
+/** One attempt by a Mate to go to a named place. */
+export type GoToRecord = Readonly<{
+  id: string; placeName: string; routeFactId: string | null;
+  sequencesUsed: number; arrived: boolean; startedAt: string; endedAt: string | null;
+}>;
+
+/** Repository for a Mate's Route_Facts. */
+export interface RouteFactRepository {
+  /** Active Route_Facts for the Mate, newest first. */
+  routeFacts(environmentId: string, mateId: string): Promise<readonly RouteFactEntry[]>;
+  /** Calls app.write_route_fact; returns the new id or null when no insert happened. */
+  writeRouteFact(environmentId: string, mateId: string, entry: NewRouteFactEntry): Promise<string | null>;
+}
+
+/** Repository for a Mate's Go_To records. */
+export interface GoToRepository {
+  /** Calls app.start_go_to; returns the new id. */
+  startGoTo(environmentId: string, mateId: string, placeName: string, routeFactId: string | null): Promise<string>;
+  /** Calls app.close_go_to. */
+  closeGoTo(goToId: string, sequencesUsed: number, arrived: boolean): Promise<void>;
+}
+
 /** What a Mate thought about one Perception, as it is saved. */
 export type NewMateThought = Readonly<{
   environmentId: string;
@@ -239,6 +294,17 @@ export interface ChannelRepository {
   replaceWorldFact(environmentId: string, replacedId: string, fact: NewWorldFact): Promise<boolean>;
   /** Retires an active fact with its reason; false if it was not active. */
   retireWorldFact(environmentId: string, factId: string, reason: string): Promise<boolean>;
+  /** The World's active places, oldest first, each with its latest earlier States. */
+  worldPlaces(environmentId: string): Promise<readonly WorldPlace[]>;
+  /** Adds a place; with 20 active, retires the oldest with the fewest Sources first. */
+  addWorldPlace(environmentId: string, place: NewWorldPlace): Promise<void>;
+  /**
+   * Retires an active place as replaced and adds the place that changed its State; false when the replaced place
+   * is not active in this World.
+   */
+  replaceWorldPlace(environmentId: string, replacedId: string, place: NewWorldPlace): Promise<boolean>;
+  /** Retires an active place with its reason. */
+  retireWorldPlace(environmentId: string, placeId: string, reason: string): Promise<void>;
   /** Messages after a point in the Channel, oldest first. */
   since(environmentId: string, sequence: number, limit?: number): Promise<readonly ChannelMessageRecord[]>;
   /** Saves what a Mate has come to believe; false if it changed meanwhile. */
@@ -452,6 +518,100 @@ export class PgChannelRepository implements ChannelRepository {
       WHERE organization_id = $1 AND environment_id = $2 AND id = $3 AND retired_at IS NULL
     `, [this.context.organizationId, environmentId, factId, reason.slice(0, 300)]);
     return result.rowCount === 1;
+  }
+
+  async worldPlaces(environmentId: string): Promise<readonly WorldPlace[]> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT id, place_name, statement, sources, established_at, importance, changes, first_at FROM app.world_place
+      WHERE organization_id = $1 AND environment_id = $2 AND retired_at IS NULL
+      ORDER BY established_at, id
+    `, [this.context.organizationId, environmentId]);
+    const chains = await this.client.query<Row>(`
+      WITH RECURSIVE chain AS (
+        SELECT a.id AS root, p.statement, p.established_at, p.retired_at, p.replaces, 1 AS depth
+        FROM app.world_place a
+        JOIN app.world_place p ON p.organization_id = a.organization_id AND p.environment_id = a.environment_id AND p.id = a.replaces
+        WHERE a.organization_id = $1 AND a.environment_id = $2 AND a.retired_at IS NULL
+        UNION ALL
+        SELECT c.root, p.statement, p.established_at, p.retired_at, p.replaces, c.depth + 1
+        FROM chain c
+        JOIN app.world_place p ON p.organization_id = $1 AND p.environment_id = $2 AND p.id = c.replaces
+        WHERE c.depth < $3
+      )
+      SELECT root, statement, established_at, retired_at FROM chain ORDER BY root, depth
+    `, [this.context.organizationId, environmentId, PLACE_HISTORY_GIVEN]);
+    const before = new Map<string, WorldPlaceBefore[]>();
+    for (const row of chains.rows) {
+      const list = before.get(String(row.root)) ?? [];
+      list.push({ statement: String(row.statement), establishedAt: isoTime(row.established_at), retiredAt: row.retired_at === null ? null : isoTime(row.retired_at) });
+      before.set(String(row.root), list);
+    }
+    return result.rows.map((row) => ({
+      id: String(row.id), placeName: String(row.place_name), statement: String(row.statement),
+      sources: Array.isArray(row.sources) ? row.sources : [],
+      establishedAt: isoTime(row.established_at), importance: Number(row.importance),
+      history: before.get(String(row.id)) ?? [], changes: Number(row.changes), firstAt: isoTime(row.first_at),
+    }));
+  }
+
+  async addWorldPlace(environmentId: string, place: NewWorldPlace): Promise<void> {
+    this.#assertScope(environmentId);
+    await this.#lockPlaces(environmentId);
+    await this.#makePlaceRoom(environmentId);
+    await this.client.query(`
+      INSERT INTO app.world_place (organization_id, environment_id, place_name, statement, sources, importance)
+      VALUES ($1, $2, $3, $4, $5::jsonb, $6)
+    `, [this.context.organizationId, environmentId, place.placeName, place.statement,
+      JSON.stringify(place.sources), place.importance ?? 3]);
+  }
+
+  async replaceWorldPlace(environmentId: string, replacedId: string, place: NewWorldPlace): Promise<boolean> {
+    this.#assertScope(environmentId);
+    await this.#lockPlaces(environmentId);
+    const replaced = await this.client.query<Row>(`
+      UPDATE app.world_place SET retired_at = now(), retired_reason = 'Replaced by a newer state.'
+      WHERE organization_id = $1 AND environment_id = $2 AND id = $3 AND retired_at IS NULL
+      RETURNING changes, first_at::text AS first_at
+    `, [this.context.organizationId, environmentId, replacedId]);
+    const row = replaced.rows[0];
+    if (row === undefined) return false;
+    await this.#makePlaceRoom(environmentId);
+    await this.client.query(`
+      INSERT INTO app.world_place (organization_id, environment_id, place_name, statement, sources, importance, replaces, changes, first_at)
+      VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9::timestamptz)
+    `, [this.context.organizationId, environmentId, place.placeName, place.statement,
+      JSON.stringify(place.sources), place.importance ?? 3,
+      replacedId, Number(row.changes) + 1, row.first_at]);
+    return true;
+  }
+
+  async retireWorldPlace(environmentId: string, placeId: string, reason: string): Promise<void> {
+    this.#assertScope(environmentId);
+    await this.client.query(`
+      UPDATE app.world_place SET retired_at = now(), retired_reason = $4
+      WHERE organization_id = $1 AND environment_id = $2 AND id = $3 AND retired_at IS NULL
+    `, [this.context.organizationId, environmentId, placeId, reason.slice(0, 300)]);
+  }
+
+  async #lockPlaces(environmentId: string): Promise<void> {
+    await this.client.query("SELECT pg_advisory_xact_lock(hashtextextended('world_place:' || $1::text, 0))", [environmentId]);
+  }
+
+  async #makePlaceRoom(environmentId: string): Promise<void> {
+    const active = await this.client.query<Row>(`
+      SELECT id FROM app.world_place
+      WHERE organization_id = $1 AND environment_id = $2 AND retired_at IS NULL
+      ORDER BY jsonb_array_length(sources), established_at, id
+    `, [this.context.organizationId, environmentId]);
+    const room = Math.max(0, active.rows.length - (PLACES_MAX - 1));
+    const toRetire = active.rows.slice(0, room).map((row) => String(row.id));
+    if (toRetire.length > 0) {
+      await this.client.query(`
+        UPDATE app.world_place SET retired_at = now(), retired_reason = 'Made room for a newer place.'
+        WHERE organization_id = $1 AND environment_id = $2 AND id = ANY($3::uuid[]) AND retired_at IS NULL
+      `, [this.context.organizationId, environmentId, toRetire]);
+    }
   }
 
   async saveSummary(environmentId: string, summary: WorldSummary & Readonly<{ thoughtsThroughId?: string | null }>): Promise<boolean> {
@@ -966,6 +1126,60 @@ export class PgChannelRepository implements ChannelRepository {
     if (!this.context.environmentIds.includes(environmentId)) {
       throw new Error("That World is outside the current principal scope.");
     }
+  }
+}
+
+export class PgRouteFactRepository implements RouteFactRepository {
+  constructor(
+    private readonly client: RepositoryTransactionClient,
+    private readonly context: VerifiedPrincipalContext,
+  ) {}
+
+  async routeFacts(environmentId: string, mateId: string): Promise<readonly RouteFactEntry[]> {
+    const result = await this.client.query<Row>(`
+      SELECT id, place_name, moves_summary, total_distance_mm, cited_look_again_id, cited_action_record_ids, created_at
+      FROM app.route_fact
+      WHERE organization_id = $1 AND environment_id = $2 AND mate_id = $3 AND retired_at IS NULL
+      ORDER BY created_at DESC, id DESC
+    `, [this.context.organizationId, environmentId, mateId]);
+    return result.rows.map((row) => ({
+      id: String(row.id),
+      placeName: String(row.place_name),
+      movesSummary: String(row.moves_summary),
+      totalDistanceMm: Number(row.total_distance_mm),
+      citedLookAgainId: String(row.cited_look_again_id),
+      citedActionRecordIds: uuidArray(row.cited_action_record_ids),
+      createdAt: isoTime(row.created_at),
+    }));
+  }
+
+  async writeRouteFact(environmentId: string, mateId: string, entry: NewRouteFactEntry): Promise<string | null> {
+    const result = await this.client.query<Row>(`
+      SELECT app.write_route_fact($1, $2, $3, $4, $5, $6, $7) AS id
+    `, [environmentId, mateId, entry.placeName, entry.movesSummary, entry.totalDistanceMm,
+      entry.citedLookAgainId, entry.citedActionRecordIds]);
+    const id = result.rows[0]?.id;
+    return id === null || id === undefined ? null : String(id);
+  }
+}
+
+export class PgGoToRepository implements GoToRepository {
+  constructor(
+    private readonly client: RepositoryTransactionClient,
+    private readonly context: VerifiedPrincipalContext,
+  ) {}
+
+  async startGoTo(environmentId: string, mateId: string, placeName: string, routeFactId: string | null): Promise<string> {
+    const result = await this.client.query<Row>(`
+      SELECT app.start_go_to($1, $2, $3, $4) AS id
+    `, [environmentId, mateId, placeName, routeFactId]);
+    return String(result.rows[0]!.id);
+  }
+
+  async closeGoTo(goToId: string, sequencesUsed: number, arrived: boolean): Promise<void> {
+    await this.client.query(`
+      SELECT app.close_go_to($1, $2, $3)
+    `, [goToId, sequencesUsed, arrived]);
   }
 }
 

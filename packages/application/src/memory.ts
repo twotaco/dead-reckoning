@@ -257,6 +257,18 @@ export function givenFacts(facts: readonly StoredFact[], clock: (iso: string) =>
   });
 }
 
+/** The most Place_Facts added in one wrap-up. */
+export const PLACES_ADDED_MAX = 3;
+
+/** Active World places a World holds at most. */
+export const PLACES_MAX = 20;
+
+/** The most places one Mate's Thought or line is given. */
+export const PLACES_GIVEN_MAX = 8;
+
+/** The most earlier States given with one place. */
+export const PLACE_HISTORY_GIVEN = 3;
+
 /** What a Mate learned about one member, after its Sources were checked. */
 export type CheckedPerson = Readonly<{ memberUserId: string; name: string; text: string; sources: readonly Source[] }>;
 

@@ -624,6 +624,43 @@ export const TABLE_MANIFEST: readonly TableEntry[] = [
     writer: update("background_agent", "character_write", "retired_at = now(), retired_reason = 'changed'"),
   },
   {
+    // A Mate learns its way around: a named Place in this World's space, settled from pictures, member words and Arrivals.
+    table: "world_place",
+    class: "world",
+    ownership: "world",
+    seed: `INSERT INTO app.world_place (id, organization_id, environment_id, place_name, statement, sources, replaces, retired_at, retired_reason)
+      VALUES ({{id:world_place_before}}, {{org}}, {{env}}, 'Hallway {{W}}', 'The hallway in {{W}} was narrow.', '["seed"]', NULL, now(), 'changed'),
+        ({{id:world_place}}, {{org}}, {{env}}, 'Hallway {{W}}', 'The hallway in {{W}} is wide.', '["seed"]', {{id:world_place_before}}, NULL, NULL)`,
+    // Replaces an earlier place of its own World, so the replaces key can be probed.
+    key: { id: "{{id:world_place}}" },
+    reader: read("administrator"),
+    writer: update("background_agent", "character_write", "retired_at = now(), retired_reason = 'changed'"),
+  },
+  {
+    // A Mate learns its way around: a Mate's learned route to a named place, written only by definer functions.
+    table: "route_fact",
+    class: "world",
+    ownership: "world",
+    seed: `INSERT INTO app.route_fact (id, organization_id, environment_id, mate_id, provider_id, place_name, moves_summary, total_distance_mm, cited_look_again_id)
+      VALUES ({{id:route_fact}}, {{org}}, {{env}}, {{id:mate}}, {{id:board_device}}, 'Kitchen {{W}}', 'Move 1: finished every step; measured 500 mm and 0 mm.', 500, {{id:observation}})`,
+    key: { id: "{{id:route_fact}}" },
+    reader: read("administrator"),
+    writer: null,
+    ownershipNote: definerOnly,
+  },
+  {
+    // A Mate learns its way around: each Go_To attempt a Mate makes, written only by definer functions.
+    table: "go_to_record",
+    class: "world",
+    ownership: "world",
+    seed: `INSERT INTO app.go_to_record (id, organization_id, environment_id, mate_id, place_name, ended_at, arrived, route_fact_id)
+      VALUES ({{id:go_to_record}}, {{org}}, {{env}}, {{id:mate}}, 'Kitchen {{W}}', now(), true, {{id:route_fact}})`,
+    key: { id: "{{id:go_to_record}}" },
+    reader: read("administrator"),
+    writer: null,
+    ownershipNote: definerOnly,
+  },
+  {
     table: "world_summary",
     class: "world",
     ownership: "world",
@@ -768,6 +805,10 @@ export const UNSCOPED_REFERENCES: Readonly<Record<string, Readonly<{ reason: str
   "membership.user_id": {
     reason: "An account belongs to no one Organization; a membership is what ties it to one.",
     coveredBy: "membership_insert",
+  },
+  "go_to_record.route_fact_id": {
+    reason: "Keeps ON DELETE SET NULL, which PostgreSQL 14 cannot express on a key with organization_id.",
+    coveredBy: "go_to_record_route_fact_is_own",
   },
 };
 

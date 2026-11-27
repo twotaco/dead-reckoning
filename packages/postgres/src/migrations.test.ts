@@ -78,6 +78,7 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       { table_schema: "app", table_name: "gateway" },
       { table_schema: "app", table_name: "gateway_pairing" },
       { table_schema: "app", table_name: "gateway_status_event" },
+      { table_schema: "app", table_name: "go_to_record" },
       { table_schema: "app", table_name: "installed_device" },
       { table_schema: "app", table_name: "installed_device_part" },
       { table_schema: "app", table_name: "investigation" },
@@ -99,6 +100,7 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       { table_schema: "app", table_name: "provider_capability" },
       { table_schema: "app", table_name: "return_policy_state" },
       { table_schema: "app", table_name: "review_request" },
+      { table_schema: "app", table_name: "route_fact" },
       { table_schema: "app", table_name: "service_principal" },
       { table_schema: "app", table_name: "service_principal_environment" },
       { table_schema: "app", table_name: "social_account" },
@@ -106,6 +108,7 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       { table_schema: "app", table_name: "turn_input_record" },
       { table_schema: "app", table_name: "world_event_sequence" },
       { table_schema: "app", table_name: "world_fact" },
+      { table_schema: "app", table_name: "world_place" },
       { table_schema: "app", table_name: "world_summary" },
       { table_schema: "catalog", table_name: "connection_protocol" },
       { table_schema: "catalog", table_name: "device_model" },
@@ -480,8 +483,8 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       ORDER BY relation.relname
     `);
 
-    // 52 since A Mate searches with its Body (migration 82) added body_search.
-    expect(tables.rows).toHaveLength(52);
+    // 55 since A Mate learns its way around (migration 89) added go_to_record, route_fact, world_place.
+    expect(tables.rows).toHaveLength(55);
     for (const table of tables.rows) {
       expect(table, table.table_name).toMatchObject({
         row_security: true,

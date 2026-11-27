@@ -80,6 +80,8 @@ function harness(options: Readonly<{
   recent?: Record<string, unknown>[];
   /** Facts the World already holds. */
   facts?: { id: string; statement: string; sources: unknown[]; establishedAt: string; importance?: number; history?: unknown[]; changes?: number; firstAt?: string }[];
+  /** Places the World already holds. */
+  places?: { id: string; placeName: string; statement: string; sources: unknown[]; establishedAt: string; importance?: number; history?: unknown[]; changes?: number; firstAt?: string }[];
   /** What saving a Mate's continuity answers, in turn; true once these run out. */
   saves?: boolean[];
   /** Saving a continuity changes the Mate the next read sees, as the database does. */
@@ -146,6 +148,10 @@ function harness(options: Readonly<{
       addWorldFact: async (_env: string, fact: Record<string, unknown>) => { addedFacts.push(fact); return []; },
       replaceWorldFact: async (_env: string, replacedId: string, fact: Record<string, unknown>) => { replacedFacts.push([replacedId, fact]); return true; },
       retireWorldFact: async (...args: unknown[]) => { retiredFacts.push(args); return true; },
+      worldPlaces: async () => options.places ?? [],
+      addWorldPlace: async () => { /* stand-in */ },
+      replaceWorldPlace: async () => true,
+      retireWorldPlace: async () => { /* stand-in */ },
       saveSummary: async (_env: string, summary: { thoughtsThroughId?: string | null }) => {
         summaries.push(summary);
         // The summary remembers how far the Thoughts were reflected on, as the database does.

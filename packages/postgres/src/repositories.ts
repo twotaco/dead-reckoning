@@ -24,7 +24,10 @@ import { PgWorldRepository, type WorldRepository } from "./world-repository.js";
 import { PgCharacterTurnRepository, type CharacterTurnRepository } from "./character-turn-repository.js";
 import { PgWorldSetupRepository, type WorldSetupRepository } from "./world-setup-repository.js";
 import { PgPendingWorkRepository, type PendingWorkRepository } from "./pending-work.js";
-import { PgChannelRepository, type ChannelRepository } from "./channel-repository.js";
+import {
+  PgChannelRepository, PgRouteFactRepository, PgGoToRepository,
+  type ChannelRepository, type RouteFactRepository, type GoToRepository,
+} from "./channel-repository.js";
 import { PgEpisodeRepository, type EpisodeRepository } from "./episode-repository.js";
 import { PgSocialRepository } from "./social-repository.js";
 import { PgPeopleRepository, type PeopleRepository } from "./people-repository.js";
@@ -251,6 +254,10 @@ export type TenantRepositories = Readonly<{
   events: EventInfrastructureRepository;
   /** The Animates MCP read tools; only an authorized Agent Client can use them. */
   agentReads: AgentReadRepository;
+  /** A Mate's Route_Facts: routes learned on Arrival. */
+  routeFacts: RouteFactRepository;
+  /** A Mate's Go_To records: each attempt to go to a named place. */
+  goTo: GoToRepository;
 }>;
 
 const repositoryTransaction = Symbol("repositoryTransaction");
@@ -1783,5 +1790,7 @@ export function createTenantRepositories(
     reviewRequests: new PgReviewRequestRepository(client, context),
     events: new PgEventInfrastructureRepository(client, context),
     agentReads: new PgAgentReadRepository(client),
+    routeFacts: new PgRouteFactRepository(client, context),
+    goTo: new PgGoToRepository(client, context),
   });
 }
