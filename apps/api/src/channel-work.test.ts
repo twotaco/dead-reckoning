@@ -1,10 +1,10 @@
-import { ACTIVE_MEMORIES_MAX, FACT_HISTORY_GIVEN as MEMORY_FACT_HISTORY_GIVEN, mateSystem, mateTurnSchema, MOMENT_CAP, noteModelUsage, THINK_SYSTEM, thinkSchema } from "@dead-reckoning/application";
+import { ACTIVE_MEMORIES_MAX, DECISION_HISTORY_GIVEN as MEMORY_DECISION_HISTORY_GIVEN, FACT_HISTORY_GIVEN as MEMORY_FACT_HISTORY_GIVEN, mateSystem, mateTurnSchema, MOMENT_CAP, noteModelUsage, THINK_SYSTEM, thinkSchema } from "@dead-reckoning/application";
 import fc from "fast-check";
 import type {
   ChannelModel, Consolidation, ConsolidationInput, DecideInput, Decided, DirectorChoice, EstablishInput, Established, DirectorInput, MateThought, MateTurn, MateTurnInput, Reflection, ReflectionInput, SearchStepInput, SearchStepResult, SpeechService, SummaryInput, ThoughtInput,
 } from "@dead-reckoning/application";
 import { ROOMBA_960_BOUNDED_MOVEMENT_POLICY, resolveMovementSettings } from "@dead-reckoning/domain";
-import { DeviceActionError, FACT_HISTORY_GIVEN, VoiceError } from "@dead-reckoning/postgres";
+import { DECISION_HISTORY_GIVEN, DeviceActionError, FACT_HISTORY_GIVEN, VoiceError } from "@dead-reckoning/postgres";
 import type {
   ChannelMate,
   ChannelObservation,
@@ -827,6 +827,10 @@ describe("the Channel's work", () => {
 
   it("reads as many earlier States for a fact as the Mate is given", async () => {
     expect(FACT_HISTORY_GIVEN).toBe(MEMORY_FACT_HISTORY_GIVEN);
+  });
+
+  it("reads as many earlier States for a decision as the Mate is given", async () => {
+    expect(DECISION_HISTORY_GIVEN).toBe(MEMORY_DECISION_HISTORY_GIVEN);
   });
 
   it("adds a decision the Exchange reached with a checked Source, and drops one with no valid source", async () => {

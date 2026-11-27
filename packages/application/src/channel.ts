@@ -618,6 +618,9 @@ export type Established = Readonly<{
 export type DecideInput = Readonly<{
   worldDescription: string;
   worldScenario: string;
+  /** The exchange just past, oldest first. */
+  lines: readonly ChannelLine[];
+  /** What the Exchange holds that a decision may cite: its lines (and who spoke) and the readings its lines cited. */
   exchange: ExchangeRecords;
   decisions: readonly Readonly<{ id: string; statement: string; status: "open" | "standing"; agreedBy: readonly string[] }>[];
 }>;

@@ -1315,6 +1315,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           const heldDecisions = await runner.run(as("character_write"), (repositories) => repositories.channel.worldDecisions(job.environmentId));
           const decided = await metered(as, job.environmentId, null, () => model.decide({
             worldDescription: world.description, worldScenario: scenario,
+            lines,
             exchange: citedReadings,
             decisions: heldDecisions.map((d) => ({ id: d.id, statement: d.statement, status: d.status, agreedBy: d.agreedBy })),
           }));
@@ -1323,11 +1324,11 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             return sources.length === 0 ? [] : [{ statement: decision.statement, status: decision.status, agreedBy: decision.agreedBy, sources, importance: decision.importance, supersedes: decision.supersedes }];
           });
           await runner.run(as("character_write"), async (repositories) => {
-            for (const item of decided.withdraw) await repositories.channel.retireWorldDecision(job.environmentId, item.id, item.reason);
             for (const { supersedes, ...decision } of addDecisions) {
               if (!supersedes) { await repositories.channel.addWorldDecision(job.environmentId, decision); continue; }
               if (!await repositories.channel.supersedWorldDecision(job.environmentId, supersedes, decision)) log(`the World's decision ${supersedes} was no longer held, so the new decision was not saved`);
             }
+            for (const item of decided.withdraw) await repositories.channel.retireWorldDecision(job.environmentId, item.id, item.reason);
           });
         } catch (error) {
           log(`the World's decisions weren't updated: ${error instanceof Error ? error.message : String(error)}`);

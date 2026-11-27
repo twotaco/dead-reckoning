@@ -160,6 +160,7 @@ describe("the decide schema", () => {
 describe("validateDecided", () => {
   const baseInput: DecideInput = {
     worldDescription: "A cottage.", worldScenario: "Watch it.",
+    lines: [],
     exchange: { observations: [], lines: [] },
     decisions: [{ id: "d1", statement: "Stay inside.", status: "standing", agreedBy: ["Ash"] }],
   };

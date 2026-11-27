@@ -119,6 +119,7 @@ export function shortDecide(input: DecideInput): Readonly<{ shown: unknown; real
   const ids = new ShortIds();
   const shown = {
     ...input,
+    lines: input.lines.map((item) => ({ ...item, id: ids.short("l", item.id) })),
     exchange: {
       observations: input.exchange.observations.map((item) => ({ ...item, id: ids.short("r", item.id) })),
       lines: input.exchange.lines.map((item) => ({ ...item, id: ids.short("l", item.id) })),
