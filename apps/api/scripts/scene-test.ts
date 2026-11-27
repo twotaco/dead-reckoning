@@ -38,10 +38,10 @@ import {
 } from "@dead-reckoning/application";
 import type {
   ChannelCapability, ChannelMate, ChannelMessageRecord, ChannelObservation, ClaimedWork, MateThoughtRecord, NewMateThought, PendingWorkKind, TenantRepositories,
-  TenantTransactionRunner, VerifiedPrincipalContext, WorldFact,
+  TenantTransactionRunner, VerifiedPrincipalContext, WorldDecision, WorldFact,
 } from "@dead-reckoning/postgres";
 
-import { DeviceActionError, FACT_HISTORY_GIVEN } from "@dead-reckoning/postgres";
+import { DECISION_HISTORY_GIVEN, DeviceActionError, FACT_HISTORY_GIVEN } from "@dead-reckoning/postgres";
 import { ROOMBA_960_BOUNDED_MOVEMENT_POLICY, resolveMovementSettings } from "@dead-reckoning/domain";
 
 import { channelWorkHandlers, postMemberMessage, worldClock } from "../src/channel-work.js";
@@ -252,6 +252,8 @@ async function play(file: string): Promise<Played> {
   let summary: { summary: string; throughSequence: number } | null = null;
   let factCount = 0;
   const worldFacts: WorldFact[] = [];
+  let decisionCount = 0;
+  const worldDecisions: WorldDecision[] = [];
   const usage: Usage[] = [];
   const thoughts: MateThoughtRecord[] = [];
   const given = new Map<string, string[]>();
@@ -324,6 +326,27 @@ async function play(file: string): Promise<Played> {
       retireWorldFact: async (_env: string, id: string) => {
         const at = worldFacts.findIndex((fact) => fact.id === id);
         if (at >= 0) worldFacts.splice(at, 1);
+        return at >= 0;
+      },
+      worldDecisions: async () => [...worldDecisions],
+      addWorldDecision: async (_env: string, decision: { statement: string; status: "open" | "standing"; agreedBy: readonly string[]; sources: readonly unknown[]; importance?: number }) => {
+        worldDecisions.push({ id: `decision-${++decisionCount}`, statement: decision.statement, status: decision.status, agreedBy: decision.agreedBy,
+          sources: decision.sources, establishedAt: now(), importance: decision.importance ?? 3, history: [], changes: 0, firstAt: now() });
+        return [];
+      },
+      supersedWorldDecision: async (_env: string, supersededId: string, decision: { statement: string; status: "open" | "standing"; agreedBy: readonly string[]; sources: readonly unknown[]; importance?: number }) => {
+        const at = worldDecisions.findIndex((held) => held.id === supersededId);
+        if (at < 0) return false;
+        const [superseded] = worldDecisions.splice(at, 1);
+        worldDecisions.push({ id: `decision-${++decisionCount}`, statement: decision.statement, status: decision.status, agreedBy: decision.agreedBy,
+          sources: decision.sources, establishedAt: now(), importance: decision.importance ?? 3,
+          changes: superseded!.changes + 1, firstAt: superseded!.firstAt,
+          history: [{ statement: superseded!.statement, status: superseded!.status, establishedAt: superseded!.establishedAt, retiredAt: now() }, ...superseded!.history].slice(0, DECISION_HISTORY_GIVEN) });
+        return true;
+      },
+      retireWorldDecision: async (_env: string, id: string) => {
+        const at = worldDecisions.findIndex((decision) => decision.id === id);
+        if (at >= 0) worldDecisions.splice(at, 1);
         return at >= 0;
       },
       saveSummary: async (_env: string, next: { summary: string; throughSequence: number; thoughtsThroughId?: string | null }) => {

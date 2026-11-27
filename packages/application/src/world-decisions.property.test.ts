@@ -1,0 +1,119 @@
+import fc from "fast-check";
+import { describe, expect, it } from "vitest";
+
+import { DECISION_HISTORY_GIVEN, DECISIONS_GIVEN_MAX, givenDecisions, OPEN_DECISIONS_GIVEN, type StoredDecision } from "./memory.js";
+
+const clock = (iso: string) => `at ${iso}`;
+const time = fc.integer({ min: 0, max: 400 }).map((day) => new Date(Date.parse("2026-11-01T00:00:00.000Z") + day * 3_600_000).toISOString());
+
+const storedDecision = fc.record({
+  id: fc.uuid(),
+  statement: fc.string({ minLength: 1, maxLength: 40 }),
+  status: fc.constantFrom("open" as const, "standing" as const),
+  agreedBy: fc.array(fc.string({ minLength: 1, maxLength: 20 }), { maxLength: 4 }),
+  establishedAt: time,
+  importance: fc.integer({ min: 1, max: 5 }),
+  changes: fc.integer({ min: 0, max: 40 }),
+  firstAt: time,
+  history: fc.array(
+    fc.record({
+      statement: fc.string({ minLength: 1, maxLength: 40 }),
+      status: fc.constantFrom("open" as const, "standing" as const),
+      establishedAt: time,
+      retiredAt: fc.option(time, { nil: null }),
+    }),
+    { maxLength: DECISION_HISTORY_GIVEN },
+  ),
+}) satisfies fc.Arbitrary<StoredDecision>;
+// Tests find a decision again by its words, so each statement ends with its own id to stay unique.
+const manyDecisions = fc.uniqueArray(storedDecision, { selector: (d) => d.id, maxLength: 40 })
+  .map((decisions) => decisions.map((d) => ({ ...d, statement: `${d.statement} ${d.id}` })));
+
+describe("the decisions a Mate is given", () => {
+  // Property 1: A Mate is never given more than Decisions_Given decisions
+  it("never gives more than 8, and all of them when there are 8 or fewer", () => {
+    fc.assert(fc.property(manyDecisions, (decisions) => {
+      const given = givenDecisions(decisions, clock);
+      expect(given.length).toBeLessThanOrEqual(DECISIONS_GIVEN_MAX);
+      const eligible = decisions.filter((d) => d.status === "standing").length
+        + Math.min(decisions.filter((d) => d.status === "open").length, OPEN_DECISIONS_GIVEN);
+      if (decisions.length <= DECISIONS_GIVEN_MAX && decisions.filter((d) => d.status === "open").length <= OPEN_DECISIONS_GIVEN) {
+        expect(given.length).toBe(decisions.length);
+      }
+      if (eligible >= DECISIONS_GIVEN_MAX) {
+        expect(given.length).toBe(DECISIONS_GIVEN_MAX);
+      }
+    }));
+  });
+
+  // Property 2: A Mate is never given more than Open_Decisions_Given open decisions
+  it("never gives more than 3 open decisions", () => {
+    fc.assert(fc.property(manyDecisions, (decisions) => {
+      const given = givenDecisions(decisions, clock);
+      const openGiven = given.filter((d) => d.status === "open").length;
+      expect(openGiven).toBeLessThanOrEqual(OPEN_DECISIONS_GIVEN);
+    }));
+  });
+
+  // Property 3: A standing decision that matters more is never left out for one that matters less
+  it("never leaves out a standing decision for one that matters less, and orders by importance then the latest", () => {
+    fc.assert(fc.property(manyDecisions.map((ds) => ds.filter((d) => d.status === "standing")), (decisions) => {
+      const given = givenDecisions(decisions, clock);
+      const chosen = new Set(given.map((item) => item.text));
+      const left = decisions.filter((d) => !chosen.has(d.statement));
+      const lowestGiven = Math.min(...given.map((item) => item.importance));
+      for (const d of left) expect(d.importance).toBeLessThanOrEqual(lowestGiven);
+      for (let n = 1; n < given.length; n += 1) expect(given[n - 1]!.importance).toBeGreaterThanOrEqual(given[n]!.importance);
+    }));
+  });
+
+  // Property 4: A standing decision is never dropped to make room for an open one
+  it("never drops a standing decision for a lower-importance open one", () => {
+    fc.assert(fc.property(manyDecisions, (decisions) => {
+      const given = givenDecisions(decisions, clock);
+      const givenTexts = new Set(given.map((item) => item.text));
+      const standingLeft = decisions.filter((d) => d.status === "standing" && !givenTexts.has(d.statement));
+      const openGiven = given.filter((d) => d.status === "open");
+      for (const left of standingLeft) {
+        for (const open of openGiven) {
+          expect(left.importance).toBeLessThanOrEqual(open.importance);
+        }
+      }
+    }));
+  });
+
+  // Property 5: The same decisions give the same Given_Decisions, in whatever order they are read
+  it("is the same for any order of the same decisions", () => {
+    fc.assert(fc.property(manyDecisions, fc.integer(), (decisions, seed) => {
+      const hash = (id: string) => [...id].reduce((h, c) => ((h * 2654435761 + c.charCodeAt(0)) | 0), seed);
+      const shuffled = [...decisions].sort((a, b) => hash(a.id) - hash(b.id));
+      expect(givenDecisions(shuffled, clock)).toEqual(givenDecisions(decisions, clock));
+    }));
+  });
+
+  // Property 6: Each Given_Decision's history is at most History_Given earlier states, newest first as stored
+  it("gives each decision at most three earlier states, newest first as stored", () => {
+    fc.assert(fc.property(manyDecisions, (decisions) => {
+      for (const item of givenDecisions(decisions, clock)) {
+        const decision = decisions.find((held) => held.statement === item.text)!;
+        expect(item.changes).toBe(decision.changes);
+        expect(item.before.length).toBeLessThanOrEqual(DECISION_HISTORY_GIVEN);
+        expect(item.before.map((earlier) => earlier.text)).toEqual(
+          decision.history.map((earlier) => earlier.statement).slice(0, DECISION_HISTORY_GIVEN),
+        );
+        expect(item.first).toBe(decision.changes === 0 ? item.since : clock(decision.firstAt));
+      }
+    }));
+  });
+
+  it("says since when and first for a decision with no earlier state", () => {
+    const [only] = givenDecisions([{
+      id: "d1", statement: "We will not use the main road at night.", status: "standing", agreedBy: ["Ash", "River"],
+      establishedAt: "2026-11-02T00:00:00.000Z", importance: 4, changes: 0, firstAt: "2026-11-02T00:00:00.000Z", history: [],
+    }], clock);
+    expect(only).toEqual({
+      text: "We will not use the main road at night.", status: "standing", agreed_by: ["Ash", "River"],
+      importance: 4, since: "at 2026-11-02T00:00:00.000Z", changes: 0, first: "at 2026-11-02T00:00:00.000Z", before: [],
+    });
+  });
+});

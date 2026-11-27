@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Pool, type PoolClient } from "pg";
 
-import { establishContext, type VerifiedPrincipalContext } from "./transaction-runner.js";
+import { DECISION_HISTORY_GIVEN } from "./channel-repository.js";
+import { establishContext, PgTenantTransactionRunner, type VerifiedPrincipalContext } from "./transaction-runner.js";
 
 const databaseUrl = process.env.POSTGRES_TEST_DATABASE_URL;
 const describeDatabase = databaseUrl ? describe : describe.skip;
@@ -21,6 +22,7 @@ const agent = (): VerifiedPrincipalContext => ({
 
 describeDatabase("PostgreSQL World decision", () => {
   let pool: Pool;
+  let runner: PgTenantTransactionRunner;
 
   const cleanup = async () => {
     await pool.query("DELETE FROM app.world_decision WHERE environment_id IN ($1, $2)", [seed.environment, otherWorld]);
@@ -47,6 +49,7 @@ describeDatabase("PostgreSQL World decision", () => {
 
   beforeAll(async () => {
     pool = new Pool({ connectionString: databaseUrl, max: 3 });
+    runner = new PgTenantTransactionRunner(pool);
     await pool.query(
       "INSERT INTO app.environment (id, organization_id, name) VALUES ($1, $2, 'Decision world') ON CONFLICT DO NOTHING",
       [otherWorld, seed.organization],
@@ -131,6 +134,61 @@ describeDatabase("PostgreSQL World decision", () => {
     await pool.query("UPDATE app.world_decision SET retired_at = now(), retired_reason = 'No longer relevant.' WHERE id = $1", [id]);
     await expect(pool.query("UPDATE app.world_decision SET retired_at = now(), retired_reason = 'Again.' WHERE id = $1", [id]))
       .rejects.toThrow(/can only be retired/u);
+  });
+
+  it("supersedes a decision all or nothing, carries the chain, and does nothing when the target is not active", async () => {
+    await cleanup();
+    const srcDecision = { statement: "An open question.", status: "open" as const, agreedBy: ["Ash"], sources: [{ kind: "told_by_mate", messageId: "00000000-0000-4000-8000-000000000001" }], importance: 2 };
+    const [open] = await runner.run(agent(), async (repositories) => {
+      await repositories.channel.addWorldDecision(seed.environment, srcDecision);
+      return repositories.channel.worldDecisions(seed.environment);
+    });
+    expect(open!.changes).toBe(0);
+    expect(open!.history).toEqual([]);
+    expect(open!.firstAt).toBe(open!.establishedAt);
+
+    expect(await runner.run(agent(), (repositories) =>
+      repositories.channel.supersedWorldDecision(seed.environment, open!.id, { statement: "The road at night is off limits.", status: "standing", agreedBy: ["Ash", "River"], sources: [{ kind: "told_by_mate", messageId: "00000000-0000-4000-8000-000000000002" }], importance: 3 }))).toBe(true);
+    const decisions = await runner.run(agent(), (repositories) => repositories.channel.worldDecisions(seed.environment));
+    expect(decisions.map((d) => d.statement)).toEqual(["The road at night is off limits."]);
+    expect(decisions[0]).toMatchObject({ importance: 3, changes: 1, firstAt: open!.firstAt, agreedBy: ["Ash", "River"] });
+    expect(decisions[0]!.history).toEqual([expect.objectContaining({ statement: "An open question.", status: "open" })]);
+    expect(decisions[0]!.history[0]!.retiredAt).not.toBeNull();
+    const retired = (await pool.query("SELECT retired_reason FROM app.world_decision WHERE id = $1", [open!.id])).rows[0];
+    expect(retired.retired_reason).toBe("Superseded by a newer decision.");
+
+    // The superseded decision is no longer active: nothing is added or retired.
+    expect(await runner.run(agent(), (repositories) =>
+      repositories.channel.supersedWorldDecision(seed.environment, open!.id, { statement: "Never saved.", status: "standing", agreedBy: [], sources: [{ kind: "told_by_mate", messageId: "00000000-0000-4000-8000-000000000003" }] }))).toBe(false);
+    // Another World's decision is not this World's to supersede.
+    const elsewhere = await insert(otherWorld, "An open question elsewhere.");
+    expect(await runner.run(agent(), (repositories) =>
+      repositories.channel.supersedWorldDecision(seed.environment, elsewhere, { statement: "Never saved.", status: "standing", agreedBy: [], sources: [{ kind: "told_by_mate", messageId: "00000000-0000-4000-8000-000000000004" }] }))).toBe(false);
+    expect((await pool.query("SELECT retired_at FROM app.world_decision WHERE id = $1", [elsewhere])).rows[0].retired_at).toBeNull();
+
+    // All or nothing: a failing insert rolls back the retirement.
+    await expect(runner.run(agent(), async (repositories) => {
+      await repositories.channel.supersedWorldDecision(seed.environment, decisions[0]!.id, { statement: "X".repeat(401), status: "standing", agreedBy: [], sources: [{ kind: "told_by_mate", messageId: "00000000-0000-4000-8000-000000000005" }] });
+    })).rejects.toThrow();
+    expect((await runner.run(agent(), (repositories) => repositories.channel.worldDecisions(seed.environment))).map((d) => d.id)).toEqual([decisions[0]!.id]);
+  });
+
+  it("gives a chain of history newest first, at most History_Given entries, with changes and firstAt right", async () => {
+    await cleanup();
+    await runner.run(agent(), (repositories) => repositories.channel.addWorldDecision(seed.environment, { statement: "Decision 0.", status: "open", agreedBy: [], sources: [{ kind: "told_by_mate", messageId: "00000000-0000-4000-8000-000000000001" }] }));
+    for (let n = 1; n <= 10; n += 1) {
+      await runner.run(agent(), async (repositories) => {
+        const [held] = await repositories.channel.worldDecisions(seed.environment);
+        await repositories.channel.supersedWorldDecision(seed.environment, held!.id, { statement: `Decision ${n}.`, status: "standing", agreedBy: [], sources: [{ kind: "told_by_mate", messageId: "00000000-0000-4000-8000-000000000001" }] });
+      });
+    }
+    const first = (await pool.query("SELECT established_at FROM app.world_decision WHERE statement = 'Decision 0.'")).rows[0].established_at;
+    const decisions = await runner.run(agent(), (repositories) => repositories.channel.worldDecisions(seed.environment));
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0]).toMatchObject({ statement: "Decision 10.", changes: 10 });
+    expect(new Date(decisions[0]!.firstAt).getTime()).toBe(new Date(first).getTime());
+    expect(decisions[0]!.history.map((earlier) => earlier.statement)).toEqual(["Decision 9.", "Decision 8.", "Decision 7."]);
+    expect(decisions[0]!.history).toHaveLength(DECISION_HISTORY_GIVEN);
   });
 
   it("world isolation: a supersedes reference to another Organization's decision is refused", async () => {
