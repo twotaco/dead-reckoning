@@ -65,7 +65,7 @@ type DayMaterial = {
   members: { key: string; memberId: string; name: string }[];
   summaryAtStart: string;
   previousEpisodes: { dayNumber: number; title: string; summary: string; openQuestions: string[]; cover?: Capture }[];
-  facts: { key: string; storedId: string; text: string; since: string; before?: string; changedToday: boolean }[];
+  facts: { key: string; storedId: string; text: string; since: string; before?: string; changedToday: boolean; holds: boolean; retiredAt?: string }[];
   beliefs: { key: string; storedId: string; mateKey: string; summary: string; disposition: string; changedToday: boolean; before?: string }[];
   memories: { key: string; storedId: string; mateKey: string; account: string; take: string; keptToday: boolean }[];
   moments: Moment[];
@@ -93,6 +93,7 @@ type Moment = {
 Where the fields come from:
 
 - **Crew.** `body` is the Body as one line of text, `"<alias>. Senses: …. Does: …."`, and is empty when the Mate has none. `voice` is `speechVoiceFor(profile.speechVoice, speechVoicesFor("generative"))`. `CrewProfile` maps `identitySummary`, `personalityTraits`, `voice`, `background` and `sampleLines`. A profile with no `background` gets its `lens`, `recurringConcerns` and `establishedFacts` joined instead, as the Mate page folds them.
+- **Facts.** A fact that began during the day and was retired or replaced before it ended has `holds: false` and its `retiredAt`, so the writer never takes a replaced statement as current.
 - **Members.** A member who wrote but has no name in the World is named by the line's label.
 - **Memories.** `take` is empty when the Memory has none.
 - **Actions.** `mateKey` is absent for an action the owner asked for directly. `asked` is `purpose`. `outcome` is the stored outcome, or else the approval status, or `no outcome yet` when approved. `reason` is `outcome_reason`, or else `blocked_reason`.

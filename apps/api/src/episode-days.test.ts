@@ -3,32 +3,47 @@ import { readFileSync } from "node:fs";
 import { assembleDay } from "@dead-reckoning/episodes";
 import { describe, expect, it } from "vitest";
 
-import { dayRecords, OVERLAY, withOverlay, zonedMidnight } from "../scripts/episode-days.js";
+import { BROKEN_DAY, dayRecords, OVERLAY, withOverlay, zonedMidnight } from "../scripts/episode-days.js";
 import type { Played, Scene } from "../scripts/scene-play.js";
 
 const DAYS = ["day-story-cottage", "day-calm-home"];
 const sceneOf = (day: string) => JSON.parse(readFileSync(`apps/api/scripts/scenes/${day}.json`, "utf8")) as Scene;
 
 describe("the Episode_Eval's recorded days (Requirement 8.1)", () => {
-  it("gives both day scenes the same pictures and stated readings, and leaves the scene files as they are", () => {
+  it("gives both day scenes the same camera pictures and stated readings, and leaves the scene files as they are", () => {
     for (const day of DAYS) {
       const before = readFileSync(`apps/api/scripts/scenes/${day}.json`, "utf8");
       const scene = sceneOf(day);
       const overlaid = withOverlay(scene);
-      // Every overlay time is a device report of the day, and only those steps change.
-      for (const at of Object.keys(OVERLAY)) expect(scene.steps.some((step) => step.at === at && step.sense !== undefined), `${day} ${at}`).toBe(true);
-      const changed = overlaid.steps.filter((step, index) => JSON.stringify(step) !== JSON.stringify(scene.steps[index]));
-      expect(changed.map((step) => step.at)).toEqual(Object.keys(OVERLAY));
-      expect(overlaid.steps.filter((step) => step.sense?.image !== undefined).map((step) => step.sense!.image)).toEqual([
-        "apps/api/scripts/scenes/pictures/deer-1447.jpg", "apps/api/scripts/scenes/pictures/sunroom-run.jpg",
-      ]);
-      // The readings added are the battery levels the summaries already state.
-      for (const step of overlaid.steps.filter((item) => item.sense?.reported !== undefined)) {
-        const level = (step.sense!.reported as { facts: { value: number }[] }).facts[0]!.value;
-        expect(step.sense!.summary).toContain(`${level}%`);
+      // Each reading goes on a report whose words already state it, and changes nothing else.
+      for (const [at, reported] of Object.entries(OVERLAY.readings)) {
+        const step = overlaid.steps.find((item) => item.at === at && item.sense?.reported !== undefined)!;
+        const original = scene.steps.find((item) => item.at === at)!;
+        expect(step.sense!.summary).toBe(original.sense!.summary);
+        expect(step.sense!.summary).toContain(`${(reported as { facts: { value: number }[] }).facts[0]!.value}%`);
       }
+      // Each picture is its own step, after the report of the same time, from a camera capability the scene's device has.
+      const added = overlaid.steps.filter((step) => step.sense?.image !== undefined);
+      expect(added.map((step) => [step.at, step.sense!.device, step.sense!.capability, step.sense!.image])).toEqual(
+        OVERLAY.pictures.map((picture) => [picture.at, picture.device, picture.capability, picture.image]));
+      for (const step of added) {
+        const capability = scene.bodies[step.sense!.device]!.find((item) => item.name === step.sense!.capability)!;
+        expect(capability.summary).toBe(step.sense!.summary);
+        expect(step.sense!.capability).toMatch(/camera|frame/u);
+      }
+      expect(overlaid.steps).toHaveLength(scene.steps.length + OVERLAY.pictures.length);
       expect(readFileSync(`apps/api/scripts/scenes/${day}.json`, "utf8")).toBe(before);
     }
+  });
+
+  it("treats a day whose wrap-up lost facts or memories, or a Perception with no Thought, as broken", () => {
+    const broken = [
+      "the World's facts weren't updated: timeout", "the World's fact fact-2 was no longer held, so its new state was not saved",
+      "Rumble's memories weren't consolidated: model refused", "Rumble's memories weren't consolidated: its profile kept changing",
+      "Rumble, Ledger kept obs-3 with no Thought after 3 attempts",
+    ];
+    for (const line of broken) expect(BROKEN_DAY.some((pattern) => pattern.test(line)), line).toBe(true);
+    expect(BROKEN_DAY.some((pattern) => pattern.test("Heartbeat: Rumble"))).toBe(false);
   });
 
   it("finds a time zone's local midnight", () => {
@@ -66,9 +81,17 @@ describe("the Episode_Eval's recorded days (Requirement 8.1)", () => {
       actions: [{ id: "action-1", providerId: "p-0", mateId: "mate-0", action: "local.action.dock", command: {}, label: "Dock", entry: undefined,
         purpose: "Back to the dock", askedIn: null, proposedIn: "m1", askedInLine: "m2", createdAt: at("06:42"), finishedAt: null,
         resultObservationId: null, resultMediaIds: [] }],
-      settled: [],
-      worldFacts: [{ id: "fact-1", statement: "A deer visits at dawn.", sources: [{ kind: "sensed", ids: ["obs-1"] }], establishedAt: at("06:50"),
-        importance: 3, history: [], changes: 0, firstAt: at("06:50") }],
+      settled: [{ actionId: "action-1", mateId: "mate-0", outcome: "inconclusive", afterSequence: 2, reason: "No result came back." }],
+      worldFacts: [
+        { id: "fact-0", statement: "Nothing visits.", sources: [], establishedAt: at("06:45"), retiredAt: at("06:50"), replaces: null,
+          importance: 3, history: [], changes: 0, firstAt: at("06:45") },
+        { id: "fact-old", statement: "The lake is calm.", sources: [], establishedAt: "2026-11-10T00:00:00.000Z", retiredAt: at("12:00"), replaces: null,
+          importance: 3, history: [], changes: 0, firstAt: "2026-11-10T00:00:00.000Z" },
+        { id: "fact-1", statement: "A deer visits at dawn.", sources: [{ kind: "sensed", observationId: "obs-1" }, { kind: "told_by_member", messageId: "m2" }],
+          establishedAt: at("06:50"), retiredAt: null, replaces: "fact-0", importance: 3, history: [], changes: 1, firstAt: "2026-11-10T00:00:00.000Z" },
+        { id: "fact-gone", statement: "The gate is shut.", sources: [], establishedAt: "2026-11-01T00:00:00.000Z", retiredAt: "2026-11-12T00:00:00.000Z",
+          replaces: null, importance: 3, history: [], changes: 0, firstAt: "2026-11-01T00:00:00.000Z" },
+      ],
       summary: null,
     } as unknown as Played;
 
@@ -77,8 +100,15 @@ describe("the Episode_Eval's recorded days (Requirement 8.1)", () => {
     expect(records.lines.map((line) => line.id)).toEqual(["m1", "m2"]);
     expect(records.lines[0]).toMatchObject({ mateId: "mate-0", picture: "A deer among trees.", observationIds: ["obs-1"] });
     expect(records.thoughts[0]).toMatchObject({ lineId: "m1", cites: ["obs-1"], momentId: "moment-1" });
-    expect(records.actions[0]).toMatchObject({ lineId: "m1", askedInLineId: "m2", providerAlias: "Moulder's chassis", approvalStatus: "pending" });
-    expect(records.facts[0]).toMatchObject({ observationIds: ["obs-1"], lineIds: [], changedToday: true });
+    expect(records.actions[0]).toMatchObject({
+      lineId: "m1", askedInLineId: "m2", providerAlias: "Moulder's chassis", approvalStatus: "pending", outcome: "inconclusive", outcomeReason: "No result came back.",
+    });
+    // As loadDay reads them: a fact that began and was replaced during the day is kept, retired, and the new one names what
+    // it replaced; one that began earlier and stopped holding before the day ended, or that was retired before the day, is not.
+    expect(records.facts.map((fact) => [fact.id, fact.retiredAt, fact.before])).toEqual([
+      ["fact-0", at("06:50"), null], ["fact-1", null, "Nothing visits."],
+    ]);
+    expect(records.facts[1]).toMatchObject({ observationIds: ["obs-1"], lineIds: ["m2"], changedToday: true });
     expect(records.members).toEqual([{ userId: "owner", name: "Owner" }]);
 
     const assembled = await assembleDay(records, { dayNumber: 1, fetchMedia: async (media) => media.objectKey });
@@ -86,6 +116,7 @@ describe("the Episode_Eval's recorded days (Requirement 8.1)", () => {
     const captures = assembled.material.moments.flatMap((moment) => moment.captures);
     expect(captures.map((capture) => [capture.kind, capture.text])).toEqual([["still", "A deer."], ["reading", "Battery: 100%"]]);
     expect(captures[0]!.mediaPath).toBe("apps/api/scripts/scenes/pictures/deer-1447.jpg");
+    expect(assembled.material.facts.map((fact) => [fact.text, fact.holds])).toEqual([["Nothing visits.", false], ["A deer visits at dawn.", true]]);
     const deer = assembled.material.moments.find((moment) => moment.lines.some((line) => line.storedId === "m1"))!;
     expect(deer.actions.map((action) => action.storedId)).toEqual(["action-1"]);
   });

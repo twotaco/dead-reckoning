@@ -125,10 +125,29 @@ describe("assembleDay: the World and its Crew", () => {
     ]);
     expect(material.members).toEqual([{ key: "y1", memberId: SAM, name: "Sam" }]);
     expect(material.summaryAtStart).toBe("The gate was shut yesterday.");
-    expect(material.facts).toEqual([{ key: "f1", storedId: "fact-gate", text: "The gate is open.", since: at("09:15"), before: "The gate is shut.", changedToday: true }]);
+    expect(material.facts).toEqual([
+      { key: "f1", storedId: "fact-gate", text: "The gate is open.", since: at("09:15"), before: "The gate is shut.", changedToday: true, holds: true },
+    ]);
     expect(material.previousEpisodes[0]).toMatchObject({
       dayNumber: 2, openQuestions: ["Who opened it?"], cover: { kind: "still", storedId: "media-cover", mediaPath: "/tmp/media-cover.jpg" },
     });
+  });
+});
+
+describe("assembleDay: facts that stopped holding", () => {
+  it("marks a fact retired or replaced during the day as no longer true, and one retired after it as holding", async () => {
+    const records = day({ facts: [
+      ...day().facts,
+      { id: "fact-shut", statement: "The gate is shut.", since: "2026-11-18T23:00:00.000Z", retiredAt: at("09:15"), before: null, changedToday: false,
+        observationIds: [], lineIds: [] },
+      { id: "fact-later", statement: "The lamp is on.", since: at("08:00"), retiredAt: "2026-11-21T01:00:00.000Z", before: null, changedToday: true,
+        observationIds: [], lineIds: [] },
+    ] });
+    const facts = ready(await assemble(records)).facts;
+    expect(facts.find((fact) => fact.storedId === "fact-shut")).toMatchObject({ holds: false, retiredAt: at("09:15") });
+    expect(facts.find((fact) => fact.storedId === "fact-later")).toMatchObject({ holds: true });
+    expect(facts.find((fact) => fact.storedId === "fact-later")).not.toHaveProperty("retiredAt");
+    expect(facts.find((fact) => fact.storedId === "fact-gate")).toMatchObject({ holds: true });
   });
 });
 

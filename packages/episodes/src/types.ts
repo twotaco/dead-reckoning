@@ -67,6 +67,10 @@ export type DayFact = Readonly<{
   /** The fact it replaced, when it changed one. */
   before?: string;
   changedToday: boolean;
+  /** False for a fact that stopped holding during the day: it was retired or replaced, and is no longer true. */
+  holds: boolean;
+  /** ISO time it stopped holding, when it did. */
+  retiredAt?: string;
 }>;
 
 export type DayBelief = Readonly<{

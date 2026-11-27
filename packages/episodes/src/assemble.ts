@@ -210,6 +210,9 @@ export async function assembleDay(day: DayRecords, options: AssembleOptions): Pr
   const facts: DayFact[] = day.facts.flatMap((fact) => (restsOnDropped(fact) ? [] : [{
     key: ids.short("f", fact.id), storedId: fact.id, text: fact.statement, since: fact.since,
     ...(fact.before === null ? {} : { before: fact.before }), changedToday: fact.changedToday,
+    // A fact retired or replaced before the day ended is no longer true, and says so.
+    holds: fact.retiredAt === null || fact.retiredAt >= day.day.to,
+    ...(fact.retiredAt === null || fact.retiredAt >= day.day.to ? {} : { retiredAt: fact.retiredAt }),
   }]));
   const beliefs: DayBelief[] = day.beliefs.flatMap((belief) => {
     const owner = mateKey.get(belief.mateId);

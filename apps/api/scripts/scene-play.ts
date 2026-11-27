@@ -118,7 +118,8 @@ export type Played = {
   proposed: ProposedAction[];
   /** The in-memory World's rows, as the database would hold them at the end: every reading, the facts, the actions, the summary. */
   observations: ChannelObservation[];
-  worldFacts: WorldFact[];
+  /** Every fact the World held during the scene, a retired or replaced one with when it stopped holding and what replaced it. */
+  worldFacts: KeptFact[];
   actions: SceneActionRecord[];
   summary: { summary: string; throughSequence: number } | null;
 };
@@ -134,6 +135,9 @@ export function heldBefore(scene: Scene, mate: string): Record<string, unknown> 
     })),
   };
 }
+
+/** A World fact as the database keeps it: retired with a time, never removed; one that replaced another names it. */
+export type KeptFact = WorldFact & Readonly<{ retiredAt: string | null; replaces: string | null }>;
 
 /** The models a playthrough asks, and the Bedrock region. */
 export type PlayModels = Readonly<{ mate: string; director: string; region: string }>;
@@ -177,6 +181,12 @@ export async function play(file: string, models: PlayModels, loaded?: Scene): Pr
   let summary: { summary: string; throughSequence: number } | null = null;
   let factCount = 0;
   const worldFacts: WorldFact[] = [];
+  // Every fact, retired ones too, as the database keeps them; the Channel is given only `worldFacts`, the ones still held.
+  const keptFacts: KeptFact[] = [];
+  const retire = (id: string) => {
+    const at = keptFacts.findIndex((fact) => fact.id === id);
+    if (at >= 0) keptFacts[at] = { ...keptFacts[at]!, retiredAt: now() };
+  };
   const usage: Usage[] = [];
   const thoughts: MateThoughtRecord[] = [];
   const given = new Map<string, string[]>();
@@ -234,6 +244,7 @@ export async function play(file: string, models: PlayModels, loaded?: Scene): Pr
       addWorldFact: async (_env: string, fact: { statement: string; sources: unknown[]; importance?: number }) => {
         worldFacts.push({ id: `fact-${++factCount}`, statement: fact.statement, sources: fact.sources, establishedAt: now(),
           importance: fact.importance ?? 3, history: [], changes: 0, firstAt: now() });
+        keptFacts.push({ ...worldFacts.at(-1)!, retiredAt: null, replaces: null });
         return [];
       },
       // As the database does: the replaced fact is retired and the new one carries its chain.
@@ -241,14 +252,19 @@ export async function play(file: string, models: PlayModels, loaded?: Scene): Pr
         const at = worldFacts.findIndex((held) => held.id === replacedId);
         if (at < 0) return false;
         const [replaced] = worldFacts.splice(at, 1);
+        retire(replacedId);
         worldFacts.push({ id: `fact-${++factCount}`, statement: fact.statement, sources: fact.sources, establishedAt: now(),
           importance: fact.importance ?? 3, changes: replaced!.changes + 1, firstAt: replaced!.firstAt,
           history: [{ statement: replaced!.statement, establishedAt: replaced!.establishedAt, retiredAt: now() }, ...replaced!.history].slice(0, FACT_HISTORY_GIVEN) });
+        keptFacts.push({ ...worldFacts.at(-1)!, retiredAt: null, replaces: replacedId });
         return true;
       },
       retireWorldFact: async (_env: string, id: string) => {
         const at = worldFacts.findIndex((fact) => fact.id === id);
-        if (at >= 0) worldFacts.splice(at, 1);
+        if (at >= 0) {
+          worldFacts.splice(at, 1);
+          retire(id);
+        }
         return at >= 0;
       },
       saveSummary: async (_env: string, next: { summary: string; throughSequence: number; thoughtsThroughId?: string | null }) => {
@@ -377,9 +393,10 @@ export async function play(file: string, models: PlayModels, loaded?: Scene): Pr
         if (reading === undefined || !actions.answer(actionId, reading, now())) throw new DeviceActionError("not_found", "No such open action for this device.");
       },
       // The outcome handler settles each finished action once; the line it posts is what the scene reads.
-      settleOutcome: async (actionId: string, classification: { outcome: SettledAction["outcome"] }) => {
+      settleOutcome: async (actionId: string, classification: { outcome: SettledAction["outcome"]; reason?: string }) => {
         const action = actions.actions.find((item) => item.id === actionId);
-        if (action !== undefined) settled.push({ actionId, mateId: action.mateId, outcome: classification.outcome, afterSequence: messages.length });
+        if (action !== undefined) settled.push({ actionId, mateId: action.mateId, outcome: classification.outcome, afterSequence: messages.length,
+          ...(typeof classification.reason === "string" && classification.reason.trim() !== "" ? { reason: classification.reason } : {}) });
         return true;
       },
       outcomeOf: async (_env: string, actionId: string) => actions.outcomeOf(actionId,
@@ -544,5 +561,5 @@ export async function play(file: string, models: PlayModels, loaded?: Scene): Pr
       summary: String((reading.fact as { summary?: unknown }).summary ?? `${(reading.fact as { value?: unknown }).value ?? ""}`) })), thoughts, given,
     learned, settled,
     proposed: actions.actions.map((item) => ({ mateId: item.mateId, capability: item.action, command: item.command, at: item.createdAt })),
-    observations: [...observations.values()], worldFacts: [...worldFacts], actions: [...actions.actions], summary };
+    observations: [...observations.values()], worldFacts: [...keptFacts], actions: [...actions.actions], summary };
 }

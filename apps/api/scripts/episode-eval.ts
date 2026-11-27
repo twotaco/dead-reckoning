@@ -23,7 +23,7 @@ import { join } from "node:path";
 import { assembleDay, assembleLegacyDay, generateEpisodePlan } from "@dead-reckoning/episodes";
 import type { DayRecords } from "@dead-reckoning/postgres";
 
-import { dayRecords, describeMaterial, OVERLAY, withOverlay } from "./episode-days.js";
+import { BROKEN_DAY, dayRecords, describeMaterial, OVERLAY, OVERLAY_NOTE, withOverlay } from "./episode-days.js";
 import { play, type Scene } from "./scene-play.js";
 
 const SCENES = "apps/api/scripts/scenes";
@@ -49,14 +49,20 @@ if (flags.has("--record")) {
     const scene = withOverlay(JSON.parse(readFileSync(file, "utf8")) as Scene);
     process.stdout.write(`${day}: playing through the Channel on ${models.mate}\n`);
     const played = await play(file, models, scene);
-    if (played.crashes.length > 0) throw new Error(`${day} did not play as written: ${played.crashes.join("; ")}`);
+    // A day the Channel did not finish, or whose wrap-up lost facts or memories, is not recorded at all.
+    const broken = [...played.crashes, ...played.log.filter((line) => BROKEN_DAY.some((pattern) => pattern.test(line)))];
+    if (broken.length > 0) {
+      process.stdout.write(`${day} did not play as written, so nothing was written for it:\n${broken.map((line) => `  ${line}`).join("\n")}\n`);
+      process.exitCode = 1;
+      continue;
+    }
     const records = dayRecords(played);
     const assembled = await assembleDay(records, { dayNumber: 1, fetchMedia: async (media) => media.objectKey });
     const material = assembled.material;
     writeFileSync(join(OUT, `${day}.day.json`), `${JSON.stringify({
       $comment: `${day} played once through the real Channel (${models.mate} for the Mates, ${models.director} for the Director) by `
-        + "episode-eval.ts --record, with its OVERLAY of fixture pictures and stated readings. `records` is what loadDay would read "
-        + "for the day; `material` is assembleDay's Day_Material. No real person's words or pictures.",
+        + `episode-eval.ts --record. ${OVERLAY_NOTE} \`records\` is what loadDay would read for the day; \`material\` is assembleDay's `
+        + "Day_Material. No real person's words or pictures.",
       day, playedWith: models, overlay: OVERLAY, assembled: assembled.kind, ...(assembled.kind === "insufficient" ? { reason: assembled.reason } : {}),
       records, material,
     }, null, 2)}\n`);

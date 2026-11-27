@@ -11,30 +11,56 @@ import type { Played, Scene, Step } from "./scene-play.js";
 const SCENES = "apps/api/scripts/scenes";
 
 /**
- * What the two days' word-only reports are given so an episode has something to show: the fixture pictures on the steps
- * they fit, and the battery the summaries already state as a reading. Keyed by step time; the same for both days.
+ * What the two days' word-only reports are given so an episode has something to show; the same for both days. A reading
+ * the summary already states (the battery level) is added to that report. A picture is its own step at the same time,
+ * from the device's camera capability, summarised as the scene's own capability summary says, because telemetry cannot
+ * carry a picture.
  */
-export const OVERLAY: Readonly<Record<string, Readonly<{ image?: string; reported?: Record<string, unknown> }>>> = {
-  "2026-11-14T06:40:00+09:00": { image: `${SCENES}/pictures/deer-1447.jpg` },
-  "2026-11-14T07:15:00+09:00": { reported: { facts: [{ name: "battery", value: 100, unit: "%" }] } },
-  "2026-11-14T13:25:00+09:00": {
-    image: `${SCENES}/pictures/sunroom-run.jpg`, reported: { facts: [{ name: "battery", value: 61, unit: "%" }] },
+export const OVERLAY: Readonly<{
+  readings: Readonly<Record<string, Record<string, unknown>>>;
+  pictures: readonly Readonly<{ at: string; device: string; capability: string; summary: string; image: string }>[];
+}> = {
+  readings: {
+    "2026-11-14T07:15:00+09:00": { facts: [{ name: "battery", value: 100, unit: "%" }] },
+    "2026-11-14T13:25:00+09:00": { facts: [{ name: "battery", value: 61, unit: "%" }] },
   },
+  pictures: [
+    { at: "2026-11-14T06:40:00+09:00", device: "Deck cam", capability: "rtsp.frame-observation",
+      summary: "A still frame of the deck and tree line.", image: `${SCENES}/pictures/deer-1447.jpg` },
+    { at: "2026-11-14T13:25:00+09:00", device: "Moulder's chassis", capability: "pi.camera.frame-observation",
+      summary: "Capture a still from the camera.", image: `${SCENES}/pictures/sunroom-run.jpg` },
+  ],
 };
 
+/**
+ * Lines of a playthrough's log that mean its day did not play as written: the wrap-up could not update the World's facts,
+ * a Mate's memories were not consolidated, or a Mate kept a Perception with no Thought.
+ */
+export const BROKEN_DAY: readonly RegExp[] = [
+  /the World's facts weren't updated/u, /was no longer held, so its new state was not saved/u, /memories weren't consolidated/u,
+  /with no Thought after/u,
+];
+
+/** What the overlay adds that the scenes' words do not say, for each day file's `$comment`. */
+export const OVERLAY_NOTE = "Its OVERLAY adds the battery readings the 07:15 and 13:25 reports already state, and two fixture pictures "
+  + "as their own camera steps: deer-1447.jpg from the Deck cam at 06:40 and sunroom-run.jpg from Moulder's chassis at 13:25. "
+  + "A picture shows more than the report's words: deer-1447.jpg has 2026-11-19 14:47 burned into it, not the scene's 06:40 on "
+  + "14 November, and sunroom-run.jpg shows a room with a couch and a rhino-shaped stool that no report names.";
+
 export function withOverlay(scene: Scene): Scene {
-  return {
-    ...scene,
-    steps: scene.steps.map((step): Step => {
-      const extra = OVERLAY[step.at];
-      if (extra === undefined || step.sense === undefined) return step;
-      return { ...step, sense: { ...step.sense, ...(extra.image ? { image: extra.image } : {}),
-        ...(extra.reported ? { reported: { ...step.sense.reported, ...extra.reported } } : {}) } };
-    }),
-  };
+  const steps = scene.steps.flatMap((step): Step[] => {
+    const reading = OVERLAY.readings[step.at];
+    const own = reading === undefined || step.sense === undefined ? step
+      : { ...step, sense: { ...step.sense, reported: { ...step.sense.reported, ...reading } } };
+    const pictures = OVERLAY.pictures.filter((picture) => picture.at === step.at && step.sense !== undefined).map((picture): Step => ({
+      title: `${step.title.slice(0, 5)} ${picture.device}: a still (Episode_Eval overlay)`, at: picture.at,
+      sense: { device: picture.device, capability: picture.capability, summary: picture.summary, image: picture.image },
+    }));
+    return [own, ...pictures];
+  });
+  return { ...scene, steps };
 }
 
-/** The in-memory World's rows as `loadDay` reads them from the database, for the scene's one local day. */
 export function dayRecords(played: Played): DayRecords {
   const timeZone = played.config.timeZone ?? "UTC";
   const localDate = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" })
@@ -61,33 +87,26 @@ export function dayRecords(played: Played): DayRecords {
     // A scene's picture is its file path, which stands for the stored media object.
     media: reading.mediaIds.map((path) => ({ id: path, kind: "still" as const, mimeType: "image/jpeg", objectKey: path, capturedAt: reading.at })),
   }));
-  const settled = new Map(played.settled.map((item) => [item.actionId, item.outcome]));
+  const settled = new Map(played.settled.map((item) => [item.actionId, item]));
   const actions = played.actions.filter((action) => inDay(action.createdAt)).map((action) => ({
     id: action.id, at: action.createdAt, mateId: action.mateId, requestedBy: "mate", providerAlias: aliasOf.get(action.providerId) ?? null,
     capability: action.action, purpose: action.purpose, lineId: action.proposedIn ?? null, askedInLineId: action.askedInLine ?? null,
     approvalStatus: action.finishedAt === null ? "pending" : "approved", commandStatus: action.finishedAt === null ? "not_claimed" : "sent",
-    outcome: settled.get(action.id) ?? null, outcomeReason: null, blockedReason: null, resultObservationId: action.resultObservationId,
+    outcome: settled.get(action.id)?.outcome ?? null, outcomeReason: settled.get(action.id)?.reason ?? null, blockedReason: null, resultObservationId: action.resultObservationId,
   }));
-  const lineIds = new Set(lines.map((line) => line.id));
-  // A fact's sources name their records by kind and ids; a line id is a line, any other an Observation.
-  const factSources = (sources: unknown) => {
-    const ids = (Array.isArray(sources) ? sources : []).flatMap((source: unknown) =>
-      (typeof source === "object" && source !== null && Array.isArray((source as { ids?: unknown }).ids) ? (source as { ids: unknown[] }).ids : [])
-        .filter((id): id is string => typeof id === "string"));
-    const stored = citedIds(sources);
-    return {
-      observationIds: [...new Set([...stored.observationIds, ...ids.filter((id) => !lineIds.has(id))])],
-      lineIds: [...new Set([...stored.lineIds, ...ids.filter((id) => lineIds.has(id))])],
-    };
-  };
-  const facts = played.worldFacts.map((fact) => ({
-    id: fact.id, statement: fact.statement, since: fact.establishedAt, retiredAt: null, before: fact.history[0]?.statement ?? null,
-    changedToday: inDay(fact.establishedAt), ...factSources(fact.sources),
-  }));
+  // As loadDay reads them: those holding at the end of the day, and those that began during it, with the fact each replaced.
+  const statementOf = new Map(played.worldFacts.map((fact) => [fact.id, fact.statement]));
+  const facts = played.worldFacts
+    .filter((fact) => (fact.establishedAt < to && (fact.retiredAt === null || fact.retiredAt >= to)) || inDay(fact.establishedAt))
+    .map((fact) => ({
+      id: fact.id, statement: fact.statement, since: fact.establishedAt, retiredAt: fact.retiredAt,
+      before: fact.replaces === null ? null : statementOf.get(fact.replaces) ?? null,
+      changedToday: inDay(fact.establishedAt), ...citedIds(fact.sources),
+    }));
   const { memories, beliefs, citedMemories } = dayContinuity({
     mates: played.mates.map((mate) => ({ id: mate.id, continuity: mate.continuity })),
     day: { from, to },
-    dayIds: new Set([...observations.map((reading) => reading.id), ...lineIds]),
+    dayIds: new Set([...observations.map((reading) => reading.id), ...lines.map((line) => line.id)]),
     citedByThoughts: new Set(thoughts.flatMap((thought) => thought.cites)),
   });
   return {
