@@ -62,6 +62,7 @@ This story excludes:
 8. THE instructions SHALL say that a decision records what was agreed in the exchange, not that it is true; the World's facts and each Mate's own senses and Body reports take precedence over any decision.
 9. THE instructions SHALL say that an open question is something the cast may return to when new evidence arrives, not something to keep raising.
 10. An open question is retired only when the Exchange shows it was settled or no longer relevant. Age alone does not retire it.
+11. THE system SHALL check the agreement Requirement 1.2 asks for: a `standing` decision SHALL have at least two distinct participants, counted from its agreed_by names that spoke in the Exchange together with the speakers of its line Sources, members and Mates alike. With fewer, THE system SHALL keep it as an `open` decision with its words and Sources and an empty agreed_by, and SHALL count one Validator_Rescue.
 
 ### Requirement 2: A decision can supersede a held one
 

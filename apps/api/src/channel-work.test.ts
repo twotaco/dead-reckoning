@@ -965,6 +965,39 @@ describe("the Channel's work", () => {
       expect(rescues).toHaveLength(2);
     });
 
+    describe("a standing decision needs two participants", () => {
+      const decide = async (agreedBy: string[], sources: { kind: "told_by_mate" | "told_by_member" | "sensed"; ids: string[] }[]) => {
+        const { run, model, addedDecisions } = harness({ since: exchange });
+        model.decide.mockResolvedValueOnce({ add: [{ statement: "Stay inside tonight.", status: "standing", agreedBy, supersedes: "", importance: 4, sources }], withdraw: [] });
+        const rescues = await wrapUp(run);
+        return { added: addedDecisions, rescues };
+      };
+
+      it("keeps a decision only one Mate voiced as an open question, with its words and sources, counting one rescue", async () => {
+        const { added, rescues } = await decide(["Moulder"], [{ kind: "told_by_mate", ids: ["m6"] }]);
+        expect(added).toEqual([{ statement: "Stay inside tonight.", status: "open", agreedBy: [], importance: 4, sources: [{ kind: "told_by_mate", messageId: "m6" }] }]);
+        expect(rescues).toHaveLength(1);
+      });
+
+      it("keeps a decision two speakers voiced as standing, counting the speakers of its line sources", async () => {
+        const { added, rescues } = await decide(["Moulder"], [{ kind: "told_by_mate", ids: ["m5", "m6"] }]);
+        expect(added).toEqual([expect.objectContaining({ status: "standing", agreedBy: ["Moulder"] })]);
+        expect(rescues).toEqual([]);
+      });
+
+      it("keeps a decision a member alone voiced as an open question", async () => {
+        const { added, rescues } = await decide(["Owner"], [{ kind: "told_by_member", ids: ["m4"] }, { kind: "sensed", ids: ["obs-motion"] }]);
+        expect(added).toEqual([expect.objectContaining({ status: "open", agreedBy: [] })]);
+        expect(rescues).toHaveLength(1);
+      });
+
+      it("counts a member and a Mate the same: together they make a standing decision", async () => {
+        const { added, rescues } = await decide(["Owner"], [{ kind: "told_by_member", ids: ["m4"] }, { kind: "told_by_mate", ids: ["m6"] }]);
+        expect(added).toEqual([expect.objectContaining({ status: "standing", agreedBy: ["Owner"] })]);
+        expect(rescues).toEqual([]);
+      });
+    });
+
     it("counts no refused-supersede rescue when the change was rolled back", async () => {
       const { run, model, logged } = harness({
         decisions: [held("d1", "Old plan.")],
@@ -975,7 +1008,7 @@ describe("the Channel's work", () => {
         } },
       });
       model.decide.mockResolvedValueOnce({
-        add: [{ statement: "New plan.", status: "standing", agreedBy: ["Owner"], supersedes: "d1", importance: 3, sources: [{ kind: "told_by_member", ids: ["m4"] }] }],
+        add: [{ statement: "New plan.", status: "standing", agreedBy: ["Owner", "Moulder"], supersedes: "d1", importance: 3, sources: [{ kind: "told_by_member", ids: ["m4"] }] }],
         withdraw: [{ id: "d1", reason: "Gone." }],
       });
       const rescues = await wrapUp(run);
