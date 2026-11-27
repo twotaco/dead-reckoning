@@ -296,7 +296,15 @@ export interface WorldRepository {
   loadWorkspace(environmentId: string): Promise<WorkspaceSnapshot | null>;
   /** The World's saved theme as stored, or null when it has none or is outside this session. */
   readTheme(environmentId: string): Promise<unknown>;
+  /**
+   * Just the World's Channel_Public_From and time zone, for a visitor's still or episode video (Choose when the Channel
+   * is public); null when the World is outside this session or not there.
+   */
+  readChannelSetting(environmentId: string): Promise<ChannelSetting | null>;
 }
+
+/** When a World's Channel is public from (null while private), and the time zone its episode days are in. */
+export type ChannelSetting = Readonly<{ channelPublicFrom: string | null; timeZone: string }>;
 
 type Row = QueryResultRow & Record<string, unknown>;
 
@@ -313,6 +321,20 @@ export class PgWorldRepository implements WorldRepository {
       [this.context.organizationId, environmentId],
     );
     return result.rows[0]?.theme ?? null;
+  }
+
+  async readChannelSetting(environmentId: string): Promise<ChannelSetting | null> {
+    if (!this.context.environmentIds.includes(environmentId)) return null;
+    const result = await this.client.query<Row>(
+      "SELECT channel_public_from, time_zone FROM app.environment WHERE organization_id = $1 AND id = $2",
+      [this.context.organizationId, environmentId],
+    );
+    const row = result.rows[0];
+    if (row === undefined) return null;
+    return {
+      channelPublicFrom: row.channel_public_from === null || row.channel_public_from === undefined ? null : isoTime(row.channel_public_from),
+      timeZone: String(row.time_zone ?? "UTC"),
+    };
   }
 
   async loadWorkspace(environmentId: string): Promise<WorkspaceSnapshot | null> {

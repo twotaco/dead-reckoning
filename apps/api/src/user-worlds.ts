@@ -176,6 +176,10 @@ export type MemberWorldView = WorldView & Readonly<{
     hours: OperatingHours;
     /** The World's own time zone (IANA); its operating hours are in it. */
     timeZone: string;
+    /** The time from which visitors see the Channel, or null while it is private (Choose when the Channel is public). */
+    channelPublicFrom: string | null;
+    /** When the World was created: where the owner's "Show lines from" starts. */
+    createdAt: string;
   }>;
   /**
    * The signed-in member in this World: their lines are the ones with this `senderUserId`. `displayName` is null
@@ -321,6 +325,8 @@ export class UserWorldsService {
         mode: snapshot.environment.mode,
         hours: snapshot.environment.hours,
         timeZone: snapshot.environment.timeZone,
+        channelPublicFrom: snapshot.environment.channelPublicFrom,
+        createdAt: snapshot.environment.createdAt,
       },
       me: {
         userId: membership.userId,

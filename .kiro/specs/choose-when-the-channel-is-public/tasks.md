@@ -29,17 +29,21 @@ Rules that hold for every group:
     - _Requirements: 1.2, 1.3, 3.2, 3.6_
     - Six tests, run as the public viewer under row-level security. The Down runs in a transaction that is rolled back, so the shared test database keeps the column.
 
-- [ ] 2. The public service and the API
-  - [ ] 2.1 In `PgWorldService`, apply the setting to `getWorld`, `channelBefore` and `still` as the design gives, putting back `withPublicAction` and the earlier-lines read from before commit 00c54d0, and add `smallWorld.channelPublic`.
+- [x] 2. The public service and the API
+  - [x] 2.1 In `PgWorldService`, apply the setting to `getWorld`, `channelBefore` and `still` as the design gives, putting back `withPublicAction` and the earlier-lines read from before commit 00c54d0, and add `smallWorld.channelPublic`.
     - _Requirements: 3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.8, 5.1_
-  - [ ] 2.2 Apply the setting to the episodes in `getWorld` and to `episodeVideo`, by the episode's local date, as the design gives.
+    - A missing or unreadable setting is private. The still read uses a new `readChannelSetting`, which reads only the World's setting and time zone, rather than the whole World.
+  - [x] 2.2 Apply the setting to the episodes in `getWorld` and to `episodeVideo`, by the episode's local date, as the design gives.
     - _Requirements: 4.1, 4.2, 4.3, 4.4, 5.1_
-  - [ ] 2.3 Accept `channelPublicFrom` in `PATCH /api/worlds/:environmentId`, refuse a bad time with 400, add `channelPublicFrom` and `createdAt` to the member view, and change the public stills cache header to `public, max-age=300`.
+    - `episodeVideo` reads the setting with `readChannelSetting` too, in the same transaction as the episode.
+  - [x] 2.3 Accept `channelPublicFrom` in `PATCH /api/worlds/:environmentId`, refuse a bad time with 400, add `channelPublicFrom` and `createdAt` to the member view, and change the public stills cache header to `public, max-age=300`.
     - _Requirements: 2.3, 2.4, 2.5, 2.6_
-  - [ ] 2.4 Write `apps/api/src/choose-when-the-channel-is-public.test.ts` with Property 1 and Property 2, the private case, the episode tests, and the PATCH tests.
+    - The time is checked inside the owner's setup change, so a non-owner is refused first and a bad time saves nothing.
+  - [x] 2.4 Write `apps/api/src/choose-when-the-channel-is-public.test.ts` with Property 1 and Property 2, the private case, the episode tests, and the PATCH tests.
     - **Validates: Requirements 2.3 to 2.6, 3.1 to 3.6, 4.1 to 4.4, 6.2**
-  - [ ] 2.5 Run the failing API tests, confirm which fail because of the quick change, and rewrite them as the design's table gives.
+  - [x] 2.5 Run the failing API tests, confirm which fail because of the quick change, and rewrite them as the design's table gives.
     - _Requirements: 6.1, 6.3_
+    - The four API tests pass with their fixtures public from the World's creation. Three other tests read a World as a visitor and needed the same, as fixture changes under Requirement 1.3, approved by the owner: `animates-world.test.ts` "reads the workspace as a read-only observer of the configured environment", and two in `real-path.integration.test.ts` that set the seed World public for their run and put it back after.
 
 - [ ] 3. The web app and the docs
   - [ ] 3.1 Show the Channel tab to a visitor when `channelPublic` is true, read-only.

@@ -79,6 +79,7 @@ export {
   type TimelineRecord,
   type WorkspaceSnapshot,
   type WorldRepository,
+  type ChannelSetting,
 } from "./world-repository.js";
 
 export {

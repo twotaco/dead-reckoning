@@ -51,7 +51,9 @@ function snapshot(channel: ChannelMessageRecord[], people: readonly MemberProfil
   return {
     environment: { id: WORLD, slug: "porch", name: "Porch", description: null, experience: null, timeZone: "Europe/Lisbon",
       theme: pictures.backdrop == null ? null : skinWith(pictures.backdrop), themePrompt: null,
-      scenario: "", heartbeatMinutes: null, moveBudget: 10, spendAlarm: null, mode: "live", hours: null },
+      scenario: "", heartbeatMinutes: null, moveBudget: 10, spendAlarm: null, mode: "live", hours: null,
+      // Replaced by Choose when the Channel is public, Requirement 3: the World is public from its creation, before line 1.
+      createdAt: "2026-11-21T09:00:00.000Z", channelPublicFrom: "2026-11-21T09:00:00.000Z" },
     channel,
     people,
     mates: [{ id: "mate-a", name: "Pip", identitySummary: "", traits: [], talkativeness: 1, bodyProviderId: null,
