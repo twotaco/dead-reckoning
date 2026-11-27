@@ -9,6 +9,7 @@ import {
   consolidationView,
   checkSources,
   continuityForSave,
+  stampBeliefs,
   chooseSpeaker,
   MOMENT_CAP,
   evaluateTrigger,
@@ -237,7 +238,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         at: at.toISOString(), newId: randomUUID, organizationId: job.organizationId, environmentId: job.environmentId, seenThrough: view.seenThrough,
       });
       const saved = await runner.run(as("character_write"), (repositories) =>
-        repositories.channel.saveContinuity(job.environmentId, mateId, continuityForSave(applied.continuity, at), mate.version));
+        repositories.channel.saveContinuity(job.environmentId, mateId, continuityForSave(stampBeliefs(mate.continuity, applied.continuity, at.toISOString()), at), mate.version));
       if (saved) return true;
     }
     log(`${first.mate.name}'s memories weren't consolidated: its profile kept changing`);
@@ -1373,10 +1374,12 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           },
           held,
         }));
-        const continuity = grownContinuity(mate.continuity, reflection, gathered.crew, {
-          organizationId: job.organizationId, environmentId: job.environmentId, cited: [...new Set([...told, ...mine])].slice(0, 5), at: new Date().toISOString(),
+        const reflectedAt = new Date().toISOString();
+        // When each belief formed and changed is kept beside it, for episodes; no Mate or Director is given it.
+        const continuity = stampBeliefs(mate.continuity, grownContinuity(mate.continuity, reflection, gathered.crew, {
+          organizationId: job.organizationId, environmentId: job.environmentId, cited: [...new Set([...told, ...mine])].slice(0, 5), at: reflectedAt,
           exchange, exchangeThrough: throughSequence, from: exchangeFrom, to: exchangeTo,
-        });
+        }), reflectedAt);
         const kept = await runner.run(as("character_write"), (repositories) =>
           repositories.channel.saveContinuity(job.environmentId, mate.id, continuity, mate.version));
         if (!kept) log(`${mate.name}'s reflection wasn't saved: its profile changed meanwhile`);

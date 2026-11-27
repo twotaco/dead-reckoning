@@ -38,14 +38,14 @@ Rules that hold for every group:
     - _Requirements: 1.8, 9.1, 9.5, 9.6_
   - [ ] 1.5 Run the checks on a database with every migration applied from nothing, and report the counts and that the database tests ran.
 
-- [ ] 2. Belief_History
-  - [ ] 2.1 Add `stampBeliefs(previous, next, at)` to `packages/application/src/memory.ts`, as in the design.
+- [x] 2. Belief_History
+  - [x] 2.1 Add `stampBeliefs(previous, next, at)` to `packages/application/src/memory.ts`, as in the design.
     - _Requirements: 9.2, 9.3_
-  - [ ] 2.2 Call it at the two places `apps/api/src/channel-work.ts` saves a Mate's continuity: after Consolidation and after reflection.
+  - [x] 2.2 Call it at the two places `apps/api/src/channel-work.ts` saves a Mate's continuity: after Consolidation and after reflection.
     - _Requirements: 9.2_
-  - [ ] 2.3 Property test: `earlier` changes only when the wording or disposition changes, holds at most 5 entries newest first, and keeps `formedAt` absent for a belief stored without it.
+  - [x] 2.3 Property test: `earlier` changes only when the wording or disposition changes, holds at most 5 entries newest first, and keeps `formedAt` absent for a belief stored without it.
     - _Requirements: 9.2, 9.3_
-  - [ ] 2.4 Identity test (Requirement 9.4): build the inputs of a Mate's Thought, line, reflection and Consolidation, and the Director's input, from a continuity with and without the new fields, and assert the JSON is identical. Do the same with and without Summary_Versions present.
+  - [x] 2.4 Identity test (Requirement 9.4): build the inputs of a Mate's Thought, line, reflection and Consolidation, and the Director's input, from a continuity with and without the new fields, and assert the JSON is identical. Do the same with and without Summary_Versions present.
     - _Requirements: 9.4_
 
 - [ ] 3. Load the day
