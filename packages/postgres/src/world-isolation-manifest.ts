@@ -624,6 +624,18 @@ export const TABLE_MANIFEST: readonly TableEntry[] = [
     writer: update("background_agent", "character_write", "retired_at = now(), retired_reason = 'changed'"),
   },
   {
+    table: "world_decision",
+    class: "world",
+    ownership: "world",
+    seed: `INSERT INTO app.world_decision (id, organization_id, environment_id, statement, status, sources, supersedes)
+      VALUES ({{id:world_decision_before}}, {{org}}, {{env}}, 'Is something outside?', 'open', '["seed"]', NULL),
+        ({{id:world_decision}}, {{org}}, {{env}}, 'Something is outside.', 'standing', '["seed"]', {{id:world_decision_before}})`,
+    // Supersedes an earlier decision of its own World, so the supersedes key can be probed.
+    key: { id: "{{id:world_decision}}" },
+    reader: read("administrator"),
+    writer: update("background_agent", "character_write", "retired_at = now(), retired_reason = 'changed'"),
+  },
+  {
     table: "world_summary",
     class: "world",
     ownership: "world",
