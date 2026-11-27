@@ -198,6 +198,32 @@ describeDatabase("PostgreSQL World decision", () => {
     expect(decisions[0]!.history).toHaveLength(DECISION_HISTORY_GIVEN);
   });
 
+  it("keeps one active decision for a question raised, settled and changed in 15 steps, with changes 14, three earlier and the first time (Requirement 6.1)", async () => {
+    await cleanup();
+    const told = [{ kind: "told_by_mate", messageId: "00000000-0000-4000-8000-000000000001" }];
+    await runner.run(agent(), (repositories) => repositories.channel.addWorldDecision(seed.environment,
+      { statement: "What is making the sound on the deck?", status: "open", agreedBy: [], sources: told }));
+    for (let step = 1; step < 15; step += 1) {
+      expect(await runner.run(agent(), async (repositories) => {
+        const [held] = await repositories.channel.worldDecisions(seed.environment);
+        return repositories.channel.supersedWorldDecision(seed.environment, held!.id,
+          { statement: `It is ${step % 2 === 1 ? "a cat" : "the wind"} on the deck (step ${step}).`, status: "standing", agreedBy: ["Ash", "River"], sources: told, importance: 4 });
+      })).toBe(true);
+    }
+    const first = (await pool.query("SELECT established_at FROM app.world_decision WHERE environment_id = $1 AND statement = 'What is making the sound on the deck?'", [seed.environment])).rows[0].established_at;
+    const decisions = await runner.run(agent(), (repositories) => repositories.channel.worldDecisions(seed.environment));
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0]).toMatchObject({ statement: "It is the wind on the deck (step 14).", status: "standing", changes: 14 });
+    expect(new Date(decisions[0]!.firstAt).getTime()).toBe(new Date(first).getTime());
+    expect(decisions[0]!.history.map((earlier) => earlier.statement)).toEqual([
+      "It is a cat on the deck (step 13).", "It is the wind on the deck (step 12).", "It is a cat on the deck (step 11).",
+    ]);
+    // Each earlier decision was retired no earlier than it was established, and no later than the next one was.
+    for (const earlier of decisions[0]!.history) expect(new Date(earlier.retiredAt!).getTime()).toBeGreaterThanOrEqual(new Date(earlier.establishedAt).getTime());
+    expect(new Date(decisions[0]!.history[0]!.retiredAt!).getTime()).toBeLessThanOrEqual(new Date(decisions[0]!.establishedAt).getTime());
+    expect((await pool.query("SELECT count(*)::int AS n FROM app.world_decision WHERE environment_id = $1", [seed.environment])).rows[0].n).toBe(15);
+  });
+
   it("world isolation: a supersedes reference to another Organization's decision is refused", async () => {
     await cleanup();
     const otherOrg = "11100000-0000-4000-8000-000000000001";
