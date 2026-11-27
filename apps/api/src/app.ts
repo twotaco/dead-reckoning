@@ -730,6 +730,13 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
       setup.setMateBody(request.params.environmentId, request.params.mateId, stringField(request.body?.deviceId) || null))),
   );
 
+  // A Mate's inner life: thoughts, continuity, embodiment, and recent actions.
+  api.get<{ Params: WorldParams & { mateId: string } }>(
+    "/api/worlds/:environmentId/mates/:mateId/continuity",
+    (request, reply) =>
+      send(reply, () => users.getMateInnerLife(bearerToken(request), request.params.environmentId, request.params.mateId)),
+  );
+
   // A device's Cards from the Channel, newest first, the latest 20.
   api.get<{ Params: WorldParams & { deviceId: string } }>("/api/worlds/:environmentId/devices/:deviceId/activity", (request, reply) =>
     send(reply, () => users.deviceActivity(bearerToken(request), request.params.environmentId, request.params.deviceId)));
