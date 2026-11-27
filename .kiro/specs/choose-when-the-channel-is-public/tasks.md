@@ -18,13 +18,16 @@ Rules that hold for every group:
 
 ## Tasks
 
-- [ ] 1. The setting in the database
-  - [ ] 1.1 Add `1762100000087_channel_public_from.sql` (or the number confirmed) as the design gives it, in two statements so existing Worlds stay private, with its Down section.
+- [x] 1. The setting in the database
+  - [x] 1.1 Add `1762100000087_channel_public_from.sql` (or the number confirmed) as the design gives it, in two statements so existing Worlds stay private, with its Down section.
     - _Requirements: 1.1, 1.2, 1.3, 1.4_
-  - [ ] 1.2 Read `created_at` and `channel_public_from` in `loadWorkspace` and add them to `WorkspaceSnapshot.environment`. Add `setChannelPublicFrom` to `world-setup-repository.ts`, `from` to `channelBefore`, and `publicStillKey` to `channel-repository.ts`, and to every in-memory stand-in of these repositories.
+    - Added as `1762100000091_channel_public_from.sql`: 087 to 090 are held by other open story branches. `MIGRATIONS.md` has its entry.
+  - [x] 1.2 Read `created_at` and `channel_public_from` in `loadWorkspace` and add them to `WorkspaceSnapshot.environment`. Add `setChannelPublicFrom` to `world-setup-repository.ts`, `from` to `channelBefore`, and `publicStillKey` to `channel-repository.ts`, and to every in-memory stand-in of these repositories.
     - _Requirements: 1.1, 3.2, 3.6_
-  - [ ] 1.3 Write `packages/postgres/src/channel-public-from.integration.test.ts` as in Design, Testing Strategy, including Property 2 against the database.
+    - The repositories have no in-memory stand-ins outside tests; the test stubs are partial and `from` is optional, so none needed changing. The time check is `validChannelPublicFrom`, shared by the repository and the API.
+  - [x] 1.3 Write `packages/postgres/src/channel-public-from.integration.test.ts` as in Design, Testing Strategy, including Property 2 against the database.
     - _Requirements: 1.2, 1.3, 3.2, 3.6_
+    - Six tests, run as the public viewer under row-level security. The Down runs in a transaction that is rolled back, so the shared test database keeps the column.
 
 - [ ] 2. The public service and the API
   - [ ] 2.1 In `PgWorldService`, apply the setting to `getWorld`, `channelBefore` and `still` as the design gives, putting back `withPublicAction` and the earlier-lines read from before commit 00c54d0, and add `smallWorld.channelPublic`.

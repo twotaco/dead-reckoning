@@ -95,6 +95,8 @@ export {
   validateNewDevice,
   validateNewMate,
   validateCharacter,
+  validChannelPublicFrom,
+  NOT_A_TIME,
   type CharacterInput,
   readSpendAlarm,
   readTalkativeness,

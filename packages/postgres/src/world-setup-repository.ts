@@ -109,6 +109,11 @@ export type NewDeviceInput = Readonly<{
  */
 export interface WorldSetupRepository {
   updateWorld(environmentId: string, input: Readonly<{ name: string; description: string; timeZone?: string }>): Promise<void>;
+  /**
+   * Sets the time from which visitors see the Channel, or null to keep it private (Choose when the Channel is public,
+   * Requirement 2.3). A time that is not a date and time with its offset is refused, and nothing is saved.
+   */
+  setChannelPublicFrom(environmentId: string, from: string | null): Promise<void>;
   createMate(environmentId: string, input: NewMateInput): Promise<string>;
   /** Puts a Mate in a device, or takes it out with null. A device holds at most one Mate. */
   setMateBody(environmentId: string, mateId: string, providerId: string | null): Promise<void>;
@@ -176,6 +181,16 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
       UPDATE app.environment SET name = $3, description = $4, time_zone = coalesce($5, time_zone), updated_at = now()
       WHERE organization_id = $1 AND id = $2
     `, [this.context.organizationId, environmentId, name, description || null, timeZone]);
+    if (result.rowCount !== 1) throw new WorldSetupError("not_found", "World not found.");
+  }
+
+  async setChannelPublicFrom(environmentId: string, from: string | null): Promise<void> {
+    this.#assertScope(environmentId);
+    const time = from === null ? null : validChannelPublicFrom(from);
+    const result = await this.#query(`
+      UPDATE app.environment SET channel_public_from = $3, updated_at = now()
+      WHERE organization_id = $1 AND id = $2
+    `, [this.context.organizationId, environmentId, time]);
     if (result.rowCount !== 1) throw new WorldSetupError("not_found", "World not found.");
   }
 
@@ -749,6 +764,21 @@ function text(value: unknown, label: string, min: number, max: number): string {
     );
   }
   return trimmed;
+}
+
+/** What a time sent for Channel_Public_From is refused with. */
+export const NOT_A_TIME = "That isn't a date and time.";
+
+/**
+ * A Channel_Public_From time as it is stored: an ISO date and time with its offset or Z, as an ISO time in UTC. Anything
+ * else, a date alone or a time with no offset among them, is refused (Choose when the Channel is public, Requirement 2.5).
+ */
+export function validChannelPublicFrom(value: unknown): string {
+  const text = typeof value === "string" ? value.trim() : "";
+  const shaped = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/iu.test(text);
+  const time = shaped ? Date.parse(text) : Number.NaN;
+  if (Number.isNaN(time)) throw new WorldSetupError("invalid_input", NOT_A_TIME);
+  return new Date(time).toISOString();
 }
 
 function validTimeZone(value: string): string {

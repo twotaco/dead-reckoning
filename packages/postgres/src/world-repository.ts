@@ -190,6 +190,10 @@ export type WorkspaceSnapshot = Readonly<{
     spendAlarm: number | null;
     mode: WorldMode;
     hours: OperatingHours;
+    /** When the World was created. */
+    createdAt: string;
+    /** The time from which visitors see the Channel, or null while it is private (Choose when the Channel is public). */
+    channelPublicFrom: string | null;
   }>;
   /** The World's Channel, oldest first. */
   channel: readonly ChannelMessageRecord[];
@@ -317,7 +321,7 @@ export class PgWorldRepository implements WorldRepository {
     const scope = [org, environmentId];
 
     const environment = await this.client.query<Row>(`
-      SELECT id, slug, name, description, experience, time_zone, theme, theme_prompt, director
+      SELECT id, slug, name, description, experience, time_zone, theme, theme_prompt, director, created_at, channel_public_from
       FROM app.environment WHERE organization_id = $1 AND id = $2
     `, scope);
     const environmentRow = environment.rows[0];
@@ -501,6 +505,9 @@ export class PgWorldRepository implements WorldRepository {
         spendAlarm: readSpendAlarm(director),
         mode: worldMode(director.mode),
         hours: operatingHours(director.hours),
+        createdAt: isoTime(environmentRow.created_at),
+        channelPublicFrom: environmentRow.channel_public_from === null || environmentRow.channel_public_from === undefined
+          ? null : isoTime(environmentRow.channel_public_from),
       },
       channel,
       people,
