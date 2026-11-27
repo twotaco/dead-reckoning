@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { generateEpisodePlan, type PlanModelConfig } from "./plan.js";
 import { renderEpisode, type RenderedEpisode } from "./render.js";
-import type { EpisodeMaterial, EpisodePlan } from "./types.js";
+import type { EpisodeMaterial, EpisodePlan } from "./legacy-types.js";
 import { synthesizeLine, type VoiceClient } from "./voice.js";
 
 export type ProduceOptions = Readonly<{

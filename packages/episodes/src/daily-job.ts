@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { GetObjectCommand, PutObjectCommand, type S3Client } from "@aws-sdk/client-s3";
 import type { TenantRepositories, TenantTransactionRunner, VerifiedPrincipalContext } from "@dead-reckoning/postgres";
 
-import { assembleDay } from "./assemble.js";
+import { assembleLegacyDay } from "./legacy-assemble.js";
 import { produceEpisode, type ProduceOptions, type ProducedEpisode } from "./produce.js";
-import type { EpisodeMaterial } from "./types.js";
+import type { EpisodeMaterial } from "./legacy-types.js";
 import { draftPost } from "./social/caption.js";
 import { PLATFORMS, PLATFORM_NAMES } from "./social/platforms.js";
 
@@ -70,7 +70,7 @@ export async function runDailyEpisode(deps: DailyJobDependencies, request: Daily
     if (day === null) throw new Error("The day's records could not be read.");
     const mediaDir = join(workDir, "media");
     await mkdir(mediaDir, { recursive: true });
-    const assembled = await assembleDay(day, {
+    const assembled = await assembleLegacyDay(day, {
       series,
       localDate,
       dayNumber: (day.previousEpisodes.at(-1)?.dayNumber ?? 0) + 1,

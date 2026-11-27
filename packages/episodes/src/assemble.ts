@@ -1,87 +1,335 @@
-import type { EpisodeMaterial, MaterialItem } from "./types.js";
+import { ShortIds, speechVoiceFor, speechVoicesFor } from "@dead-reckoning/application";
+import type { DayLine, DayMedia, DayRecords, DayThought } from "@dead-reckoning/postgres";
 
-/** One world's stored day, shaped like the database's DayRecords. */
-export type DayInput = Readonly<{
-  environment: Readonly<{ name: string; timeZone: string }>;
-  observations: readonly Readonly<{
-    id: string;
-    at: string;
-    providerAlias: string;
-    observationType: string;
-    fact: unknown;
-    media: readonly Readonly<{ id: string; kind: "still" | "clip"; mimeType: string; objectKey: string; capturedAt: string | null }>[];
-  }>[];
-  previousEpisodes: readonly Readonly<{ dayNumber: number; title: string; summary: string }>[];
-}>;
+import type {
+  Capture, CrewMate, CrewProfile, DayBelief, DayFact, DayMaterial, DayMemory, Member, Moment, MomentAction, MomentLine,
+  MomentThought, PreviousEpisode,
+} from "./types.js";
 
 /** Fetches one media object to a local file and returns its path. */
-export type MediaFetcher = (media: DayInput["observations"][number]["media"][number]) => Promise<string>;
+export type MediaFetcher = (media: DayMedia) => Promise<string>;
 
-/** An episode needs at least this many things to show. */
+/** An episode needs at least this many things to show (Requirement 21.7). */
 export const MIN_VISUAL_ITEMS = 2;
 
+/** The most characters of Day_Material, as the JSON the Episode_Writer is sent, before whole Moments are left out (Requirement 1.6). */
+export const DAY_MATERIAL_BUDGET = 60_000;
+
 export type AssembledDay =
-  | Readonly<{ kind: "ready"; material: EpisodeMaterial }>
-  | Readonly<{ kind: "insufficient"; reason: string; material: EpisodeMaterial }>;
+  | Readonly<{ kind: "ready"; material: DayMaterial }>
+  | Readonly<{ kind: "insufficient"; reason: string; material: DayMaterial }>;
+
+export type AssembleOptions = Readonly<{
+  dayNumber: number;
+  fetchMedia: MediaFetcher;
+  /** The budget in characters; DAY_MATERIAL_BUDGET unless a test sets it. */
+  budget?: number;
+}>;
+
+type Draft = {
+  startedAt: string;
+  began: { kind: "sensed" | "told" | "result"; captureKeys: string[]; lineKey?: string };
+  captures: Capture[];
+  thoughts: MomentThought[];
+  lines: MomentLine[];
+  actions: MomentAction[];
+  dropped: boolean;
+};
 
 /**
- * Turns a stored day into episode material. Only what devices captured goes
- * in: the Observations, and nothing from the Channel.
+ * Turns a stored day into Day_Material (Requirement 1): the Channel's lines, the Thoughts said and unsaid, the actions
+ * and what came of them, the facts, Memories and Beliefs, and the captures, kept together by Moment. What a device
+ * heard and what the owner hid stay out, with the whole Moment they began; a member's pictures stay out and their words
+ * stay in. Assembly reads only the rows it is given and writes nothing; the one side effect is fetching the media of the
+ * captures it keeps. The same rows always give the same keys.
  */
-export async function assembleDay(
-  day: DayInput,
-  options: Readonly<{ series: string; localDate: string; dayNumber: number; fetchMedia: MediaFetcher }>,
-): Promise<AssembledDay> {
+export async function assembleDay(day: DayRecords, options: AssembleOptions): Promise<AssembledDay> {
   const clock = new Intl.DateTimeFormat("en-GB", { timeZone: day.environment.timeZone, hour: "2-digit", minute: "2-digit" });
   const localTime = (iso: string) => clock.format(new Date(iso));
-  const items: MaterialItem[] = [];
-  let counter = 0;
-  const nextId = (prefix: string) => `${prefix}${String(++counter).padStart(2, "0")}`;
+  const ids = new ShortIds();
+  const excluded = new Set(day.excludedObservationIds);
+  const citesExcluded = (observationIds: readonly string[]) => observationIds.some((id) => excluded.has(id));
 
+  // Keys, in a fixed order, before anything is left out: Mates, members, captures, lines, Thoughts, actions, facts,
+  // Beliefs, Memories, then Moments in time order.
+  const voices = speechVoicesFor("generative");
+  const crew: CrewMate[] = day.crew.map((mate) => ({
+    key: ids.short("m", mate.id),
+    mateId: mate.id,
+    name: mate.name,
+    profile: crewProfile(mate.profile),
+    body: bodyText(mate.body),
+    voice: speechVoiceFor(mate.profile.speechVoice, voices),
+  }));
+  const mateKey = new Map(crew.map((mate) => [mate.mateId, mate.key]));
+  const mateName = new Map(crew.map((mate) => [mate.mateId, mate.name]));
+  const members: Member[] = day.members.map((member) => ({ key: ids.short("y", member.userId), memberId: member.userId, name: member.name }));
+  // A member who wrote with no name in this World is named as the line was labelled.
+  for (const line of day.lines) {
+    if (line.senderKind === "member" && line.memberId !== null && !members.some((member) => member.memberId === line.memberId)) {
+      members.push({ key: ids.short("y", line.memberId), memberId: line.memberId, name: line.label });
+    }
+  }
+  const memberOf = new Map(members.map((member) => [member.memberId, member]));
+
+  const captures: Capture[] = [];
+  const capturesOf = new Map<string, Capture[]>();
+  const mediaOf = new Map<string, DayMedia>();
   for (const observation of day.observations) {
+    if (excluded.has(observation.id)) continue;
     const fact = isRecord(observation.fact) ? observation.fact : {};
-    const summary = typeof fact.summary === "string" && fact.summary.trim()
+    const text = typeof fact.summary === "string" && fact.summary.trim()
       ? fact.summary.trim()
       : `${observation.observationType.replaceAll("_", " ")} from ${observation.providerAlias}`;
+    const own: Capture[] = [];
     for (const media of observation.media) {
       const at = media.capturedAt ?? observation.at;
-      items.push({
-        id: nextId(media.kind === "clip" ? "clip" : "still"),
-        kind: media.kind,
-        capturedAt: at,
-        localTime: localTime(at),
-        source: observation.providerAlias,
-        text: summary,
-        mediaPath: await options.fetchMedia(media),
+      mediaOf.set(media.id, media);
+      own.push({
+        key: ids.short("c", `media:${media.id}`), kind: media.kind, storedId: media.id, observationId: observation.id,
+        at, localTime: localTime(at), source: observation.providerAlias, text,
       });
     }
-    for (const reading of readingsOf(fact)) {
-      items.push({
-        id: nextId("reading"),
-        kind: "reading",
-        capturedAt: observation.at,
-        localTime: localTime(observation.at),
-        source: observation.providerAlias,
-        text: `${reading.label}: ${reading.value}${reading.unit ?? ""}`,
-        reading,
+    readingsOf(fact).forEach((reading, index) => {
+      own.push({
+        key: ids.short("c", `reading:${observation.id}:${index}`), kind: "reading", storedId: observation.id, observationId: observation.id,
+        at: observation.at, localTime: localTime(observation.at), source: observation.providerAlias,
+        text: `${reading.label}: ${reading.value}${reading.unit ?? ""}`, reading,
       });
+    });
+    captures.push(...own);
+    capturesOf.set(observation.id, own);
+  }
+  const captureByMedia = new Map(captures.filter((capture) => capture.kind !== "reading").map((capture) => [capture.storedId, capture]));
+  const captureByKey = new Map(captures.map((capture) => [capture.key, capture]));
+
+  const lineKey = new Map(day.lines.map((line) => [line.id, ids.short("l", line.id)]));
+  const lineById = new Map(day.lines.map((line) => [line.id, line]));
+  const thoughtKey = new Map(day.thoughts.map((thought) => [thought.id, ids.short("t", thought.id)]));
+  const actionKey = new Map(day.actions.map((action) => [action.id, ids.short("a", action.id)]));
+  const facts: DayFact[] = day.facts.map((fact) => ({
+    key: ids.short("f", fact.id), storedId: fact.id, text: fact.statement, since: fact.since,
+    ...(fact.before === null ? {} : { before: fact.before }), changedToday: fact.changedToday,
+  }));
+  // A line's captures: the pictures it showed and the captures it cited. A member's pictures are never captures.
+  const lineCaptures = (line: DayLine): Capture[] => {
+    if (line.senderKind === "member") return [];
+    const shown = line.mediaIds.flatMap((id) => { const capture = captureByMedia.get(id); return capture ? [capture] : []; });
+    const cited = line.observationIds.flatMap((id) => capturesOf.get(id) ?? []);
+    return unique([...shown, ...cited]);
+  };
+  const momentLine = (line: DayLine): MomentLine => {
+    const key = line.senderKind === "mate" && line.mateId !== null ? mateKey.get(line.mateId)
+      : line.senderKind === "member" && line.memberId !== null ? memberOf.get(line.memberId)?.key : undefined;
+    const label = line.senderKind === "mate" && line.mateId !== null ? mateName.get(line.mateId) ?? line.label
+      : line.senderKind === "member" && line.memberId !== null ? memberOf.get(line.memberId)?.name ?? line.label : line.label;
+    // A member's line that only showed a picture keeps what the Mates were told of it.
+    const text = line.senderKind === "member" && line.body.trim() === "" && line.mediaIds.length > 0 ? `${label} showed a picture` : line.body;
+    return {
+      key: lineKey.get(line.id)!, storedId: line.id,
+      by: { kind: line.senderKind, ...(key === undefined ? {} : { key }), label },
+      text,
+      ...(line.senderKind !== "member" && line.picture !== null && line.mediaIds.length > 0 ? { pictureNote: line.picture } : {}),
+      captureKeys: lineCaptures(line).map((capture) => capture.key),
+    };
+  };
+
+  // Grouping into Moments: each Thought belongs to its Moment, which begins with the Perception of its earliest Thought.
+  const byMoment = new Map<string, DayThought[]>();
+  for (const thought of day.thoughts) {
+    if (!mateKey.has(thought.mateId)) continue;
+    byMoment.set(thought.momentId, [...(byMoment.get(thought.momentId) ?? []), thought]);
+  }
+  const drafts = new Map<string, Draft>();
+  const momentOfLine = new Map<string, string>();
+  for (const [momentId, thoughts] of byMoment) {
+    const first = thoughts[0]!;
+    const beganLine = lineById.get(first.perceptionId);
+    const beganCaptures = capturesOf.get(first.perceptionId) ?? [];
+    // A Moment starts when its Perception arrived, when that is known, so a card posted for it before the first Thought joins it.
+    const perceivedAt = beganLine?.at ?? day.observations.find((observation) => observation.id === first.perceptionId)?.at;
+    drafts.set(momentId, {
+      startedAt: perceivedAt !== undefined && perceivedAt < first.at ? perceivedAt : first.at,
+      began: {
+        kind: first.perceptionKind,
+        captureKeys: beganCaptures.map((capture) => capture.key),
+        ...(beganLine === undefined ? {} : { lineKey: lineKey.get(beganLine.id)! }),
+      },
+      captures: [...beganCaptures],
+      thoughts: thoughts.map((thought) => ({
+        key: thoughtKey.get(thought.id)!, storedId: thought.id, mateKey: mateKey.get(thought.mateId)!, text: thought.text,
+        spoke: thought.spoke, importance: thought.importance,
+        ...(thought.lineId !== null && lineKey.has(thought.lineId) ? { lineKey: lineKey.get(thought.lineId)! } : {}),
+      })),
+      lines: [],
+      actions: [],
+      dropped: false,
+    });
+    // A Mate's line belongs to the Moment of the Thought it came from.
+    for (const thought of thoughts) {
+      if (thought.lineId !== null && lineById.has(thought.lineId)) momentOfLine.set(thought.lineId, momentId);
+    }
+  }
+  // A member's line, or any other line that no Thought became, belongs to the Moment it began.
+  for (const [momentId, thoughts] of byMoment) {
+    const began = lineById.get(thoughts[0]!.perceptionId);
+    if (began !== undefined && !momentOfLine.has(began.id)) momentOfLine.set(began.id, momentId);
+  }
+
+  // Exclusions (Requirement 1.5): a Moment about anything heard or hidden goes whole, with every line it holds; so does a
+  // Moment that began with a line that went, or holds a line citing something heard or hidden. Repeated until nothing more goes.
+  const droppedLines = new Set(day.lines.filter((line) => citesExcluded(line.observationIds)).map((line) => line.id));
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const [momentId, thoughts] of byMoment) {
+      const draft = drafts.get(momentId)!;
+      if (draft.dropped) continue;
+      const holdsDropped = [...momentOfLine].some(([lineId, owner]) => owner === momentId && droppedLines.has(lineId));
+      if (holdsDropped || thoughts.some((thought) => excluded.has(thought.perceptionId) || droppedLines.has(thought.perceptionId))) {
+        draft.dropped = true;
+        changed = true;
+        for (const [lineId, owner] of momentOfLine) if (owner === momentId) droppedLines.add(lineId);
+      }
     }
   }
 
-  items.sort((left, right) => left.capturedAt.localeCompare(right.capturedAt));
-  const material: EpisodeMaterial = {
-    series: options.series,
-    environmentName: day.environment.name,
-    localDate: options.localDate,
-    dayNumber: options.dayNumber,
-    items,
-    previousEpisodes: day.previousEpisodes.map((episode) => ({
-      dayNumber: episode.dayNumber,
-      title: episode.title,
-      summary: episode.summary,
-    })),
+  // A Belief or Memory resting on something heard or hidden, or on a line that went with it, stays out too (Requirement 1.4).
+  const restsOnDropped = (cited: Readonly<{ observationIds: readonly string[]; lineIds: readonly string[] }>) =>
+    citesExcluded(cited.observationIds) || cited.lineIds.some((id) => droppedLines.has(id));
+  const beliefs: DayBelief[] = day.beliefs.flatMap((belief) => {
+    const owner = mateKey.get(belief.mateId);
+    if (owner === undefined || restsOnDropped(belief)) return [];
+    const before = belief.changedToday ? belief.earlier[0]?.summary : undefined;
+    return [{
+      key: ids.short("b", belief.id), storedId: belief.id, mateKey: owner, summary: belief.summary, disposition: belief.disposition,
+      changedToday: belief.changedToday, ...(before === undefined ? {} : { before }),
+    }];
+  });
+  const memories: DayMemory[] = day.memories.flatMap((memory) => {
+    const owner = mateKey.get(memory.mateId);
+    if (owner === undefined || restsOnDropped(memory)) return [];
+    return [{
+      key: ids.short("e", memory.id), storedId: memory.id, mateKey: owner, account: memory.account, take: memory.take ?? "",
+      keptToday: memory.keptToday,
+    }];
+  });
+
+  // Lines in time order: each joins its Moment; one with no Moment joins the latest that started before it, or starts its own.
+  const startOwn = (record: string, at: string, began: Draft["began"]): string => {
+    const momentId = `own:${record}`;
+    drafts.set(momentId, { startedAt: at, began, captures: [], thoughts: [], lines: [], actions: [], dropped: false });
+    return momentId;
   };
-  const visuals = items.filter((item) => item.kind === "still" || item.kind === "clip" || item.kind === "reading").length;
+  const latestBefore = (at: string): string | undefined => [...drafts.entries()]
+    .filter(([, draft]) => !draft.dropped && draft.startedAt <= at)
+    .sort(([leftId, left], [rightId, right]) => right.startedAt.localeCompare(left.startedAt) || rightId.localeCompare(leftId))[0]?.[0];
+  for (const line of day.lines) {
+    if (droppedLines.has(line.id)) continue;
+    let momentId = momentOfLine.get(line.id) ?? latestBefore(line.at);
+    if (momentId === undefined) momentId = startOwn(`line:${line.id}`, line.at, { kind: "told", captureKeys: [], lineKey: lineKey.get(line.id)! });
+    momentOfLine.set(line.id, momentId);
+    const draft = drafts.get(momentId)!;
+    if (draft.dropped) continue;
+    const shown = momentLine(line);
+    draft.lines.push(shown);
+    draft.captures = unique([...draft.captures, ...shown.captureKeys.map((key) => captureByKey.get(key)!)]);
+  }
+
+  // An action joins the Moment of the line that proposed it, with its result's captures.
+  for (const action of day.actions) {
+    const result = action.resultObservationId === null ? [] : capturesOf.get(action.resultObservationId) ?? [];
+    const proposed = action.lineId === null ? undefined : momentOfLine.get(action.lineId);
+    if (action.lineId !== null && lineById.has(action.lineId) && (proposed === undefined || drafts.get(proposed)!.dropped)) continue;
+    const momentId = proposed ?? startOwn(`action:${action.id}`, action.at, { kind: "result", captureKeys: result.map((capture) => capture.key) });
+    const draft = drafts.get(momentId)!;
+    const owner = action.mateId === null ? undefined : mateKey.get(action.mateId);
+    const reason = action.outcomeReason ?? action.blockedReason;
+    draft.actions.push({
+      key: actionKey.get(action.id)!, storedId: action.id,
+      ...(owner === undefined ? {} : { mateKey: owner }),
+      asked: action.purpose,
+      ...(action.lineId !== null && lineKey.has(action.lineId) ? { lineKey: lineKey.get(action.lineId)! } : {}),
+      outcome: action.outcome ?? (action.approvalStatus === "approved" ? "no outcome yet" : action.approvalStatus),
+      ...(reason === null ? {} : { reason }),
+      resultCaptureKeys: result.map((capture) => capture.key),
+    });
+    draft.captures = unique([...draft.captures, ...result]);
+  }
+
+  // Captures in no Moment, such as readings nobody remarked on, form a Moment for each Observation they came from.
+  const placed = new Set([...drafts.values()].filter((draft) => !draft.dropped).flatMap((draft) => draft.captures.map((capture) => capture.key)));
+  for (const [observationId, own] of capturesOf) {
+    const unplaced = own.filter((capture) => !placed.has(capture.key));
+    if (unplaced.length === 0) continue;
+    const momentId = startOwn(`observation:${observationId}`, unplaced[0]!.at, { kind: "sensed", captureKeys: unplaced.map((capture) => capture.key) });
+    drafts.get(momentId)!.captures.push(...unplaced);
+  }
+
+  const ordered = [...drafts.entries()]
+    .filter(([, draft]) => !draft.dropped)
+    .map(([momentId, draft]) => ({ momentId, draft, startedAt: earliest(draft) }))
+    .sort((left, right) => left.startedAt.localeCompare(right.startedAt) || left.momentId.localeCompare(right.momentId));
+  const moments: Moment[] = ordered.map(({ momentId, draft, startedAt }) => ({
+    key: ids.short("k", momentId),
+    startedAt,
+    localTime: localTime(startedAt),
+    began: draft.began,
+    captures: [...draft.captures].sort((left, right) => left.at.localeCompare(right.at) || left.key.localeCompare(right.key)),
+    thoughts: draft.thoughts,
+    lines: draft.lines,
+    actions: draft.actions,
+  }));
+
+  const previousEpisodes = day.previousEpisodes.map((episode): { episode: PreviousEpisode; media: DayMedia | null } => ({
+    episode: {
+      dayNumber: episode.dayNumber, title: episode.title, summary: episode.summary, openQuestions: episode.openQuestions,
+      ...(episode.cover === null ? {} : {
+        cover: {
+          key: ids.short("c", `media:${episode.cover.id}`), kind: episode.cover.kind, storedId: episode.cover.id, observationId: "",
+          at: episode.cover.capturedAt ?? "", localTime: episode.cover.capturedAt === null ? "" : localTime(episode.cover.capturedAt),
+          source: `Day ${episode.dayNumber}`, text: episode.title,
+        },
+      }),
+    },
+    media: episode.cover,
+  }));
+
+  const base: DayMaterial = {
+    world: {
+      name: day.environment.name, description: day.environment.description, scenario: day.environment.scenario,
+      timeZone: day.environment.timeZone, localDate: day.day.localDate, dayNumber: options.dayNumber,
+    },
+    crew,
+    members,
+    summaryAtStart: day.summaryAtStart,
+    previousEpisodes: previousEpisodes.map((entry) => entry.episode),
+    facts,
+    beliefs,
+    memories,
+    moments,
+    leftOut: null,
+  };
+  const budgeted = withinBudget(base, options.budget ?? DAY_MATERIAL_BUDGET);
+
+  // Only now is any media fetched: that of the captures kept, and the earlier episodes' covers.
+  const paths = new Map<string, string>();
+  const fetch = async (media: DayMedia) => {
+    if (!paths.has(media.id)) paths.set(media.id, await options.fetchMedia(media));
+    return paths.get(media.id)!;
+  };
+  const withPath = async (capture: Capture, media: DayMedia | undefined): Promise<Capture> =>
+    (capture.kind === "reading" || media === undefined ? capture : { ...capture, mediaPath: await fetch(media) });
+  const material: DayMaterial = {
+    ...budgeted,
+    moments: await Promise.all(budgeted.moments.map(async (moment) => ({
+      ...moment,
+      captures: await Promise.all(moment.captures.map((capture) => withPath(capture, mediaOf.get(capture.storedId)))),
+    }))),
+    previousEpisodes: await Promise.all(previousEpisodes.map(async ({ episode, media }) => (episode.cover === undefined || media === null
+      ? episode : { ...episode, cover: await withPath(episode.cover, media) }))),
+  };
+
+  const visuals = new Set(material.moments.flatMap((moment) => moment.captures.map((capture) => capture.key))).size;
   return visuals >= MIN_VISUAL_ITEMS
     ? { kind: "ready", material }
     : {
@@ -93,10 +341,63 @@ export async function assembleDay(
       };
 }
 
+/** The Day_Material as the Episode_Writer is sent it: everything but local file paths. */
+export function shownMaterial(material: DayMaterial): unknown {
+  const shown = (capture: Capture) => Object.fromEntries(Object.entries(capture).filter(([key]) => key !== "mediaPath"));
+  return {
+    ...material,
+    moments: material.moments.map((moment) => ({ ...moment, captures: moment.captures.map(shown) })),
+    previousEpisodes: material.previousEpisodes.map((episode) => (episode.cover === undefined ? episode : { ...episode, cover: shown(episode.cover) })),
+  };
+}
+
+/**
+ * Keeps the Day_Material within the budget by leaving out whole Moments (Requirement 1.6), ranked: those with an action,
+ * then a still or clip, then the most important Thought, then the most lines; the earlier first on a tie. The top Moments
+ * are kept, in time order, until the next would not fit.
+ */
+export function withinBudget(material: DayMaterial, budget: number): DayMaterial {
+  const size = (value: unknown) => JSON.stringify(value).length;
+  if (size(shownMaterial(material)) <= budget) return material;
+  const rank = (moment: Moment) => [
+    moment.actions.length > 0 ? 1 : 0,
+    moment.captures.some((capture) => capture.kind !== "reading") ? 1 : 0,
+    Math.max(0, ...moment.thoughts.map((thought) => thought.importance)),
+    moment.lines.length,
+  ];
+  const ranked = material.moments.map((moment, index) => ({ moment, index, rank: rank(moment) })).sort((left, right) => {
+    for (let at = 0; at < left.rank.length; at += 1) {
+      if (left.rank[at] !== right.rank[at]) return right.rank[at]! - left.rank[at]!;
+    }
+    return left.index - right.index;
+  });
+  // The note of what was left out counts too, at its longest.
+  let used = size(shownMaterial({ ...material, moments: [], leftOut: { moments: material.moments.length, reason: leftOutReason(material.moments.length) } }));
+  const kept = new Set<number>();
+  for (const { moment, index } of ranked) {
+    // Each Moment adds its JSON and a comma.
+    const cost = size(shownMaterial({ ...material, moments: [moment], leftOut: null })) - size(shownMaterial({ ...material, moments: [], leftOut: null })) + 1;
+    if (used + cost > budget) break;
+    used += cost;
+    kept.add(index);
+  }
+  const leftOut = material.moments.length - kept.size;
+  return {
+    ...material,
+    moments: material.moments.filter((_, index) => kept.has(index)),
+    leftOut: { moments: leftOut, reason: leftOutReason(leftOut) },
+  };
+}
+
+function leftOutReason(count: number): string {
+  return `The day was more than the Episode_Writer can take at once, so ${count} whole Moments were left out: `
+    + "those kept come first with an action, then a still or clip, then the most important Thoughts, then the most lines.";
+}
+
 const READING_PATTERN = /temp|humid|pressure|lux|light|battery|co2|wind|rain|noise|motion|pixels|percent/iu;
 
 /** Numeric facts that read well on screen, e.g. temperature or humidity. */
-function readingsOf(fact: Record<string, unknown>): { label: string; value: string; unit?: string }[] {
+export function readingsOf(fact: Record<string, unknown>): { label: string; value: string; unit?: string }[] {
   const listed = Array.isArray(fact.facts)
     ? fact.facts.flatMap((entry) => (isRecord(entry) && typeof entry.name === "string" ? [entry] : []))
     : Object.entries(fact).map(([name, value]) => ({ name, value }));
@@ -111,6 +412,42 @@ function readingsOf(fact: Record<string, unknown>): { label: string; value: stri
       ...(typeof unit === "string" ? { unit } : {}),
     }];
   }).slice(0, 4);
+}
+
+function crewProfile(profile: Readonly<Record<string, unknown>>): CrewProfile {
+  const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+  const list = (value: unknown) => (Array.isArray(value) ? value.flatMap((item) => (typeof item === "string" && item.trim() ? [item.trim()] : [])) : []);
+  // A profile written before `background` folds in its lens, concerns and facts, as the Mate page does.
+  const background = text(profile.background)
+    || [text(profile.lens), ...list(profile.recurringConcerns), ...list(profile.establishedFacts)].filter(Boolean).join(" ");
+  return {
+    identity: text(profile.identitySummary),
+    traits: list(profile.personalityTraits),
+    voice: text(profile.voice),
+    background,
+    sampleLines: list(profile.sampleLines),
+  };
+}
+
+function bodyText(body: DayRecords["crew"][number]["body"]): string {
+  if (body === null) return "";
+  const senses = body.capabilities.filter((capability) => capability.kind === "read" || capability.kind === "query");
+  const does = body.capabilities.filter((capability) => capability.kind !== "read" && capability.kind !== "query");
+  const named = (items: typeof senses) => items.map((capability) => capability.summary).join("; ");
+  return [
+    `${body.alias}.`,
+    ...(senses.length > 0 ? [`Senses: ${named(senses)}.`] : []),
+    ...(does.length > 0 ? [`Does: ${named(does)}.`] : []),
+  ].join(" ");
+}
+
+function earliest(draft: Draft): string {
+  return [draft.startedAt, ...draft.captures.map((capture) => capture.at)].filter(Boolean).sort()[0]!;
+}
+
+function unique(captures: readonly Capture[]): Capture[] {
+  const seen = new Set<string>();
+  return captures.filter((capture) => (seen.has(capture.key) ? false : (seen.add(capture.key), true)));
 }
 
 function humanize(name: string): string {

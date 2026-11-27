@@ -54,11 +54,11 @@ Rules that hold for every group:
   - [x] 3.2 Database tests: a seeded day returns its lines, Thoughts (said and unsaid), actions linked to their lines, facts changed that day, Memories kept that day, Beliefs with their history, the Summary_Version from before local midnight (or the current summary when no version is that old), the Crew with profiles and voices, members' names, and earlier episodes' Open_Questions and covers. A heard reading and a hidden capability appear only among the excluded ids. Nothing is written.
     - _Requirements: 1.1, 1.4, 1.7, 2.1, 6.2_
 
-- [ ] 4. Day_Material
-  - [ ] 4.1 Replace the types in `packages/episodes/src/types.ts` with Day_Material, Moment, Episode_Plan and Shot as in the design. Remove `SPEAKERS`.
-  - [ ] 4.2 Rewrite `assembleDay` in `packages/episodes/src/assemble.ts`: short keys from `short-ids.ts`, grouping into Moments, whole-Moment exclusions, member pictures dropped with their words kept, the budget with `leftOut`, and the skip rule of 21.7 unchanged.
+- [x] 4. Day_Material
+  - [x] 4.1 Replace the types in `packages/episodes/src/types.ts` with Day_Material, Moment, Episode_Plan and Shot as in the design. Remove `SPEAKERS`.
+  - [x] 4.2 Rewrite `assembleDay` in `packages/episodes/src/assemble.ts`: short keys from `short-ids.ts`, grouping into Moments, whole-Moment exclusions, member pictures dropped with their words kept, the budget with `leftOut`, and the skip rule of 21.7 unchanged.
     - _Requirements: 1.1–1.6_
-  - [ ] 4.3 Tests in `assemble.test.ts` for each grouping rule and each exclusion, the budget order, and that the same rows always give the same keys.
+  - [x] 4.3 Tests in `assemble.test.ts` for each grouping rule and each exclusion, the budget order, and that the same rows always give the same keys.
     - _Requirements: 1.3–1.6_
 
 - [ ] 5. Record the eval days and the before plans (by hand: calls models)

@@ -1,0 +1,350 @@
+import type { DayAction, DayLine, DayRecords, DayThought } from "@dead-reckoning/postgres";
+import { describe, expect, it, vi } from "vitest";
+
+import { assembleDay, withinBudget, type AssembledDay } from "./assemble.js";
+import type { DayMaterial, Moment } from "./types.js";
+
+// A fixture World: a Mate on a camera, a Mate with no Body, and one member. Times are in Tokyo, on 20 November 2026.
+const at = (hhmm: string) => new Date(`2026-11-20T${hhmm}:00+09:00`).toISOString();
+const WATCHER = "mate-watcher";
+const WANDERER = "mate-wanderer";
+const SAM = "user-sam";
+
+const still = (id: string, capturedAt: string) => ({ id, kind: "still" as const, mimeType: "image/jpeg", objectKey: `media/${id}.jpg`, capturedAt });
+const observation = (id: string, time: string, fact: unknown, media: ReturnType<typeof still>[] = []) => ({
+  id, at: at(time), providerAlias: "Gate cam", observationType: "gate.see", fact, media,
+});
+const line = (id: string, time: string, overrides: Partial<DayLine> = {}): DayLine => ({
+  id, sequence: Number(time.replace(":", "")), at: at(time), senderKind: "mate", mateId: WATCHER, memberId: null, label: "Watcher",
+  body: `Line ${id}`, mediaIds: [], observationIds: [], picture: null, ...overrides,
+});
+const thought = (id: string, time: string, overrides: Partial<DayThought> = {}): DayThought => ({
+  id, at: at(time), mateId: WATCHER, perceptionId: "obs-deer", perceptionKind: "sensed", momentId: "moment-deer", text: `Thought ${id}`,
+  importance: 3, spoke: false, lineId: null, ...overrides,
+});
+const action = (id: string, time: string, overrides: Partial<DayAction> = {}): DayAction => ({
+  id, at: at(time), mateId: WATCHER, requestedBy: "mate", providerAlias: "Gate cam", capability: "gate.turn", purpose: "Turn to follow it",
+  lineId: null, askedInLineId: null, approvalStatus: "approved", commandStatus: "sent", outcome: "successful", outcomeReason: "It turned.",
+  blockedReason: null, resultObservationId: null, ...overrides,
+});
+
+/** A day with one Moment of each kind the grouping rules name. */
+function day(overrides: Partial<DayRecords> = {}): DayRecords {
+  return {
+    environment: { id: "env", organizationId: "org", name: "Fixture World", description: "A gate, watched.", scenario: "Autumn.", timeZone: "Asia/Tokyo" },
+    day: { localDate: "2026-11-20", from: "2026-11-19T15:00:00.000Z", to: "2026-11-20T15:00:00.000Z" },
+    crew: [
+      { id: WANDERER, name: "Wanderer", profile: { identitySummary: "Restless.", speechVoice: "Nobody" }, body: null },
+      {
+        id: WATCHER, name: "Watcher",
+        profile: { identitySummary: "Keeps watch.", personalityTraits: ["patient"], voice: "Dry.", sampleLines: ["Still there."], speechVoice: "Amy" },
+        body: { alias: "Gate cam", capabilities: [{ name: "gate.see", kind: "read", summary: "Takes a picture" }, { name: "gate.turn", kind: "physical_action", summary: "Turns" }] },
+      },
+    ],
+    members: [{ userId: SAM, name: "Sam" }],
+    observations: [
+      observation("obs-deer", "09:00", { summary: "A deer by the gate." }, [still("media-deer", at("09:00"))]),
+      observation("obs-turned", "09:10", { summary: "The camera turned." }, [still("media-turned", at("09:10"))]),
+      observation("obs-temp", "12:00", { temperature: 7.25, humidity: 81 }),
+    ],
+    excludedObservationIds: ["obs-heard"],
+    lines: [
+      // The Watcher's line about the deer, with its picture.
+      line("line-deer", "09:02", { mediaIds: ["media-deer"], observationIds: ["obs-deer"], picture: "A deer looking at the camera." }),
+      // Sam asks, with a picture of their own.
+      line("line-sam", "09:03", { senderKind: "member", mateId: null, memberId: SAM, label: "Sam", body: "Follow it!", mediaIds: ["media-sam"] }),
+      // A card with no Thought joins the latest Moment before it.
+      line("line-card", "09:11", { senderKind: "card", mateId: null, label: "Gate cam", body: "Turned left.", observationIds: ["obs-turned"] }),
+      // A Director note before any Moment starts its own.
+      line("line-early", "06:00", { senderKind: "director", mateId: null, label: "Director", body: "Morning." }),
+      // The heard Moment's line, and a line told from it that began another Moment.
+      line("line-heard", "10:01", { body: "I heard something." }),
+      line("line-echo", "10:05", { mateId: WANDERER, label: "Wanderer", body: "So did I." }),
+    ],
+    thoughts: [
+      thought("t-deer", "09:01", { spoke: true, lineId: "line-deer", importance: 4 }),
+      thought("t-wander", "09:02", { mateId: WANDERER, perceptionId: "line-deer", perceptionKind: "told", text: "I would chase it." }),
+      thought("t-sam", "09:04", { perceptionId: "line-sam", perceptionKind: "told", momentId: "moment-sam", text: "Sam wants me to turn." }),
+      thought("t-heard", "10:00", { perceptionId: "obs-heard", momentId: "moment-heard", spoke: true, lineId: "line-heard", importance: 5 }),
+      thought("t-echo", "10:04", {
+        mateId: WANDERER, perceptionId: "line-heard", perceptionKind: "told", momentId: "moment-echo", spoke: true, lineId: "line-echo",
+      }),
+    ],
+    actions: [
+      action("act-turn", "09:05", { lineId: "line-deer", askedInLineId: "line-sam", resultObservationId: "obs-turned" }),
+      action("act-heard", "10:02", { lineId: "line-heard" }),
+    ],
+    facts: [{ id: "fact-gate", statement: "The gate is open.", since: at("09:15"), retiredAt: null, before: "The gate is shut.", changedToday: true }],
+    memories: [
+      { id: "mem-deer", mateId: WATCHER, title: "The deer", account: "A deer came.", take: "It looked lost.", importance: 3, createdAt: at("09:20"),
+        keptToday: true, observationIds: ["obs-deer"], lineIds: [] },
+      { id: "mem-heard", mateId: WATCHER, title: "Heard", account: "Something was said.", take: null, importance: 5, createdAt: at("10:10"),
+        keptToday: true, observationIds: ["obs-heard"], lineIds: [] },
+    ],
+    beliefs: [
+      { id: "belief-dawn", mateId: WATCHER, summary: "The deer comes at dawn.", disposition: "suspects", formedAt: null, changedAt: at("09:30"),
+        earlier: [{ summary: "Something comes at night.", disposition: "wonders", until: at("09:30") }], changedToday: true, observationIds: [], lineIds: [] },
+      { id: "belief-heard", mateId: WATCHER, summary: "Someone talks at ten.", disposition: "believes", formedAt: null, changedAt: null, earlier: [],
+        changedToday: false, observationIds: ["obs-heard"], lineIds: [] },
+    ],
+    summaryAtStart: "The gate was shut yesterday.",
+    previousEpisodes: [{ localDate: "2026-11-19", dayNumber: 2, title: "The Gate", summary: "It was shut.", openQuestions: ["Who opened it?"],
+      cover: still("media-cover", at("08:00")) }],
+    ...overrides,
+  };
+}
+
+const fetchMedia = vi.fn(async (media: { id: string }) => `/tmp/${media.id}.jpg`);
+const assemble = (records: DayRecords = day(), budget?: number) =>
+  assembleDay(records, { dayNumber: 3, fetchMedia, ...(budget === undefined ? {} : { budget }) });
+const ready = (result: AssembledDay): DayMaterial => {
+  expect(result.kind).toBe("ready");
+  return result.material;
+};
+const momentWithLine = (material: DayMaterial, storedId: string): Moment | undefined =>
+  material.moments.find((moment) => moment.lines.some((item) => item.storedId === storedId));
+const keyOf = (material: DayMaterial, storedId: string): string | undefined => material.moments
+  .flatMap((moment) => [...moment.captures, ...moment.thoughts, ...moment.lines, ...moment.actions])
+  .find((item) => item.storedId === storedId)?.key;
+
+describe("assembleDay: the World and its Crew", () => {
+  it("gives the World's configuration, the Crew with profiles, Bodies and voices, the members and the summary", async () => {
+    const material = ready(await assemble());
+    expect(material.world).toEqual({
+      name: "Fixture World", description: "A gate, watched.", scenario: "Autumn.", timeZone: "Asia/Tokyo", localDate: "2026-11-20", dayNumber: 3,
+    });
+    expect(material.crew).toEqual([
+      { key: "m1", mateId: WANDERER, name: "Wanderer", profile: { identity: "Restless.", traits: [], voice: "", background: "", sampleLines: [] },
+        body: "", voice: "Matthew" },
+      { key: "m2", mateId: WATCHER, name: "Watcher",
+        profile: { identity: "Keeps watch.", traits: ["patient"], voice: "Dry.", background: "", sampleLines: ["Still there."] },
+        body: "Gate cam. Senses: Takes a picture. Does: Turns.", voice: "Amy" },
+    ]);
+    expect(material.members).toEqual([{ key: "y1", memberId: SAM, name: "Sam" }]);
+    expect(material.summaryAtStart).toBe("The gate was shut yesterday.");
+    expect(material.facts).toEqual([{ key: "f1", storedId: "fact-gate", text: "The gate is open.", since: at("09:15"), before: "The gate is shut.", changedToday: true }]);
+    expect(material.previousEpisodes[0]).toMatchObject({
+      dayNumber: 2, openQuestions: ["Who opened it?"], cover: { kind: "still", storedId: "media-cover", mediaPath: "/tmp/media-cover.jpg" },
+    });
+  });
+});
+
+describe("assembleDay: grouping into Moments (Requirement 1.3)", () => {
+  it("keeps a capture with the Moment it began, with that Moment's Thoughts and its Mate's line", async () => {
+    const material = ready(await assemble());
+    const deer = momentWithLine(material, "line-deer")!;
+    expect(deer.began).toEqual({ kind: "sensed", captureKeys: [keyOf(material, "media-deer")] });
+    expect(deer.thoughts.map((item) => [item.storedId, item.spoke, item.lineKey])).toEqual([
+      ["t-deer", true, keyOf(material, "line-deer")], ["t-wander", false, undefined],
+    ]);
+    const shown = deer.lines.find((item) => item.storedId === "line-deer")!;
+    expect(shown).toMatchObject({ by: { kind: "mate", key: "m2", label: "Watcher" }, pictureNote: "A deer looking at the camera." });
+    expect(shown.captureKeys).toEqual([keyOf(material, "media-deer")]);
+    expect(deer.captures[0]).toMatchObject({ kind: "still", storedId: "media-deer", observationId: "obs-deer", localTime: "09:00", mediaPath: "/tmp/media-deer.jpg" });
+  });
+
+  it("puts a member's line in the Moment it began, with its words and without its picture", async () => {
+    const material = ready(await assemble());
+    const sam = momentWithLine(material, "line-sam")!;
+    expect(sam.began).toEqual({ kind: "told", captureKeys: [], lineKey: keyOf(material, "line-sam") });
+    expect(sam.thoughts.map((item) => item.storedId)).toEqual(["t-sam"]);
+    expect(sam.lines[0]).toEqual({ key: keyOf(material, "line-sam"), storedId: "line-sam", by: { kind: "member", key: "y1", label: "Sam" }, text: "Follow it!", captureKeys: [] });
+    expect(JSON.stringify(material)).not.toContain("media-sam");
+    expect(fetchMedia).not.toHaveBeenCalledWith(expect.objectContaining({ id: "media-sam" }));
+  });
+
+  it("keeps an action with the line that proposed it and with its result's captures", async () => {
+    const material = ready(await assemble());
+    const deer = momentWithLine(material, "line-deer")!;
+    const turned = keyOf(material, "media-turned")!;
+    expect(deer.actions).toEqual([{
+      key: "a1", storedId: "act-turn", mateKey: "m2", asked: "Turn to follow it", lineKey: keyOf(material, "line-deer"), outcome: "successful",
+      reason: "It turned.", resultCaptureKeys: [turned],
+    }]);
+    expect(deer.captures.map((capture) => capture.key)).toContain(turned);
+  });
+
+  it("puts a card with no Thought in the latest Moment before it, and a note before any Moment in a Moment of its own", async () => {
+    const material = ready(await assemble());
+    expect(momentWithLine(material, "line-card")?.key).toBe(momentWithLine(material, "line-sam")?.key);
+    const early = momentWithLine(material, "line-early")!;
+    expect(early).toMatchObject({ began: { kind: "told", captureKeys: [], lineKey: keyOf(material, "line-early") }, localTime: "06:00", thoughts: [] });
+    expect(material.moments[0]).toBe(early);
+  });
+
+  it("gives the captures no Moment took a Moment for each Observation, in time order", async () => {
+    const material = ready(await assemble());
+    const last = material.moments.at(-1)!;
+    expect(last.began.kind).toBe("sensed");
+    expect(last.captures.map((capture) => capture.text)).toEqual(["Temperature: 7.3", "Humidity: 81"]);
+    expect(last.captures.every((capture) => capture.kind === "reading" && capture.storedId === "obs-temp")).toBe(true);
+    expect(material.moments.map((moment) => moment.startedAt)).toEqual([...material.moments.map((moment) => moment.startedAt)].sort());
+  });
+});
+
+describe("assembleDay: where a line or capture goes when no Thought places it", () => {
+  it("gives two unremarked Observations of the same moment a Moment each", async () => {
+    const records = day({ observations: [...day().observations,
+      { ...observation("obs-a", "13:00", { humidity: 70 }), providerAlias: "Porch sensor" },
+      { ...observation("obs-b", "13:00", { humidity: 60 }), providerAlias: "Shed sensor" }] });
+    const material = ready(await assemble(records));
+    const at13 = material.moments.filter((moment) => moment.localTime === "13:00");
+    expect(at13.map((moment) => moment.captures.map((capture) => capture.observationId))).toEqual([["obs-a"], ["obs-b"]]);
+  });
+
+  it("starts a Moment when its Perception arrived, so a card posted before the first Thought joins it", async () => {
+    const records = day({
+      observations: [...day().observations, observation("obs-fox", "14:00", { summary: "A fox." }, [still("media-fox", at("14:00"))])],
+      lines: [...day().lines, line("line-fox-card", "14:01", { senderKind: "card", mateId: null, label: "Gate cam", body: "Picture taken." })],
+      thoughts: [...day().thoughts, thought("t-fox", "14:03", { perceptionId: "obs-fox", momentId: "moment-fox" })],
+    });
+    const material = ready(await assemble(records));
+    const fox = momentWithLine(material, "line-fox-card")!;
+    expect(fox.thoughts.map((item) => item.storedId)).toEqual(["t-fox"]);
+    expect(fox).toMatchObject({ startedAt: at("14:00"), began: { kind: "sensed" } });
+  });
+
+  it("puts a Director's line that began a Moment in that Moment", async () => {
+    const records = day({
+      lines: [...day().lines, line("line-refused", "15:00", { senderKind: "director", mateId: null, label: "Director", body: "That was refused." })],
+      thoughts: [...day().thoughts, thought("t-refused", "15:01", { perceptionId: "line-refused", perceptionKind: "result", momentId: "moment-refused" })],
+    });
+    const material = ready(await assemble(records));
+    const refused = momentWithLine(material, "line-refused")!;
+    expect(refused.thoughts.map((item) => item.storedId)).toEqual(["t-refused"]);
+    expect(refused.began).toEqual({ kind: "result", captureKeys: [], lineKey: keyOf(material, "line-refused") });
+  });
+
+  it("puts a line after a left-out Moment in the latest Moment kept before it", async () => {
+    const records = day({ lines: [...day().lines, line("line-later", "10:30", { senderKind: "member", mateId: null, memberId: SAM, label: "Sam", body: "Anyone?" })] });
+    const material = ready(await assemble(records));
+    // The heard Moments (10:00, 10:04) are left out; the latest kept before 10:30 is Sam's.
+    expect(momentWithLine(material, "line-later")?.key).toBe(momentWithLine(material, "line-sam")?.key);
+  });
+});
+
+describe("assembleDay: what stays out (Requirements 1.4, 1.5)", () => {
+  it("leaves out a Moment that began with something heard, whole: its Thoughts, lines and actions, and a Moment told from it", async () => {
+    const material = ready(await assemble());
+    const text = JSON.stringify(material);
+    for (const gone of ["t-heard", "line-heard", "act-heard", "t-echo", "line-echo", "obs-heard", "I heard something", "So did I"]) {
+      expect(text).not.toContain(gone);
+    }
+  });
+
+  it("leaves out a Moment with any Thought about something hidden, and any line, Memory or Belief citing it", async () => {
+    const records = day({
+      excludedObservationIds: ["obs-heard", "obs-hidden"],
+      thoughts: [...day().thoughts, thought("t-hidden", "09:03", { mateId: WANDERER, perceptionId: "obs-hidden" })],
+      lines: [...day().lines, line("line-cites", "13:00", { senderKind: "card", mateId: null, label: "Gate cam", observationIds: ["obs-hidden"] })],
+    });
+    const material = ready(await assemble(records));
+    const text = JSON.stringify(material);
+    // The deer Moment held a Thought about the hidden Observation, so it goes whole, with its action.
+    for (const gone of ["t-hidden", "t-deer", "t-wander", "line-deer", "act-turn", "line-cites", "mem-heard", "belief-heard"]) {
+      expect(text).not.toContain(gone);
+    }
+    // Its picture is still a capture of the day, in a Moment of its own.
+    expect(material.moments.some((moment) => moment.began.kind === "sensed" && moment.captures.some((capture) => capture.storedId === "media-deer"))).toBe(true);
+    expect(material.memories.map((memory) => memory.storedId)).toEqual(["mem-deer"]);
+    expect(material.beliefs).toEqual([{
+      key: "b1", storedId: "belief-dawn", mateKey: "m2", summary: "The deer comes at dawn.", disposition: "suspects", changedToday: true,
+      before: "Something comes at night.",
+    }]);
+  });
+
+  it("leaves out a Memory resting on a line that went, and never names a line it left out", async () => {
+    const records = day({ memories: [...day().memories, {
+      id: "mem-echo", mateId: WANDERER, title: "Echo", account: "The Watcher heard something.", take: null, importance: 4, createdAt: at("10:06"),
+      keptToday: true, observationIds: [], lineIds: ["line-heard"],
+    }] });
+    const material = ready(await assemble(records));
+    expect(material.memories.map((memory) => memory.storedId)).toEqual(["mem-deer"]);
+    const lineKeys = new Set(material.moments.flatMap((moment) => moment.lines.map((item) => item.key)));
+    const named = material.moments.flatMap((moment) => [
+      ...moment.thoughts.flatMap((item) => (item.lineKey === undefined ? [] : [item.lineKey])),
+      ...moment.actions.flatMap((item) => (item.lineKey === undefined ? [] : [item.lineKey])),
+      ...(moment.began.lineKey === undefined ? [] : [moment.began.lineKey]),
+    ]);
+    expect(named.length).toBeGreaterThan(0);
+    expect(named.every((key) => lineKeys.has(key))).toBe(true);
+  });
+
+  it("writes nothing and changes nothing it is given", async () => {
+    const records = day();
+    const before = structuredClone(records);
+    await assemble(records);
+    expect(records).toEqual(before);
+  });
+});
+
+describe("assembleDay: keys", () => {
+  it("gives the same rows the same keys every time", async () => {
+    const first = ready(await assemble());
+    const second = ready(await assemble());
+    expect(second).toEqual(first);
+    // Short keys only, one per item: no stored id is left for the model to copy.
+    const keys = first.moments.flatMap((moment) => [moment.key, ...moment.thoughts.map((item) => item.key), ...moment.lines.map((item) => item.key),
+      ...moment.actions.map((item) => item.key)]);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(keys.every((key) => /^[ktla]\d+$/u.test(key))).toBe(true);
+    expect(JSON.stringify(first)).not.toMatch(/"key":"[^"]*-/u);
+  });
+});
+
+describe("assembleDay: the budget (Requirement 1.6)", () => {
+  it("keeps whole Moments in rank order, in time order, and records how many it left out", async () => {
+    const full = ready(await assemble());
+    expect(full.leftOut).toBeNull();
+    const size = (material: DayMaterial) => JSON.stringify(material).length;
+    // Room for every Moment but the cheapest few: those with an action and a still go first.
+    const trimmed = withinBudget(full, size({ ...full, moments: full.moments.slice(0, 2) }) + 200);
+    expect(trimmed.leftOut).toMatchObject({ moments: full.moments.length - trimmed.moments.length });
+    expect(trimmed.leftOut!.moments).toBeGreaterThan(0);
+    const deer = momentWithLine(full, "line-deer")!;
+    expect(trimmed.moments[0]).toEqual(deer);
+    // Kept Moments keep their keys and their time order.
+    expect(trimmed.moments.map((moment) => moment.key)).toEqual(full.moments.filter((moment) => trimmed.moments.includes(moment)).map((moment) => moment.key));
+  });
+
+  it("ranks by action, then a still or clip, then the most important Thought, then the most lines", () => {
+    const moment = (key: string, startedAt: string, extra: Partial<Moment>): Moment => ({
+      key, startedAt, localTime: "", began: { kind: "sensed", captureKeys: [] }, captures: [], thoughts: [], lines: [], actions: [], ...extra,
+    });
+    const capture = { key: "c1", kind: "still" as const, storedId: "s", observationId: "o", at: "", localTime: "", source: "", text: "" };
+    const pad = "x".repeat(400);
+    const material: DayMaterial = {
+      world: { name: "W", description: "", scenario: "", timeZone: "UTC", localDate: "2026-11-20", dayNumber: 1 },
+      crew: [], members: [], summaryAtStart: "", previousEpisodes: [], facts: [], beliefs: [], memories: [], leftOut: null,
+      moments: [
+        moment("k1", "1", { lines: [1, 2].map((n) => ({ key: `l${n}`, storedId: pad, by: { kind: "card", label: "" }, text: "", captureKeys: [] })) }),
+        moment("k2", "2", { thoughts: [{ key: "t1", storedId: pad, mateKey: "m1", text: "", spoke: false, importance: 5 }] }),
+        moment("k3", "3", { captures: [{ ...capture, text: pad }] }),
+        moment("k4", "4", { actions: [{ key: "a1", storedId: pad, asked: "", outcome: "", resultCaptureKeys: [] }] }),
+      ],
+    };
+    // Whatever the budget, what is kept is the top of the ranking, k4, k3, k2, k1, in time order, and fits.
+    const ranking = ["k4", "k3", "k2", "k1"];
+    const counts = new Set<number>();
+    for (let budget = 500; budget < 4_000; budget += 25) {
+      const kept = withinBudget(material, budget);
+      const keys = kept.moments.map((item) => item.key);
+      expect(keys).toEqual(ranking.slice(0, keys.length).sort());
+      if (keys.length < 4) {
+        expect(kept.leftOut?.moments).toBe(4 - keys.length);
+        expect(JSON.stringify(kept).length).toBeLessThanOrEqual(budget);
+      }
+      counts.add(keys.length);
+    }
+    expect([...counts].sort()).toEqual([0, 1, 2, 3, 4]);
+  });
+});
+
+describe("assembleDay: too little to show (Requirement 21.7)", () => {
+  it("reports a day with fewer than two captures instead of padding it", async () => {
+    const empty = await assemble(day({ observations: [] }));
+    expect(empty).toMatchObject({ kind: "insufficient", reason: expect.stringContaining("Nothing was captured") });
+    const one = await assemble(day({ observations: [observation("obs-deer", "09:00", { summary: "A deer." }, [still("media-deer", at("09:00"))])] }));
+    expect(one).toMatchObject({ kind: "insufficient", reason: expect.stringContaining("Only 1 captured item") });
+  });
+});

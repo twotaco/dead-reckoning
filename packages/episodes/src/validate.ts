@@ -1,4 +1,4 @@
-import { BEATS, SPEAKERS, type EpisodeMaterial, type EpisodePlan, type MaterialItem } from "./types.js";
+import { BEATS, SPEAKERS, type EpisodeMaterial, type EpisodePlan, type MaterialItem } from "./legacy-types.js";
 
 export const MIN_EPISODE_SECONDS = 20;
 export const MAX_EPISODE_SECONDS = 60;

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-import type { EpisodeMaterial, EpisodePlan, MaterialItem, Shot } from "./types.js";
+import type { EpisodeMaterial, EpisodePlan, MaterialItem, Shot } from "./legacy-types.js";
 import { visualItems } from "./validate.js";
 
 const run = promisify(execFile);

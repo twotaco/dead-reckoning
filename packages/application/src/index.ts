@@ -29,5 +29,6 @@ export * from "./mate-draft.js";
 export * from "./scenario-draft.js";
 export * from "./social-credentials.js";
 export * from "./speech.js";
+export { ShortIds, type ShortIdPrefix } from "./short-ids.js";
 export * from "./capability-brief.js";
 export * from "./body-change.js";

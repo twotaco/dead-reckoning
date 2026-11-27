@@ -2,7 +2,7 @@ import type { EpisodeRepository, TenantRepositories, TenantTransactionRunner } f
 import { describe, expect, it, vi } from "vitest";
 
 import { runDailyEpisode } from "../daily-job.js";
-import type { EpisodePlan } from "../types.js";
+import type { EpisodePlan } from "../legacy-types.js";
 import { PLATFORM_NAMES } from "./platforms.js";
 
 /** The daily job hands the database one draft for each Platform every time, and never reads the World's accounts. */

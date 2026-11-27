@@ -5,12 +5,18 @@ import type { ConsolidationInput, EstablishInput, ReflectionInput } from "./chan
  * beliefs, lines, readings, members, facts) is shown as m1, b1, l1, r1, p1, f1 and mapped back to the real id here,
  * before any validator sees it. An id the model made up maps to itself, so the validators still reject it.
  */
+/**
+ * The prefixes a short id may take. The Channel uses m, b, l, r, p and f as above; a Daily Episode's Day_Material also
+ * uses c (capture), t (Thought), a (action), y (member), e (Memory) and k (Moment), with m for a Mate there.
+ */
+export type ShortIdPrefix = "m" | "b" | "l" | "r" | "p" | "f" | "c" | "t" | "a" | "y" | "e" | "k";
+
 export class ShortIds {
   readonly #toReal = new Map<string, string>();
   readonly #toShort = new Map<string, string>();
   readonly #counts = new Map<string, number>();
 
-  short(prefix: "m" | "b" | "l" | "r" | "p" | "f", id: string): string {
+  short(prefix: ShortIdPrefix, id: string): string {
     const key = `${prefix}:${id}`;
     let short = this.#toShort.get(key);
     if (short === undefined) {

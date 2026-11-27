@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { generateEpisodePlan } from "./plan.js";
 import { wrap } from "./render.js";
-import type { EpisodeMaterial, EpisodePlan, Shot } from "./types.js";
+import type { EpisodeMaterial, EpisodePlan, Shot } from "./legacy-types.js";
 import { validateEpisodePlan } from "./validate.js";
 
 const material: EpisodeMaterial = {

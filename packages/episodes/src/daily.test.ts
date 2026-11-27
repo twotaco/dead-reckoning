@@ -2,11 +2,11 @@
 import type { EpisodeRepository, TenantRepositories, TenantTransactionRunner } from "@dead-reckoning/postgres";
 import { describe, expect, it, vi } from "vitest";
 
-import { assembleDay, type DayInput } from "./assemble.js";
+import { assembleLegacyDay, type LegacyDayInput } from "./legacy-assemble.js";
 import { runDailyEpisode, yesterdayIn } from "./daily-job.js";
-import type { EpisodePlan } from "./types.js";
+import type { EpisodePlan } from "./legacy-types.js";
 
-function day(overrides: Partial<DayInput> = {}): DayInput {
+function day(overrides: Partial<LegacyDayInput> = {}): LegacyDayInput {
   return {
     environment: { name: "Yamanakako cottage", timeZone: "Asia/Tokyo" },
     observations: [
@@ -26,10 +26,10 @@ function day(overrides: Partial<DayInput> = {}): DayInput {
   };
 }
 
-describe("assembleDay", () => {
+describe("assembleLegacyDay", () => {
   it("builds material from captures and readings only, in local time", async () => {
     const fetchMedia = vi.fn(async () => "/tmp/m1.jpg");
-    const result = await assembleDay(day(), { series: "Dead Reckoning", localDate: "2026-11-06", dayNumber: 3, fetchMedia });
+    const result = await assembleLegacyDay(day(), { series: "Dead Reckoning", localDate: "2026-11-06", dayNumber: 3, fetchMedia });
     expect(result.kind).toBe("ready");
     const { items } = result.material;
     expect(items.map((item) => [item.kind, item.source, item.localTime])).toEqual([
@@ -46,7 +46,7 @@ describe("assembleDay", () => {
   });
 
   it("reports a day with too little to show instead of padding it", async () => {
-    const result = await assembleDay(day({ observations: [] }), {
+    const result = await assembleLegacyDay(day({ observations: [] }), {
       series: "Dead Reckoning", localDate: "2026-11-06", dayNumber: 3, fetchMedia: async () => "",
     });
     expect(result).toMatchObject({ kind: "insufficient", reason: expect.stringContaining("Nothing was captured") });
@@ -64,7 +64,7 @@ describe("yesterdayIn", () => {
 describe("runDailyEpisode", () => {
   const plan: EpisodePlan = { title: "The Deer Question", summary: "A deer, or not.", postCaption: "Day 3.", hashtags: ["deadreckoning"], shots: [] };
 
-  function harness(input: DayInput) {
+  function harness(input: LegacyDayInput) {
     const episodes = {
       beginEpisode: vi.fn(async () => "e1"),
       loadDay: vi.fn(async () => input),

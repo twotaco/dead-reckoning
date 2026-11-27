@@ -2,7 +2,7 @@ import { writeFile } from "node:fs/promises";
 
 import { PollyClient, SynthesizeSpeechCommand, type VoiceId } from "@aws-sdk/client-polly";
 
-import type { Speaker } from "./types.js";
+import type { Speaker } from "./legacy-types.js";
 
 /** Fixed per character so episodes sound consistent day to day. */
 export const VOICES: Readonly<Record<Exclude<Speaker, "none">, VoiceId>> = {
