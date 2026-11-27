@@ -11,7 +11,7 @@ import { NOT_A_TIME, validChannelPublicFrom } from "./world-setup-repository.js"
 const databaseUrl = process.env.POSTGRES_TEST_DATABASE_URL;
 const describeDatabase = databaseUrl ? describe : describe.skip;
 
-const MIGRATION = new URL("../migrations/1762100000091_channel_public_from.sql", import.meta.url);
+const MIGRATION = new URL("../migrations/1762100000095_channel_public_from.sql", import.meta.url);
 
 // A made-up Organization with two Worlds and two people, used by no other test file.
 const ids = Object.freeze({

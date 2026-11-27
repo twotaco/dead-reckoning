@@ -62,6 +62,8 @@ export interface ControllerRepository {
   registerStill(input: Readonly<{ mediaId: string; objectKey: string; byteSize: number; sha256: string; capturedAt: Date }>): Promise<void>;
   /** A board's voice: registers a recording the owner chose to keep, stored as raw PCM; its id goes in its Observation's fact. */
   registerAudio(input: Readonly<{ mediaId: string; objectKey: string; byteSize: number; sha256: string; capturedAt: Date }>): Promise<void>;
+  /** Registers a clip the Gateway recorded from the camera's sub-stream; linked to its detection Observation when observationId is provided. */
+  registerClip(input: Readonly<{ mediaId: string; objectKey: string; byteSize: number; sha256: string; capturedAt: Date; observationId?: string; capturedOffsetSeconds?: number }>): Promise<void>;
 }
 
 type Row = QueryResultRow & Record<string, unknown>;
@@ -137,6 +139,17 @@ export class PgControllerRepository implements ControllerRepository {
       INSERT INTO app.media_object (id, organization_id, environment_id, object_key, media_kind, mime_type, byte_size, sha256, captured_at, status)
       VALUES ($1, $2, $3, $4, 'audio', 'audio/L16', $5, $6, $7, 'available')
     `, [input.mediaId, this.context.organizationId, environmentId, input.objectKey, input.byteSize, input.sha256, input.capturedAt]);
+  }
+
+  async registerClip(input: Readonly<{ mediaId: string; objectKey: string; byteSize: number; sha256: string; capturedAt: Date; observationId?: string; capturedOffsetSeconds?: number }>): Promise<void> {
+    if (this.context.principalType !== "environment_gateway" || this.context.operation !== "media_upload") {
+      throw new ControllerReportError("Only a paired board can upload clips.");
+    }
+    const [environmentId] = this.context.environmentIds;
+    await this.client.query(`
+      INSERT INTO app.media_object (id, organization_id, environment_id, object_key, media_kind, mime_type, byte_size, sha256, captured_at, status, observation_id, captured_offset_seconds)
+      VALUES ($1, $2, $3, $4, 'clip', 'video/mp4', $5, $6, $7, 'available', $8, $9)
+    `, [input.mediaId, this.context.organizationId, environmentId, input.objectKey, input.byteSize, input.sha256, input.capturedAt, input.observationId ?? null, input.capturedOffsetSeconds ?? null]);
   }
 
   #assertController(): void {

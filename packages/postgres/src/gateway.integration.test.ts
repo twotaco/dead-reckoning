@@ -389,7 +389,7 @@ describeDatabase("PostgreSQL Gateways", () => {
     it("keeps the protocol's definition free of household values and out of reach of the runtime role", async () => {
       // Tuya devices through the Gateway (Requirement 1.1) adds the second protocol, and Tapo plugs and lights (Requirement 1.1) the third.
       const protocol = await pool.query("SELECT slug, version FROM catalog.connection_protocol ORDER BY slug");
-      expect(protocol.rows).toEqual([{ slug: "rtsp-onvif", version: 1 }, { slug: "tapo-local", version: 1 }, { slug: "tuya-cloud", version: 1 }]);
+      expect(protocol.rows).toEqual([{ slug: "rtsp-onvif", version: 2 }, { slug: "tapo-local", version: 1 }, { slug: "tuya-cloud", version: 1 }]);
       const client = await pool.connect();
       try {
         await client.query("BEGIN");

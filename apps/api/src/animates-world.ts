@@ -383,6 +383,20 @@ export type DeviceActionView = Readonly<{
   evidence: OutcomeEvidenceView | null;
 }>;
 
+/** What the continuity endpoint returns for one Mate. */
+export type MateContinuityView = Readonly<{
+  thoughts: readonly Readonly<{ text: string; reason: string; spoke: boolean; at: string; }>[];
+  beliefs: readonly Readonly<{ summary: string; disposition: string; reason: string; }>[];
+  relationships: readonly Readonly<{ otherName: string; summary: string; reason: string; }>[];
+  people: readonly Readonly<{ name: string; learned: readonly string[]; }>[];
+  memories: readonly Readonly<{ title: string; createdAt: string; }>[];
+  embodiment: Readonly<{ label: string; status: "available" | "unavailable" | "unverified"; reason: string; }>;
+  actions: readonly Readonly<{
+    capability: string; state: DeviceActionView["state"]; outcome: DeviceActionView["outcome"];
+    summary: string; at: string;
+  }>[];
+}>;
+
 export function deviceActionView(action: DeviceActionSummary): DeviceActionView {
   const response = action.response ?? {};
   const said = typeof response.summary === "string" ? response.summary : null;
@@ -433,6 +447,8 @@ export type ChannelEntry = Readonly<{
   showedPicture: boolean;
   /** The picture it showed (a Mate's still or a member's picture), when it showed one. */
   pictureUrl: string | null;
+  /** The URL path for the first available clip in this entry's mediaIds, or null when none. */
+  clipUrl: string | null;
   /** An action this message proposed, and where it stands; members only. */
   proposal?: ProposalView | null;
   /**
@@ -988,6 +1004,8 @@ export function channelEntry(
   message: ChannelMessageRecord,
   mateNames: ReadonlyMap<string, string>,
   stillPath: (mediaId: string) => string,
+  /** Which of the line's media are clips, and the members' path to play one; without it the line shows no clip. */
+  clips?: ClipMedia,
 ): ChannelEntry {
   return {
     id: message.id,
@@ -1004,9 +1022,26 @@ export function channelEntry(
     }),
     wake: message.wakeReason,
     showedPicture: message.mediaIds.length > 0,
-    pictureUrl: message.mediaIds[0] === undefined ? null : stillPath(message.mediaIds[0]),
+    ...entryMedia(message.mediaIds, stillPath, clips),
     ...(message.senderKind === "mate" && message.request?.saidAloud === true ? { saidAloud: true as const } : {}),
   };
+}
+
+/** Which of a line's media are clips, and the path a member plays one through (Camera detections with clips). */
+export type ClipMedia = Readonly<{ ids: ReadonlySet<string>; path: (mediaId: string) => string }>;
+
+/**
+ * A line's picture and clip. A clip is played, never shown as a picture, so the picture is the first of its media that
+ * is not a clip; without `clips` the line shows no clip.
+ */
+export function entryMedia(
+  mediaIds: readonly string[],
+  stillPath: (mediaId: string) => string,
+  clips?: ClipMedia,
+): Readonly<{ pictureUrl: string | null; clipUrl: string | null }> {
+  const picture = mediaIds.find((id) => clips?.ids.has(id) !== true);
+  const clip = clips === undefined ? undefined : mediaIds.find((id) => clips.ids.has(id));
+  return { pictureUrl: picture === undefined ? null : stillPath(picture), clipUrl: clip === undefined ? null : clips!.path(clip) };
 }
 
 /**
@@ -1108,7 +1143,7 @@ function projectFound(
  * A board's device is connected as it always was: its board is paired and active. A Gateway's device is connected
  * while its Gateway is online and its last Check_Round had a passing check. Decided from what is stored, with no flag.
  */
-function deviceConnected(device: WorkspaceSnapshot["devices"][number], now: Date): boolean {
+export function deviceConnected(device: WorkspaceSnapshot["devices"][number], now: Date): boolean {
   if (device.gateway === undefined || device.gateway === null) return device.status === "active";
   const online = device.gateway.lastSeenAt !== null && now.getTime() - Date.parse(device.gateway.lastSeenAt) < GATEWAY_ONLINE_MS;
   const inventory = (device.found?.inventory ?? {}) as { parts?: unknown };

@@ -131,6 +131,8 @@ function harness() {
         const earlier = channel.filter((item) => item.sequence < before);
         return { lines: earlier.slice(-limit), more: earlier.length > limit };
       },
+      // Camera detections with clips: a member's picture is never a clip.
+      clipIds: async () => new Set<string>(),
     },
     pendingWork: { enqueue: async (work: unknown) => { queued.push(work); return "job"; } },
   }) as unknown as TenantRepositories;

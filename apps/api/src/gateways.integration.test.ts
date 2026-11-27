@@ -68,7 +68,7 @@ describeDatabase("the Gateway API against PostgreSQL", () => {
     const listed = await gateways.devices(token, "rtsp-onvif@1");
     expect(listed.map((device) => device.id)).toEqual([camera]);
     expect(listed[0]).toMatchObject({
-      model: "tplink-tapo-c520ws", protocol: { slug: "rtsp-onvif", version: 1 },
+      model: "tplink-tapo-c520ws", protocol: { slug: "rtsp-onvif", version: 2 },
       features: { still: "rtsp.frame-observation", motion: "onvif.event-observation", "pan-tilt": "onvif.ptz-control" },
     });
     expect(listed[0]?.connectionFields.eventPort).toMatchObject({ default: 2020 });
