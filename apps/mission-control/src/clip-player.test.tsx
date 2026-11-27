@@ -1,7 +1,9 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-import { ClipPlayer, ClipPlayerView, clipDelayNote } from "./ClipPlayer.js";
+import { isValidElement, type ReactElement, type ReactNode } from "react";
+
+import { ClipPlayer, ClipPlayerView, clipDelayNote, fetchClip, playUnlessReduced, type ClipLink } from "./ClipPlayer.js";
 import { DeviceClips, type DeviceClipEntry } from "./DevicePage.js";
 import { Channel, type ChannelEntry } from "./Platform.js";
 
@@ -19,6 +21,41 @@ describe("ClipPlayer", () => {
     const html = renderToStaticMarkup(<ClipPlayer link={async () => ({ url: "x" })} label="Watch recording" />);
     expect(html).toContain("Watch recording");
     expect(html).not.toContain("Play clip");
+  });
+
+  it("pressing Play clip asks for the link once, and the video it then shows plays that link", async () => {
+    // The button's own press handler is the onPlay it was given.
+    const onPlay = vi.fn();
+    const view = ClipPlayerView({ clip: undefined, loading: false, error: undefined, onPlay }) as ReactElement<{ children: ReactNode }>;
+    const button = (Array.isArray(view.props.children) ? view.props.children : [view.props.children])
+      .find((child): child is ReactElement<{ onClick: () => void }> => isValidElement(child) && child.type === "button");
+    button!.props.onClick();
+    expect(onPlay).toHaveBeenCalledOnce();
+    // What onPlay runs: the link is fetched, and the clip it gives is what the view then shows.
+    const link = vi.fn(async (): Promise<ClipLink> => ({ url: "https://example.com/c.mp4", startsAfterSeconds: 2 }));
+    let shown: ClipLink | undefined;
+    const loading: boolean[] = [];
+    await fetchClip(link, { clip: (clip) => { shown = clip; }, loading: (value) => loading.push(value), error: () => undefined });
+    expect(link).toHaveBeenCalledOnce();
+    expect(loading).toEqual([true, false]);
+    const html = renderToStaticMarkup(<ClipPlayerView clip={shown} loading={false} error={undefined} onPlay={() => undefined} />);
+    expect(html).toContain('<video class="clip-video" src="https://example.com/c.mp4"');
+    expect(html).toContain("about 2 seconds after the detection");
+  });
+
+  it("says why a clip can't be played when its link fails", async () => {
+    let said: string | undefined;
+    await fetchClip(async () => { throw new Error("That clip isn't available."); }, { clip: () => undefined, loading: () => undefined, error: (error) => { said = error; } });
+    expect(said).toBe("That clip isn't available.");
+  });
+
+  it("plays the clip the viewer pressed for, and leaves it paused when they asked for less motion", () => {
+    const video = { play: vi.fn(async () => undefined) };
+    playUnlessReduced(video, true);
+    expect(video.play).not.toHaveBeenCalled();
+    playUnlessReduced(video, false);
+    expect(video.play).toHaveBeenCalledOnce();
+    expect(() => playUnlessReduced(null, false)).not.toThrow();
   });
 
   it("shows the video with its controls once the link has come, and never plays it by itself", () => {

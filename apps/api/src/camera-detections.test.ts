@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { createApi } from "./app.js";
 import { channelEntry, entryMedia } from "./animates-world.js";
-import type { ControllerService } from "./controllers.js";
+import { ControllerService } from "./controllers.js";
 import { GatewayService } from "./gateways.js";
 import { LocalMissionControlService } from "./mission-control.js";
 import { UserWorldsService, type SessionVerifier, type WorldDirectory } from "./user-worlds.js";
@@ -50,6 +50,31 @@ function gatewayHarness(options: { assigned?: boolean; obsExists?: boolean } = {
   const gateways = new GatewayService(database as never, controllers as unknown as ControllerService);
   return { database, controllers, gateways };
 }
+
+describe("a camera's clip settings in the Gateway's device list (Requirements 7.6, 7.7)", () => {
+  it("gives a registry entry's own text default for a path setting, and its numbers for the rest", async () => {
+    const settings = {
+      clipStreamPath: { unit: "path", default: "stream2" },
+      clipSeconds: { unit: "seconds", min: 10, max: 300, default: 10 },
+      clipMegabytesPerDay: { unit: "megabytes", min: 0, max: 2000, default: 200 },
+    };
+    const { gateways, database } = gatewayHarness();
+    database.query.mockImplementation((async (sql: string) => {
+      if (sql.includes("app.touch_gateway")) return { rows: [{ seen: true }] };
+      if (sql.includes("app.record_gateway_online")) return { rows: [] };
+      if (sql.includes("app.list_gateway_devices")) return { rows: [{
+        provider_id: DEVICE, device_name: "Test cam", model_slug: null,
+        way: { features: {}, defaults: { clipStreamPath: "stream1", clipSeconds: 20 } },
+        protocol: { slug: "rtsp-onvif", version: 2, features: {}, connectionFields: {}, settings },
+      }] };
+      return { rows: [] };
+    }) as never);
+    const [device] = await gateways.devices(TOKEN);
+    expect(device!.settings).toMatchObject({
+      clipStreamPath: { unit: "path", default: "stream1" }, clipSeconds: { default: 20 }, clipMegabytesPerDay: { default: 200 },
+    });
+  });
+});
 
 describe("GatewayService.addClip", () => {
   it("authenticates the device and delegates to addClipFor", async () => {
@@ -164,7 +189,7 @@ describe("clip routes (Requirement 4)", () => {
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ url: signedUrl, expiresInSeconds: 300, startsAfterSeconds: 2.1 });
     expect(clipRead).toHaveBeenCalledWith(ENV, CLIP_ID);
-    expect(signedLink).toHaveBeenCalledWith(`org/${ORG}/env/${ENV}/clips/${CLIP_ID}.mp4`, 300);
+    expect(signedLink).toHaveBeenCalledWith(`org/${ORG}/env/${ENV}/clips/${CLIP_ID}.mp4`, 300, "video/mp4");
     await api.close();
   });
 
@@ -245,5 +270,18 @@ describe("channelEntry with clips (Requirements 4.4, 5.1, 5.2)", () => {
 
   it("finds clips the same way in entryMedia", () => {
     expect(entryMedia(["clip-1", "still-1"], stillPath, clips)).toEqual({ pictureUrl: stillPath("still-1"), clipUrl: `/api/worlds/${ENV}/clips/clip-1` });
+  });
+});
+
+describe("ControllerService.addClipFor stores a clip as video (Requirement 3.3)", () => {
+  it("puts the clip under its server-made key as video/mp4 and registers it with its Observation", async () => {
+    const put = vi.fn(async () => undefined);
+    const registerClip = vi.fn(async () => undefined);
+    const runner = { run: vi.fn(async (_ctx: unknown, fn: (r: unknown) => unknown) => fn({ controller: { registerClip } })) };
+    const service = new ControllerService({} as never, runner as never, { put });
+    const scope = { context: { organizationId: ORG, environmentIds: [ENV] } } as never;
+    const mediaId = await service.addClipFor(scope, new Uint8Array([1, 2, 3]), OBS_ID, 2, new Date("2026-11-26T10:00:02.000Z"));
+    expect(put).toHaveBeenCalledWith(`org/${ORG}/env/${ENV}/clips/${mediaId}.mp4`, new Uint8Array([1, 2, 3]), "video/mp4");
+    expect(registerClip).toHaveBeenCalledWith(expect.objectContaining({ mediaId, observationId: OBS_ID, capturedOffsetSeconds: 2, byteSize: 3 }));
   });
 });

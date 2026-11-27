@@ -206,8 +206,9 @@ const agentServices = pool && runner && process.env.ANIMATES_PUBLIC_ORIGIN && pr
         gatewayOnlineMs: GATEWAY_ONLINE_MS,
         ...(pictureBucket ? {
           pictures: {
-            sign: (objectKey: string, expiresIn: number) =>
-              getSignedUrl(boardStills, new GetObjectCommand({ Bucket: pictureBucket, Key: objectKey }), { expiresIn }),
+            sign: (objectKey: string, expiresIn: number, contentType?: string) => getSignedUrl(boardStills, new GetObjectCommand({
+              Bucket: pictureBucket, Key: objectKey, ...(contentType === undefined ? {} : { ResponseContentType: contentType }),
+            }), { expiresIn }),
           },
         } : {}),
       });
@@ -260,9 +261,9 @@ const boardVoice: BoardVoice | undefined = speechAudio
 // One service for boards and Gateways, so a picture or an Observation is handled the same either way.
 const boardService = pool && runner
   ? new ControllerService(pool, runner, process.env.EVIDENCE_BUCKET ? {
-      put: async (objectKey, jpeg) => {
+      put: async (objectKey, bytes, contentType = "image/jpeg") => {
         await boardStills.send(new PutObjectCommand({
-          Bucket: process.env.EVIDENCE_BUCKET, Key: objectKey, Body: jpeg, ContentType: "image/jpeg",
+          Bucket: process.env.EVIDENCE_BUCKET, Key: objectKey, Body: bytes, ContentType: contentType,
         }));
       },
     } : undefined, boardVoice)

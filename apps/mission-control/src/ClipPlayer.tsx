@@ -16,6 +16,28 @@ export function clipDelayNote(seconds: number | null | undefined): string | null
   return `The clip starts about ${whole} second${whole === 1 ? "" : "s"} after the detection.`;
 }
 
+/** What pressing Play clip does: asks for the link, then shows the video, or says why it can't. */
+export async function fetchClip(
+  link: () => Promise<ClipLink>,
+  set: Readonly<{ clip: (clip: ClipLink) => void; loading: (loading: boolean) => void; error: (error: string | undefined) => void }>,
+): Promise<void> {
+  set.error(undefined);
+  set.loading(true);
+  try {
+    set.clip(await link());
+  } catch (failure) {
+    set.error(failure instanceof Error ? failure.message : "The clip isn't available.");
+  } finally {
+    set.loading(false);
+  }
+}
+
+/** Plays the video the viewer asked for, or leaves it paused with its controls when they asked for less motion. */
+export function playUnlessReduced(video: Pick<HTMLVideoElement, "play"> | null, reducedMotion: boolean): void {
+  if (video === null || reducedMotion) return;
+  video.play()?.catch(() => { /* The browser may still want a press on the video's own control. */ });
+}
+
 /**
  * A clip from a camera's detection (Camera detections with clips, Requirement 4). Nothing loads until the viewer
  * presses Play clip: then it asks for a short-lived link and plays it, as the episode player does. It never plays by
@@ -34,21 +56,10 @@ export function ClipPlayer({ link, label, startsAfterSeconds }: Readonly<{
 
   // The viewer's press is the request to play: started once the link is set, unless they asked for less motion.
   useEffect(() => {
-    if (clip === undefined || video.current === null || prefersReducedMotion()) return;
-    video.current.play()?.catch(() => { /* The browser may still want a press on the video's own control. */ });
+    if (clip !== undefined) playUnlessReduced(video.current, prefersReducedMotion());
   }, [clip]);
 
-  const open = async () => {
-    setError(undefined);
-    setLoading(true);
-    try {
-      setClip(await link());
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "The clip isn't available.");
-    } finally {
-      setLoading(false);
-    }
-  };
+  const open = () => fetchClip(link, { clip: setClip, loading: setLoading, error: setError });
 
   return (
     <ClipPlayerView clip={clip} loading={loading} error={error} label={label} startsAfterSeconds={startsAfterSeconds}

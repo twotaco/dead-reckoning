@@ -1345,7 +1345,7 @@ export class UserWorldsService {
       throw new UserWorldsError("not_found", "That clip isn't available.");
     }
     // The seconds before its first frame go with it, so the player never implies it shows the moment of detection.
-    return { url: await this.episodes.media.signedLink(clip.objectKey, 300), expiresInSeconds: 300, startsAfterSeconds: clip.startsAfterSeconds };
+    return { url: await this.episodes.media.signedLink(clip.objectKey, 300, "video/mp4"), expiresInSeconds: 300, startsAfterSeconds: clip.startsAfterSeconds };
   }
 
   async reviewEpisode(

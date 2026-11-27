@@ -41,7 +41,8 @@ export function projectEpisode(record: EpisodeRecord): EpisodeView {
 /** Short-lived links to episode videos in the private bucket. */
 export interface EpisodeMedia {
   videoUrl(videoKey: string, download: boolean): Promise<string>;
-  signedLink(objectKey: string, seconds: number): Promise<string>;
+  /** With `contentType`, the link serves the object as that type (a clip as `video/mp4`). */
+  signedLink(objectKey: string, seconds: number, contentType?: string): Promise<string>;
 }
 
 /** Starts the episode render task for one world and date. */
@@ -63,8 +64,10 @@ export class S3EpisodeMedia implements EpisodeMedia {
   }
 
   /** A link that stays valid for `seconds`, for a Platform to fetch the video. Signed just before it is handed over, never stored. */
-  async signedLink(videoKey: string, seconds: number): Promise<string> {
-    return getSignedUrl(this.s3, new GetObjectCommand({ Bucket: this.bucket, Key: videoKey }), { expiresIn: seconds });
+  async signedLink(videoKey: string, seconds: number, contentType?: string): Promise<string> {
+    return getSignedUrl(this.s3, new GetObjectCommand({
+      Bucket: this.bucket, Key: videoKey, ...(contentType === undefined ? {} : { ResponseContentType: contentType }),
+    }), { expiresIn: seconds });
   }
 }
 

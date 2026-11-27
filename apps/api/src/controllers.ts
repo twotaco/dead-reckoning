@@ -82,7 +82,8 @@ export type PairedController = Readonly<{ token: string; worldName: string; devi
  * its own principal under RLS, limited to the one device it was paired to.
  */
 /** Where a board's stills are kept: the World's private evidence bucket. */
-export type StillStore = Readonly<{ put(objectKey: string, jpeg: Uint8Array): Promise<void> }>;
+/** Where a board's or Gateway's media is kept: a still as `image/jpeg` (the default), a clip as `video/mp4`. */
+export type StillStore = Readonly<{ put(objectKey: string, bytes: Uint8Array, contentType?: "image/jpeg" | "video/mp4"): Promise<void> }>;
 
 /** The largest still a board may send. */
 export const MAX_STILL_BYTES = 1_500_000;
@@ -275,7 +276,7 @@ export class ControllerService {
     if (mp4.length === 0) throw new ControllerError("invalid_input", "A clip must not be empty.");
     const mediaId = randomUUID();
     const objectKey = `org/${context.organizationId}/env/${context.environmentIds[0]}/clips/${mediaId}.mp4`;
-    await this.stills.put(objectKey, mp4);
+    await this.stills.put(objectKey, mp4, "video/mp4");
     await this.runner.run(context, (repositories) => repositories.controller.registerClip({
       mediaId, objectKey, byteSize: mp4.length, sha256: createHash("sha256").update(mp4).digest("hex"),
       capturedAt, ...(observationId !== undefined ? { observationId } : {}),

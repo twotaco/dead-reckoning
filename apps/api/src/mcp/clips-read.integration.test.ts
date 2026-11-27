@@ -92,7 +92,12 @@ describePostgres("read_events_since and clips (Camera detections with clips, Req
   const tools = new ReadTools({
     runner: agentRunner,
     gatewayOnlineMs: 600_000,
-    pictures: { sign: async (key, seconds) => { signed.push(key); return `https://signed.test/${key}?expires=${seconds}`; } },
+    pictures: {
+      sign: async (key, seconds, contentType) => {
+        signed.push(key);
+        return `https://signed.test/${key}?expires=${seconds}${contentType === undefined ? "" : `&type=${contentType}`}`;
+      },
+    },
   });
   const connect = async (permissions: string[]) => (await connections.create(adminSession, {
     setupSubmissionId: randomUUID(), agentName: "Clips agent", environmentId: ids.world, permissions,
@@ -124,11 +129,12 @@ describePostgres("read_events_since and clips (Camera detections with clips, Req
     const all = await events(["read_channel", "read_diagnostics", "see_pictures"]);
     const detection = all.find((event) => event.observationId === ids.observation)!;
     expect(detection.pictureUrls).toEqual([`https://signed.test/${STILL_KEY}?expires=900`]);
-    expect(detection.clipUrls).toEqual([`https://signed.test/${CLIP_KEY}?expires=900`]);
+    // A clip's link plays as video and lasts five minutes (Requirement 4.2); a still's lasts up to fifteen.
+    expect(detection.clipUrls).toEqual([`https://signed.test/${CLIP_KEY}?expires=300&type=video/mp4`]);
     expect(detection.mediaIds).not.toContain(ids.pending);
     // A Mate's line that showed the clip links it too.
     const line = all.find((event) => event.type === "channel_entry")!;
-    expect(line).toMatchObject({ pictureUrls: [`https://signed.test/${STILL_KEY}?expires=900`], clipUrls: [`https://signed.test/${CLIP_KEY}?expires=900`] });
+    expect(line).toMatchObject({ pictureUrls: [`https://signed.test/${STILL_KEY}?expires=900`], clipUrls: [`https://signed.test/${CLIP_KEY}?expires=300&type=video/mp4`] });
     expect(JSON.stringify(all)).not.toContain("clips-read/world/pending.mp4");
     expect(JSON.stringify(all)).not.toMatch(/"clipKeys"|"pictureKeys"/u);
   });

@@ -223,3 +223,58 @@ describeDatabase("a Mate's own clips, read as the character agent (Camera detect
     expect(clips.map((clip) => [clip.id, clip.observationId, clip.summary])).toEqual([[seed.clip, seed.detection, "Motion."]]);
   });
 });
+
+describeDatabase("a registry entry's default for a path setting (Camera detections with clips, Requirement 7.7)", () => {
+  let pool: Pool;
+  beforeAll(() => { pool = new Pool({ connectionString: databaseUrl, max: 2 }); });
+  afterAll(async () => { await pool.end(); });
+
+  /** Gives the camera model's one way these defaults, in a transaction that is always rolled back; the error, if refused. */
+  const tryDefaults = async (defaults: Record<string, unknown>): Promise<string | null> => {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(`UPDATE catalog.device_model
+        SET connections = jsonb_set(connections, '{0,defaults}', (connections->0->'defaults') || $1::jsonb)
+        WHERE slug = 'tplink-tapo-c520ws'`, [JSON.stringify(defaults)]);
+      return null;
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+  };
+
+  it("takes a non-empty text default for clipStreamPath, and numbers in range for the other clip settings", async () => {
+    expect(await tryDefaults({ clipStreamPath: "stream1" })).toBeNull();
+    expect(await tryDefaults({ clipStreamPath: "Streaming/Channels/102", clipSeconds: 20, clipMegabytesPerDay: 0 })).toBeNull();
+  });
+
+  it("refuses an empty, spaced or numeric path, and text or an out-of-range number for any other setting", async () => {
+    for (const bad of ["", "  ", "stream 1", 5]) {
+      expect(await tryDefaults({ clipStreamPath: bad })).toMatch(/must be a path/u);
+    }
+    expect(await tryDefaults({ clipSeconds: "ten" })).toMatch(/must be a number/u);
+    expect(await tryDefaults({ maxClipMegabytes: 500 })).toMatch(/outside its range/u);
+  });
+
+  it("migration 094's Down section restores 080's catalog.check_gateway_ways", async () => {
+    const text = migration("1762100000094_a_path_setting_takes_text.sql");
+    const down = text.slice(text.indexOf("-- Down Migration"));
+    const original = migration("1762100000080_a_mate_learns_its_own_body.sql");
+    const start = original.indexOf("CREATE OR REPLACE FUNCTION catalog.check_gateway_ways()");
+    const from080 = original.slice(start, start + original.slice(start).indexOf("\n$$;") + 4);
+    const body = (sql: string) => sql.slice(sql.indexOf("AS $$") + 5, sql.lastIndexOf("$$;")).trim();
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(down);
+      const restored = await client.query("SELECT prosrc FROM pg_proc WHERE oid = 'catalog.check_gateway_ways()'::regprocedure");
+      expect(String(restored.rows[0].prosrc).trim()).toBe(body(from080));
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+  });
+});

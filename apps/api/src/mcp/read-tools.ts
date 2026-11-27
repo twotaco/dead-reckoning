@@ -40,7 +40,7 @@ export const READ_TOOLS = Object.freeze([
   Object.freeze({
     name: READ_EVENTS_TOOL_NAME,
     description:
-      "Everything that happened in this World after a cursor, oldest first: Channel messages (with read_channel) with why the speaker woke, what started it and what the turn cost; and observations, check results and Gateway online/offline changes (with read_diagnostics). Pass the cursor from the last response to get only newer events, nothing missed and nothing twice; leave it out to start from the beginning. Picture and clip links (pictureUrls, clipUrls) appear only with see_pictures and expire within 15 minutes; an observation lists its clips by id in mediaIds. "
+      "Everything that happened in this World after a cursor, oldest first: Channel messages (with read_channel) with why the speaker woke, what started it and what the turn cost; and observations, check results and Gateway online/offline changes (with read_diagnostics). Pass the cursor from the last response to get only newer events, nothing missed and nothing twice; leave it out to start from the beginning. Picture and clip links (pictureUrls, clipUrls) appear only with see_pictures; a picture link expires within 15 minutes and a clip link within 5. An observation lists its clips by id in mediaIds. "
       + UNTRUSTED,
     inputSchema: Object.freeze({
       type: "object" as const,
@@ -226,8 +226,12 @@ export function decodeCursor(cursor: string, worldId: string): number | null {
 
 /** Makes a short-lived link to one stored picture. */
 export interface PictureSigner {
-  sign(objectKey: string, expiresInSeconds: number): Promise<string>;
+  /** With `contentType`, the link serves the object as that type (a clip as `video/mp4`). */
+  sign(objectKey: string, expiresInSeconds: number, contentType?: string): Promise<string>;
 }
+
+/** A clip's link lasts five minutes, as a member's does (Camera detections with clips, Requirement 4.2). */
+export const CLIP_LINK_SECONDS = 5 * 60;
 
 /** Picture links last at most this long, and never past the credential. */
 export const PICTURE_LINK_MAX_SECONDS = 15 * 60;
@@ -267,7 +271,7 @@ class InvalidArgumentsError extends Error {
   }
 }
 
-type Gathered = Readonly<{ worldId: string; body: Record<string, unknown>; pictureKeys: readonly string[]; isError?: boolean }>;
+type Gathered = Readonly<{ worldId: string; body: Record<string, unknown>; pictureKeys: readonly string[]; clipKeys?: readonly string[]; isError?: boolean }>;
 
 const DAY_MS = 86_400_000;
 
@@ -353,11 +357,9 @@ async function gather(
             pictures: authorization.grantedPermissions.includes("see_pictures"),
           },
         },
-        // A clip's key is signed as a still's is: the database gives either only to a connection that may see pictures.
-        pictureKeys: events.flatMap((event) => [
-          ...(Array.isArray(event.pictureKeys) ? event.pictureKeys as string[] : []),
-          ...(Array.isArray(event.clipKeys) ? event.clipKeys as string[] : []),
-        ]),
+        pictureKeys: events.flatMap((event) => (Array.isArray(event.pictureKeys) ? event.pictureKeys as string[] : [])),
+        // The database gives a clip's key, as a still's, only to a connection that may see pictures.
+        clipKeys: events.flatMap((event) => (Array.isArray(event.clipKeys) ? event.clipKeys as string[] : [])),
       };
     }
     case READ_TURN_FACTS_TOOL_NAME: {
@@ -402,10 +404,13 @@ async function withPictureLinks(
   keys: readonly string[],
   signer: PictureSigner | undefined,
   expiresInSeconds: number,
+  clipKeys: readonly string[] = [],
 ): Promise<Record<string, unknown>> {
   const links = new Map<string, string>();
   if (signer !== undefined && expiresInSeconds > 0) {
     for (const key of new Set(keys)) links.set(key, await signer.sign(key, expiresInSeconds));
+    // A clip's link plays as video and lasts five minutes, never past the credential.
+    for (const key of new Set(clipKeys)) links.set(key, await signer.sign(key, Math.min(CLIP_LINK_SECONDS, expiresInSeconds), "video/mp4"));
   }
   if (!Array.isArray(body.events)) return body;
   return {
@@ -447,7 +452,8 @@ export class ReadTools {
     if (result.outcome !== "ok") return result;
     const gathered = result.value;
     const secondsLeft = Math.floor((result.authorization.credentialExpiresAt.getTime() - this.now().getTime()) / 1000);
-    const body = await withPictureLinks(gathered.body, gathered.pictureKeys, this.options.pictures, Math.min(PICTURE_LINK_MAX_SECONDS, secondsLeft));
+    const body = await withPictureLinks(gathered.body, gathered.pictureKeys, this.options.pictures, Math.min(PICTURE_LINK_MAX_SECONDS, secondsLeft),
+      gathered.clipKeys ?? []);
     return {
       outcome: "ok",
       value: Object.freeze({ world: gathered.worldId, ...body, note: UNTRUSTED }),
