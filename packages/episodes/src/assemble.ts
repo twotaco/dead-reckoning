@@ -1,4 +1,4 @@
-import type { EpisodeMaterial, MaterialItem, Speaker } from "./types.js";
+import type { EpisodeMaterial, MaterialItem } from "./types.js";
 
 /** One world's stored day, shaped like the database's DayRecords. */
 export type DayInput = Readonly<{
@@ -11,8 +11,6 @@ export type DayInput = Readonly<{
     fact: unknown;
     media: readonly Readonly<{ id: string; kind: "still" | "clip"; mimeType: string; objectKey: string; capturedAt: string | null }>[];
   }>[];
-  turns: readonly Readonly<{ id: string; at: string; inputKind: "genuine_physical" | "manual"; record: unknown }>[];
-  mateNames: Readonly<Record<string, string>>;
   previousEpisodes: readonly Readonly<{ dayNumber: number; title: string; summary: string }>[];
 }>;
 
@@ -28,7 +26,7 @@ export type AssembledDay =
 
 /**
  * Turns a stored day into episode material. Only what devices captured goes
- * in: anything typed into Mission Control, and the Mates' takes on it, stay out.
+ * in: the Observations, and nothing from the Channel.
  */
 export async function assembleDay(
   day: DayInput,
@@ -66,40 +64,6 @@ export async function assembleDay(
         source: observation.providerAlias,
         text: `${reading.label}: ${reading.value}${reading.unit ?? ""}`,
         reading,
-      });
-    }
-  }
-
-  for (const turn of day.turns) {
-    if (turn.inputKind !== "genuine_physical") continue;
-    const record = turn.record as {
-      interpretations?: { mateId?: unknown; content?: { text?: unknown }[] }[];
-      continuityDecisions?: { mateId?: unknown; kind?: unknown; reason?: unknown }[];
-    } | null;
-    for (const interpretation of record?.interpretations ?? []) {
-      const text = interpretation.content?.map((claim) => claim.text).filter((value) => typeof value === "string").join(" ");
-      if (!text) continue;
-      const name = day.mateNames[String(interpretation.mateId)] ?? "A Mate";
-      items.push({
-        id: nextId("say"),
-        kind: "exchange",
-        capturedAt: turn.at,
-        localTime: localTime(turn.at),
-        source: name,
-        text,
-        speaker: speakerFor(name),
-      });
-    }
-    for (const decision of record?.continuityDecisions ?? []) {
-      if (decision.kind !== "belief_updated" || typeof decision.reason !== "string") continue;
-      const name = day.mateNames[String(decision.mateId)] ?? "A Mate";
-      items.push({
-        id: nextId("memory"),
-        kind: "memory",
-        capturedAt: turn.at,
-        localTime: localTime(turn.at),
-        source: name,
-        text: `${name} changed their mind: ${decision.reason}`,
       });
     }
   }
@@ -152,11 +116,6 @@ function readingsOf(fact: Record<string, unknown>): { label: string; value: stri
 function humanize(name: string): string {
   const words = name.replace(/([a-z])([A-Z])/gu, "$1 $2").replaceAll("_", " ").toLowerCase();
   return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
-function speakerFor(name: string): Speaker {
-  const lower = name.toLowerCase();
-  return lower === "moulder" ? "moulder" : lower === "scullery" ? "scullery" : "none";
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

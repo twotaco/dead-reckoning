@@ -48,10 +48,10 @@ Rules that hold for every group:
   - [ ] 2.4 Identity test (Requirement 9.4): build the inputs of a Mate's Thought, line, reflection and Consolidation, and the Director's input, from a continuity with and without the new fields, and assert the JSON is identical. Do the same with and without Summary_Versions present.
     - _Requirements: 9.4_
 
-- [ ] 3. Load the day
-  - [ ] 3.1 Extend `DayRecords` and `loadDay` in `packages/postgres/src/episode-repository.ts` with every row in the design's "Loading the day" table, and stop reading `app.character_turn`. Keep today's Observation filters exactly as they are, and also return the ids of the day's Observations that fail them.
+- [x] 3. Load the day
+  - [x] 3.1 Extend `DayRecords` and `loadDay` in `packages/postgres/src/episode-repository.ts` with every row in the design's "Loading the day" table, and stop reading `app.character_turn`. Keep today's Observation filters exactly as they are, and also return the ids of the day's Observations that fail them.
     - _Requirements: 1.1, 1.2, 1.4, 1.7, 2.1, 6.2_
-  - [ ] 3.2 Database tests: a seeded day returns its lines, Thoughts (said and unsaid), actions linked to their lines, facts changed that day, Memories kept that day, Beliefs with their history, the Summary_Version from before local midnight (or the current summary when no version is that old), the Crew with profiles and voices, members' names, and earlier episodes' Open_Questions and covers. A heard reading and a hidden capability appear only among the excluded ids. Nothing is written.
+  - [x] 3.2 Database tests: a seeded day returns its lines, Thoughts (said and unsaid), actions linked to their lines, facts changed that day, Memories kept that day, Beliefs with their history, the Summary_Version from before local midnight (or the current summary when no version is that old), the Crew with profiles and voices, members' names, and earlier episodes' Open_Questions and covers. A heard reading and a hidden capability appear only among the excluded ids. Nothing is written.
     - _Requirements: 1.1, 1.4, 1.7, 2.1, 6.2_
 
 - [ ] 4. Day_Material

@@ -22,11 +22,7 @@ describe("the daily job and the post drafts (Requirement 4.1, 5.1)", () => {
             fact: { summary: "Something crossed the deck.", temperature: 7.25, humidity: 81 },
             media: [{ id: "m1", kind: "still", mimeType: "image/jpeg", objectKey: "org/x/env/y/media/m1", capturedAt: "2026-11-05T22:14:00.000Z" }],
           }],
-          turns: [{
-            id: "o1", at: "2026-11-05T22:15:00.000Z", inputKind: "genuine_physical",
-            record: { interpretations: [{ mateId: "m", content: [{ text: "Something is circling the cottage." }] }] },
-          }],
-          mateNames: { m: "Moulder" }, previousEpisodes: [],
+          previousEpisodes: [],
         }),
         endEpisode: async () => undefined,
         finishEpisode,

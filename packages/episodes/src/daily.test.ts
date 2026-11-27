@@ -6,9 +6,6 @@ import { assembleDay, type DayInput } from "./assemble.js";
 import { runDailyEpisode, yesterdayIn } from "./daily-job.js";
 import type { EpisodePlan } from "./types.js";
 
-const MOULDER = "4a628c44-4a90-4b74-85a6-77078332bdbd";
-const SCULLERY = "f23d1f68-14ac-4fb4-a778-36b8e88b8682";
-
 function day(overrides: Partial<DayInput> = {}): DayInput {
   return {
     environment: { name: "Yamanakako cottage", timeZone: "Asia/Tokyo" },
@@ -24,30 +21,13 @@ function day(overrides: Partial<DayInput> = {}): DayInput {
         media: [],
       },
     ],
-    turns: [
-      {
-        id: "o1", at: "2026-11-05T22:15:00.000Z", inputKind: "genuine_physical",
-        record: {
-          interpretations: [
-            { mateId: MOULDER, content: [{ text: "Something is circling the cottage." }] },
-            { mateId: SCULLERY, content: [{ text: "A deer, most likely." }] },
-          ],
-          continuityDecisions: [{ mateId: SCULLERY, kind: "belief_updated", reason: "The tracks fit a deer." }],
-        },
-      },
-      {
-        id: "typed", at: "2026-11-06T01:00:00.000Z", inputKind: "manual",
-        record: { interpretations: [{ mateId: MOULDER, content: [{ text: "Typed in, should not appear." }] }] },
-      },
-    ],
-    mateNames: { [MOULDER]: "Moulder", [SCULLERY]: "Scullery" },
     previousEpisodes: [{ dayNumber: 2, title: "The Wet Footprint", summary: "A print by the door." }],
     ...overrides,
   };
 }
 
 describe("assembleDay", () => {
-  it("builds material from captures, readings, and genuine turns only, in local time", async () => {
+  it("builds material from captures and readings only, in local time", async () => {
     const fetchMedia = vi.fn(async () => "/tmp/m1.jpg");
     const result = await assembleDay(day(), { series: "Dead Reckoning", localDate: "2026-11-06", dayNumber: 3, fetchMedia });
     expect(result.kind).toBe("ready");
@@ -55,9 +35,6 @@ describe("assembleDay", () => {
     expect(items.map((item) => [item.kind, item.source, item.localTime])).toEqual([
       ["still", "Deck cam", "07:14"],
       ["reading", "Deck cam", "07:14"],
-      ["exchange", "Moulder", "07:15"],
-      ["exchange", "Scullery", "07:15"],
-      ["memory", "Scullery", "07:15"],
       ["reading", "Sunroom sensor", "12:00"],
       ["reading", "Sunroom sensor", "12:00"],
     ]);
@@ -65,8 +42,6 @@ describe("assembleDay", () => {
     expect(items.filter((item) => item.kind === "reading").map((item) => item.text)).toEqual([
       "Changed pixels: 418", "Temperature: 7.3", "Humidity: 81",
     ]);
-    expect(items.some((item) => item.text.includes("Typed in"))).toBe(false);
-    expect(items.find((item) => item.source === "Moulder")?.speaker).toBe("moulder");
     expect(result.material.previousEpisodes).toEqual([{ dayNumber: 2, title: "The Wet Footprint", summary: "A print by the door." }]);
   });
 
