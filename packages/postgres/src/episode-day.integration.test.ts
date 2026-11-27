@@ -27,6 +27,8 @@ const ids = Object.freeze({
   action: id(80),
   factBefore: id(90), factChanged: id(91), factHolding: id(92), factGone: id(93),
   episodeOld: id(100), episodeRecent: id(101),
+  citedHidden: id(110), factHidden: id(111), olderHeard: id(112), olderHidden: id(113),
+  earlierLineA: id(120), earlierLineB: id(121), earlierLineC: id(122), earlierThought: id(123), citingThought: id(124), factRests: id(125),
 });
 
 /** A Device Model seeded by migration 001. */
@@ -327,5 +329,48 @@ describeDatabase("PostgreSQL: loading a World's day for its episode", () => {
     }
     // Outside the session's Worlds, nothing is read.
     expect(await loadDay(agent("episode_write", [ids.otherWorld]))).toBeNull();
+  });
+
+  it("finds what a Thought's citations, a fact's sources and earlier lines rest on, and lists what was heard or hidden", async () => {
+    const q = (sql: string, values: unknown[] = []) => pool.query(sql, values);
+    const org = seed.organization;
+    const observation = (obsId: string, type: string, fact: unknown, receivedAt: string) => q(`
+      INSERT INTO app.observation (id, organization_id, environment_id, provider_id, provider_kind, source_identity, source_time_status,
+        observation_type, fact, idempotency_key, received_at)
+      VALUES ($1, $2, $3, $4, 'installed_device', 'day-test', 'unavailable', $5, $6::jsonb, $7, $8)`,
+    [obsId, org, ids.world, ids.device, type, JSON.stringify(fact), `day-test-${obsId}`, receivedAt]);
+    await observation(ids.citedHidden, "gate.secret", { summary: "cited only" }, at("08:00", "2026-11-18"));
+    await observation(ids.factHidden, "gate.secret", { summary: "a fact's source" }, at("08:00", "2026-11-17"));
+    await observation(ids.olderHeard, "gate.see", { heard: true }, at("08:00", "2026-11-18"));
+    await observation(ids.olderHidden, "gate.secret", { summary: "older" }, at("08:01", "2026-11-18"));
+    const earlierLine = (lineId: string, observations: string[], createdAt: string) => q(`
+      INSERT INTO app.channel_message (id, organization_id, environment_id, sender_kind, sender_mate_id, sender_label, body, observation_ids, created_at)
+      VALUES ($1, $2, $3, 'mate', $4, 'Watcher', 'Earlier.', $5::uuid[], $6)`, [lineId, org, ids.world, ids.watcher, observations, createdAt]);
+    await earlierLine(ids.earlierLineA, [ids.olderHidden], at("09:00", "2026-11-18"));
+    await earlierLine(ids.earlierLineB, [], at("09:01", "2026-11-18"));
+    await earlierLine(ids.earlierLineC, [], at("09:02", "2026-11-18"));
+    const insertThought = (thoughtId: string, mate: string, perception: string, cites: string[], spoke: string | null, createdAt: string) => q(`
+      INSERT INTO app.mate_thought (id, organization_id, environment_id, mate_id, perception_id, perception_kind, moment_id, urge, scaled_urge,
+        importance, reason, thought, cited_ids, spoke, channel_message_id, created_at)
+      VALUES ($1, $2, $3, $4, $5, 'sensed', $1, 0.5, 0.5, 3, 'r', 'Citing.', $6::text[], $7, $8, $9)`,
+    [thoughtId, org, ids.world, mate, perception, cites, spoke !== null, spoke, createdAt]);
+    // Yesterday's line B came from a Thought about something heard, though the line itself cites nothing.
+    await insertThought(ids.earlierThought, ids.watcher, ids.olderHeard, [], ids.earlierLineB, at("09:00", "2026-11-18"));
+    await insertThought(ids.citingThought, ids.wanderer, ids.seen,
+      [ids.citedHidden, ids.earlierLineA, ids.earlierLineB, ids.earlierLineC], null, at("11:00"));
+    await q(`INSERT INTO app.world_fact (id, organization_id, environment_id, statement, sources, established_at)
+      VALUES ($1, $2, $3, 'The secret is kept.', $4::jsonb, $5)`,
+    [ids.factRests, org, ids.world, JSON.stringify([{ kind: "sensed", observationId: ids.factHidden }]), at("11:00")]);
+
+    const day = (await loadDay(agent("episode_write")))!;
+    expect(day.thoughts.find((item) => item.id === ids.citingThought)?.cites)
+      .toEqual([ids.citedHidden, ids.earlierLineA, ids.earlierLineB, ids.earlierLineC]);
+    expect(day.facts.find((fact) => fact.id === ids.factRests)).toMatchObject({ observationIds: [ids.factHidden], lineIds: [] });
+    expect([...day.excludedObservationIds].sort()).toEqual([
+      ids.heard, ids.hidden, ids.hiddenYesterday, ids.citedHidden, ids.factHidden, ids.olderHeard, ids.olderHidden,
+    ].sort());
+    expect([...day.excludedLineIds].sort()).toEqual([ids.earlierLineA, ids.earlierLineB].sort());
+    // Earlier lines are read only to judge them: they are not among the day's lines.
+    expect(day.lines.map((line) => line.id)).not.toContain(ids.earlierLineC);
   });
 });

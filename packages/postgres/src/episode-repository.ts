@@ -56,6 +56,8 @@ export type DayThought = Readonly<{
   spoke: boolean;
   /** The line it became, when it was said. */
   lineId: string | null;
+  /** What it cited (`cited_ids`): Observation, line and Memory ids. */
+  cites: readonly string[];
 }>;
 
 /** One action a Mate (or the owner) asked for that day, with what came of it. */
@@ -91,6 +93,10 @@ export type DayFact = Readonly<{
   before: string | null;
   /** It began during the day. */
   changedToday: boolean;
+  /** The Observation ids its sources cite. */
+  observationIds: readonly string[];
+  /** The Channel_Line ids its sources cite. */
+  lineIds: readonly string[];
 }>;
 
 /** A Memory a Mate kept that day, or one of its most important that cite something of the day. */
@@ -151,6 +157,11 @@ export type DayRecords = Readonly<{
    * day's Thoughts, lines, actions, Memories or Beliefs refer to. Only their ids, so their Moments can be left out.
    */
   excludedObservationIds: readonly string[];
+  /**
+   * Lines of earlier days that the day's records refer to (as a Perception, a citation or a source) and that rest on an
+   * excluded Observation: they cite one, or a Thought that became them was about or cited one.
+   */
+  excludedLineIds: readonly string[];
   facts: readonly DayFact[];
   memories: readonly DayMemory[];
   beliefs: readonly DayBelief[];
@@ -301,7 +312,7 @@ export class PgEpisodeRepository implements EpisodeRepository {
 
     // Read as the World's character agent under `episode_write` (migration 092); any other principal reads none.
     const thoughts = (await this.client.query<Row>(`
-      SELECT id, created_at, mate_id, perception_id, perception_kind, moment_id, thought, importance, spoke, channel_message_id
+      SELECT id, created_at, mate_id, perception_id, perception_kind, moment_id, thought, importance, spoke, channel_message_id, cited_ids
       FROM app.mate_thought
       WHERE organization_id = $1 AND environment_id = $2 AND created_at ${rangeSql.replace("{col}", "created_at")}
       ORDER BY created_at, id
@@ -316,6 +327,7 @@ export class PgEpisodeRepository implements EpisodeRepository {
       importance: Number(row.importance),
       spoke: row.spoke === true,
       lineId: optionalString(row.channel_message_id),
+      cites: stringList(row.cited_ids),
     }));
 
     const actions = (await this.client.query<Row>(`
@@ -436,24 +448,8 @@ export class PgEpisodeRepository implements EpisodeRepository {
     }
     memories.sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
 
-    // Observations failing today's filters: the day's own, and any the day's records refer to, so their Moments can be left out.
-    const referenced = [...new Set([
-      ...thoughts.map((thought) => thought.perceptionId),
-      ...lines.flatMap((line) => line.observationIds),
-      ...actions.flatMap((action) => (action.resultObservationId === null ? [] : [action.resultObservationId])),
-      ...memories.flatMap((memory) => memory.observationIds),
-      ...beliefs.flatMap((belief) => belief.observationIds),
-    ])].filter(isUuid);
-    const excluded = await this.client.query<Row>(`
-      SELECT o.id FROM app.observation AS o
-      WHERE o.organization_id = $1 AND o.environment_id = $2
-        AND (o.received_at ${rangeSql.replace("{col}", "o.received_at")} OR o.id = ANY($5::uuid[]))
-        AND NOT (${OBSERVATION_SHOWN_SQL})
-      ORDER BY o.id
-    `, [...range, referenced]);
-
     const facts = (await this.client.query<Row>(`
-      SELECT f.id, f.statement, f.established_at, f.retired_at, earlier.statement AS before
+      SELECT f.id, f.statement, f.sources, f.established_at, f.retired_at, earlier.statement AS before
       FROM app.world_fact AS f
       LEFT JOIN app.world_fact AS earlier
         ON earlier.organization_id = f.organization_id AND earlier.environment_id = f.environment_id AND earlier.id = f.replaces
@@ -469,7 +465,56 @@ export class PgEpisodeRepository implements EpisodeRepository {
       retiredAt: row.retired_at === null ? null : iso(row.retired_at),
       before: optionalString(row.before),
       changedToday: inDay(iso(row.established_at)),
+      ...citedIds(row.sources),
     }));
+
+
+    // Lines of earlier days the day's records refer to, with what they and the Thoughts they came from cite.
+    const dayLineIds = new Set(lines.map((line) => line.id));
+    const earlierLineIds = [...new Set([
+      ...thoughts.flatMap((thought) => [thought.perceptionId, ...thought.cites]),
+      ...actions.flatMap((action) => [action.lineId, action.askedInLineId].filter((id): id is string => id !== null)),
+      ...memories.flatMap((memory) => memory.lineIds),
+      ...beliefs.flatMap((belief) => belief.lineIds),
+      ...facts.flatMap((fact) => fact.lineIds),
+    ])].filter((id) => isUuid(id) && !dayLineIds.has(id));
+    const earlierLines = earlierLineIds.length === 0 ? [] : (await this.client.query<Row>(`
+      SELECT m.id, m.observation_ids,
+        coalesce((SELECT array_agg(DISTINCT cited) FROM app.mate_thought AS t
+          CROSS JOIN LATERAL unnest(array_append(t.cited_ids, t.perception_id::text)) AS cited
+          WHERE t.organization_id = m.organization_id AND t.environment_id = m.environment_id AND t.channel_message_id = m.id),
+          '{}') AS thought_cites
+      FROM app.channel_message AS m
+      WHERE m.organization_id = $1 AND m.environment_id = $2 AND m.id = ANY($3::uuid[])
+    `, [org, environmentId, earlierLineIds])).rows.map((row) => ({
+      id: String(row.id),
+      rests: [...stringList(row.observation_ids), ...stringList(row.thought_cites)],
+    }));
+
+    // Observations failing today's filters: the day's own, and any the day's records refer to, so their Moments can be left out.
+    const referenced = [...new Set([
+      ...thoughts.flatMap((thought) => [thought.perceptionId, ...thought.cites]),
+      ...lines.flatMap((line) => line.observationIds),
+      ...actions.flatMap((action) => (action.resultObservationId === null ? [] : [action.resultObservationId])),
+      ...memories.flatMap((memory) => memory.observationIds),
+      ...beliefs.flatMap((belief) => belief.observationIds),
+      ...facts.flatMap((fact) => fact.observationIds),
+      ...earlierLines.flatMap((line) => line.rests),
+    ])].filter(isUuid);
+    // Two index reads, by time and by id, rather than one OR that would scan the World's Observations.
+    const excluded = await this.client.query<Row>(`
+      SELECT o.id FROM app.observation AS o
+      WHERE o.organization_id = $1 AND o.environment_id = $2
+        AND o.received_at ${rangeSql.replace("{col}", "o.received_at")}
+        AND NOT (${OBSERVATION_SHOWN_SQL})
+      UNION
+      SELECT o.id FROM app.observation AS o
+      WHERE o.organization_id = $1 AND o.environment_id = $2 AND o.id = ANY($5::uuid[])
+        AND NOT (${OBSERVATION_SHOWN_SQL})
+      ORDER BY id
+    `, [...range, referenced]);
+    const excludedIds = new Set(excluded.rows.map((row) => String(row.id)));
+    const excludedLineIds = earlierLines.filter((line) => line.rests.some((id) => excludedIds.has(id))).map((line) => line.id);
 
     const members = (await this.client.query<Row>(`
       SELECT user_id, display_name FROM app.member_profile WHERE organization_id = $1 AND environment_id = $2
@@ -526,7 +571,8 @@ export class PgEpisodeRepository implements EpisodeRepository {
         media: (Array.isArray(row.media_ids) ? row.media_ids.map(String) : [])
           .flatMap((id) => { const item = mediaById.get(id); return item ? [item] : []; }),
       })),
-      excludedObservationIds: excluded.rows.map((row) => String(row.id)),
+      excludedObservationIds: [...excludedIds],
+      excludedLineIds,
       facts,
       memories,
       beliefs,

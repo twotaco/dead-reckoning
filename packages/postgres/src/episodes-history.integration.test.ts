@@ -161,6 +161,20 @@ describeDatabase("PostgreSQL: the episode job reads Thoughts, and the summary ke
       .toEqual([{ summary: "A visitor at noon." }]);
   });
 
+  it("adds no version for an update that changes neither the summary nor its position", async () => {
+    await pool.query(`INSERT INTO app.world_summary (organization_id, environment_id, summary, through_sequence) VALUES ($1, $2, 'Steady', 30)
+      ON CONFLICT (organization_id, environment_id) DO UPDATE SET summary = 'Steady', through_sequence = 30`, [seed.organization, ids.world]);
+    const count = async () => Number((await pool.query(
+      "SELECT count(*)::int AS n FROM app.world_summary_version WHERE environment_id = $1", [ids.world])).rows[0].n);
+    const before = await count();
+    await pool.query("UPDATE app.world_summary SET thoughts_through = clock_timestamp(), updated_at = now() WHERE environment_id = $1", [ids.world]);
+    expect(await count()).toBe(before);
+    await pool.query("UPDATE app.world_summary SET through_sequence = 31 WHERE environment_id = $1", [ids.world]);
+    expect(await count()).toBe(before + 1);
+    await pool.query("UPDATE app.world_summary SET summary = 'Changed' WHERE environment_id = $1", [ids.world]);
+    expect(await count()).toBe(before + 2);
+  });
+
   it("keeps versions private to their World", async () => {
     await pool.query(`INSERT INTO app.world_summary (organization_id, environment_id, summary, through_sequence) VALUES ($1, $2, 'Other', 1)
       ON CONFLICT DO NOTHING`, [seed.organization, ids.otherWorld]);
@@ -205,6 +219,18 @@ describeDatabase("PostgreSQL: the episode job reads Thoughts, and the summary ke
     expect(await count(ids.otherWorld)).toBe(others);
   });
 
+  it("indexes the day's Thoughts, lines and actions by creation time", async () => {
+    const indexes = await pool.query<{ indexname: string; indexdef: string }>(`
+      SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'app'
+        AND indexname IN ('mate_thought_world_created_idx', 'channel_message_world_created_idx', 'action_record_world_created_idx')
+      ORDER BY indexname
+    `);
+    expect(indexes.rows.map((row) => row.indexname)).toEqual([
+      "action_record_world_created_idx", "channel_message_world_created_idx", "mate_thought_world_created_idx",
+    ]);
+    for (const row of indexes.rows) expect(row.indexdef).toMatch(/\(organization_id, environment_id, created_at\)/u);
+  });
+
   it("has a Down Migration that removes the versions and the episode read, and keeps the earlier policy", async () => {
     const sql = readFileSync(MIGRATION, "utf8");
     const down = sql.slice(sql.indexOf("-- Down Migration"));
@@ -217,9 +243,11 @@ describeDatabase("PostgreSQL: the episode job reads Thoughts, and the summary ke
           (SELECT count(*)::int FROM pg_policy WHERE polname = 'mate_thought_select_episode') AS episode_policy,
           (SELECT count(*)::int FROM pg_policy WHERE polname = 'mate_thought_select_background_agent') AS agent_policy,
           (SELECT count(*)::int FROM pg_trigger WHERE tgrelid = 'app.world_summary'::regclass AND NOT tgisinternal) AS triggers,
-          (SELECT count(*)::int FROM pg_proc WHERE proname IN ('keep_world_summary_version', 'clear_world_summary_versions')) AS functions
+          (SELECT count(*)::int FROM pg_proc WHERE proname IN ('keep_world_summary_version', 'clear_world_summary_versions')) AS functions,
+          (SELECT count(*)::int FROM pg_indexes WHERE schemaname = 'app' AND indexname IN
+            ('mate_thought_world_created_idx', 'channel_message_world_created_idx', 'action_record_world_created_idx')) AS indexes
       `);
-      expect(state.rows[0]).toEqual({ table_gone: true, episode_policy: 0, agent_policy: 1, triggers: 0, functions: 0 });
+      expect(state.rows[0]).toEqual({ table_gone: true, episode_policy: 0, agent_policy: 1, triggers: 0, functions: 0, indexes: 0 });
     } finally {
       await client.query("ROLLBACK");
       client.release();

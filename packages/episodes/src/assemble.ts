@@ -107,10 +107,6 @@ export async function assembleDay(day: DayRecords, options: AssembleOptions): Pr
   const lineById = new Map(day.lines.map((line) => [line.id, line]));
   const thoughtKey = new Map(day.thoughts.map((thought) => [thought.id, ids.short("t", thought.id)]));
   const actionKey = new Map(day.actions.map((action) => [action.id, ids.short("a", action.id)]));
-  const facts: DayFact[] = day.facts.map((fact) => ({
-    key: ids.short("f", fact.id), storedId: fact.id, text: fact.statement, since: fact.since,
-    ...(fact.before === null ? {} : { before: fact.before }), changedToday: fact.changedToday,
-  }));
   // A line's captures: the pictures it showed and the captures it cited. A member's pictures are never captures.
   const lineCaptures = (line: DayLine): Capture[] => {
     if (line.senderKind === "member") return [];
@@ -129,7 +125,8 @@ export async function assembleDay(day: DayRecords, options: AssembleOptions): Pr
       key: lineKey.get(line.id)!, storedId: line.id,
       by: { kind: line.senderKind, ...(key === undefined ? {} : { key }), label },
       text,
-      ...(line.senderKind !== "member" && line.picture !== null && line.mediaIds.length > 0 ? { pictureNote: line.picture } : {}),
+      // Only a line that shows a still or clip carries what its speaker said the picture shows.
+      ...(line.senderKind !== "member" && line.picture !== null && line.mediaIds.some((id) => captureByMedia.has(id)) ? { pictureNote: line.picture } : {}),
       captureKeys: lineCaptures(line).map((capture) => capture.key),
     };
   };
@@ -177,15 +174,23 @@ export async function assembleDay(day: DayRecords, options: AssembleOptions): Pr
   }
 
   // Exclusions (Requirement 1.5): a Moment about anything heard or hidden goes whole, with every line it holds; so does a
-  // Moment that began with a line that went, or holds a line citing something heard or hidden. Repeated until nothing more goes.
-  const droppedLines = new Set(day.lines.filter((line) => citesExcluded(line.observationIds)).map((line) => line.id));
+  // Moment with a Thought citing it, a Moment that began with or cites a line that went, a Moment holding a line citing
+  // something heard or hidden, and a Moment holding an action whose result was. Repeated until nothing more goes. Lines of
+  // earlier days that rest on something heard or hidden count as lines that went.
+  const droppedLines = new Set([
+    ...day.lines.filter((line) => citesExcluded(line.observationIds)).map((line) => line.id),
+    ...day.excludedLineIds,
+  ]);
+  const excludedResult = (action: DayRecords["actions"][number]) => action.resultObservationId !== null && excluded.has(action.resultObservationId);
   for (let changed = true; changed;) {
     changed = false;
     for (const [momentId, thoughts] of byMoment) {
       const draft = drafts.get(momentId)!;
       if (draft.dropped) continue;
-      const holdsDropped = [...momentOfLine].some(([lineId, owner]) => owner === momentId && droppedLines.has(lineId));
-      if (holdsDropped || thoughts.some((thought) => excluded.has(thought.perceptionId) || droppedLines.has(thought.perceptionId))) {
+      const holds = (lineId: string | null) => lineId !== null && momentOfLine.get(lineId) === momentId;
+      const holdsDropped = [...droppedLines].some(holds) || day.actions.some((action) => excludedResult(action) && holds(action.lineId));
+      const restsOnDropped = (id: string) => excluded.has(id) || droppedLines.has(id);
+      if (holdsDropped || thoughts.some((thought) => restsOnDropped(thought.perceptionId) || thought.cites.some(restsOnDropped))) {
         draft.dropped = true;
         changed = true;
         for (const [lineId, owner] of momentOfLine) if (owner === momentId) droppedLines.add(lineId);
@@ -193,9 +198,13 @@ export async function assembleDay(day: DayRecords, options: AssembleOptions): Pr
     }
   }
 
-  // A Belief or Memory resting on something heard or hidden, or on a line that went with it, stays out too (Requirement 1.4).
+  // A fact, Belief or Memory resting on something heard or hidden, or on a line that went with it, stays out too (Requirement 1.4).
   const restsOnDropped = (cited: Readonly<{ observationIds: readonly string[]; lineIds: readonly string[] }>) =>
     citesExcluded(cited.observationIds) || cited.lineIds.some((id) => droppedLines.has(id));
+  const facts: DayFact[] = day.facts.flatMap((fact) => (restsOnDropped(fact) ? [] : [{
+    key: ids.short("f", fact.id), storedId: fact.id, text: fact.statement, since: fact.since,
+    ...(fact.before === null ? {} : { before: fact.before }), changedToday: fact.changedToday,
+  }]));
   const beliefs: DayBelief[] = day.beliefs.flatMap((belief) => {
     const owner = mateKey.get(belief.mateId);
     if (owner === undefined || restsOnDropped(belief)) return [];
@@ -239,6 +248,8 @@ export async function assembleDay(day: DayRecords, options: AssembleOptions): Pr
   for (const action of day.actions) {
     const result = action.resultObservationId === null ? [] : capturesOf.get(action.resultObservationId) ?? [];
     const proposed = action.lineId === null ? undefined : momentOfLine.get(action.lineId);
+    // An action whose result was heard or hidden goes, with the Moment it belongs to (above).
+    if (excludedResult(action)) continue;
     if (action.lineId !== null && lineById.has(action.lineId) && (proposed === undefined || drafts.get(proposed)!.dropped)) continue;
     const momentId = proposed ?? startOwn(`action:${action.id}`, action.at, { kind: "result", captureKeys: result.map((capture) => capture.key) });
     const draft = drafts.get(momentId)!;
@@ -256,8 +267,19 @@ export async function assembleDay(day: DayRecords, options: AssembleOptions): Pr
     draft.captures = unique([...draft.captures, ...result]);
   }
 
-  // Captures in no Moment, such as readings nobody remarked on, form a Moment for each Observation they came from.
-  const placed = new Set([...drafts.values()].filter((draft) => !draft.dropped).flatMap((draft) => draft.captures.map((capture) => capture.key)));
+  // Captures in no Moment, such as readings nobody remarked on, form a Moment for each Observation they came from. The
+  // captures of a Moment that was left out go with it: those it began with, its lines' and its actions' results.
+  const placed = new Set([...drafts.values()].flatMap((draft) => draft.captures.map((capture) => capture.key)));
+  for (const [lineId, momentId] of momentOfLine) {
+    const line = lineById.get(lineId);
+    if (line !== undefined && drafts.get(momentId)?.dropped === true) for (const capture of lineCaptures(line)) placed.add(capture.key);
+  }
+  for (const action of day.actions) {
+    const momentId = action.lineId === null ? undefined : momentOfLine.get(action.lineId);
+    if (momentId !== undefined && drafts.get(momentId)?.dropped === true && action.resultObservationId !== null) {
+      for (const capture of capturesOf.get(action.resultObservationId) ?? []) placed.add(capture.key);
+    }
+  }
   for (const [observationId, own] of capturesOf) {
     const unplaced = own.filter((capture) => !placed.has(capture.key));
     if (unplaced.length === 0) continue;

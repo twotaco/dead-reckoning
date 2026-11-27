@@ -20,7 +20,7 @@ const line = (id: string, time: string, overrides: Partial<DayLine> = {}): DayLi
 });
 const thought = (id: string, time: string, overrides: Partial<DayThought> = {}): DayThought => ({
   id, at: at(time), mateId: WATCHER, perceptionId: "obs-deer", perceptionKind: "sensed", momentId: "moment-deer", text: `Thought ${id}`,
-  importance: 3, spoke: false, lineId: null, ...overrides,
+  importance: 3, spoke: false, lineId: null, cites: [], ...overrides,
 });
 const action = (id: string, time: string, overrides: Partial<DayAction> = {}): DayAction => ({
   id, at: at(time), mateId: WATCHER, requestedBy: "mate", providerAlias: "Gate cam", capability: "gate.turn", purpose: "Turn to follow it",
@@ -48,6 +48,7 @@ function day(overrides: Partial<DayRecords> = {}): DayRecords {
       observation("obs-temp", "12:00", { temperature: 7.25, humidity: 81 }),
     ],
     excludedObservationIds: ["obs-heard"],
+    excludedLineIds: [],
     lines: [
       // The Watcher's line about the deer, with its picture.
       line("line-deer", "09:02", { mediaIds: ["media-deer"], observationIds: ["obs-deer"], picture: "A deer looking at the camera." }),
@@ -74,7 +75,8 @@ function day(overrides: Partial<DayRecords> = {}): DayRecords {
       action("act-turn", "09:05", { lineId: "line-deer", askedInLineId: "line-sam", resultObservationId: "obs-turned" }),
       action("act-heard", "10:02", { lineId: "line-heard" }),
     ],
-    facts: [{ id: "fact-gate", statement: "The gate is open.", since: at("09:15"), retiredAt: null, before: "The gate is shut.", changedToday: true }],
+    facts: [{ id: "fact-gate", statement: "The gate is open.", since: at("09:15"), retiredAt: null, before: "The gate is shut.", changedToday: true,
+      observationIds: [], lineIds: [] }],
     memories: [
       { id: "mem-deer", mateId: WATCHER, title: "The deer", account: "A deer came.", take: "It looked lost.", importance: 3, createdAt: at("09:20"),
         keptToday: true, observationIds: ["obs-deer"], lineIds: [] },
@@ -244,8 +246,8 @@ describe("assembleDay: what stays out (Requirements 1.4, 1.5)", () => {
     for (const gone of ["t-hidden", "t-deer", "t-wander", "line-deer", "act-turn", "line-cites", "mem-heard", "belief-heard"]) {
       expect(text).not.toContain(gone);
     }
-    // Its picture is still a capture of the day, in a Moment of its own.
-    expect(material.moments.some((moment) => moment.began.kind === "sensed" && moment.captures.some((capture) => capture.storedId === "media-deer"))).toBe(true);
+    // The captures it began with went with it, and do not come back as Moments of their own.
+    expect(text).not.toContain("media-deer");
     expect(material.memories.map((memory) => memory.storedId)).toEqual(["mem-deer"]);
     expect(material.beliefs).toEqual([{
       key: "b1", storedId: "belief-dawn", mateKey: "m2", summary: "The deer comes at dawn.", disposition: "suspects", changedToday: true,
@@ -268,6 +270,48 @@ describe("assembleDay: what stays out (Requirements 1.4, 1.5)", () => {
     ]);
     expect(named.length).toBeGreaterThan(0);
     expect(named.every((key) => lineKeys.has(key))).toBe(true);
+  });
+
+  it("leaves out a Moment whose unsaid Thought cites something heard", async () => {
+    const records = day({ thoughts: day().thoughts.map((item) => (item.id === "t-wander" ? { ...item, cites: ["obs-heard"] } : item)) });
+    const text = JSON.stringify(ready(await assemble(records)));
+    for (const gone of ["t-wander", "t-deer", "line-deer", "act-turn", "I would chase it"]) expect(text).not.toContain(gone);
+  });
+
+  it("leaves out a fact resting on something heard or on a line that went", async () => {
+    const records = day({ facts: [
+      ...day().facts,
+      { id: "fact-heard", statement: "Someone talks at ten.", since: at("10:10"), retiredAt: null, before: null, changedToday: true,
+        observationIds: ["obs-heard"], lineIds: [] },
+      { id: "fact-echo", statement: "Both heard it.", since: at("10:10"), retiredAt: null, before: null, changedToday: true,
+        observationIds: [], lineIds: ["line-echo"] },
+    ] });
+    expect(ready(await assemble(records)).facts.map((fact) => fact.storedId)).toEqual(["fact-gate"]);
+  });
+
+  it("leaves out an action whose result was heard or hidden, with its Moment", async () => {
+    const records = day({ actions: day().actions.map((item) => (item.id === "act-turn" ? { ...item, resultObservationId: "obs-heard" } : item)) });
+    const text = JSON.stringify(ready(await assemble(records)));
+    for (const gone of ["act-turn", "It turned.", "line-deer", "t-deer"]) expect(text).not.toContain(gone);
+  });
+
+  it("treats a line of an earlier day that rested on something heard as a line that went", async () => {
+    const records = day({
+      excludedLineIds: ["line-yesterday"],
+      thoughts: [...day().thoughts, thought("t-recall", "16:00", { perceptionId: "line-yesterday", perceptionKind: "told", momentId: "moment-recall" })],
+      memories: [...day().memories, { id: "mem-yesterday", mateId: WATCHER, title: "Yesterday", account: "What was said.", take: null, importance: 4,
+        createdAt: at("16:05"), keptToday: true, observationIds: [], lineIds: ["line-yesterday"] }],
+    });
+    const material = ready(await assemble(records));
+    const text = JSON.stringify(material);
+    expect(text).not.toContain("t-recall");
+    expect(material.memories.map((memory) => memory.storedId)).toEqual(["mem-deer"]);
+  });
+
+  it("gives a line a picture note only when it shows a still or clip", async () => {
+    const records = day({ lines: day().lines.map((item) => (item.id === "line-deer" ? { ...item, mediaIds: ["media-gone"] } : item)) });
+    const material = ready(await assemble(records));
+    expect(momentWithLine(material, "line-deer")!.lines.find((item) => item.storedId === "line-deer")).not.toHaveProperty("pictureNote");
   });
 
   it("writes nothing and changes nothing it is given", async () => {
