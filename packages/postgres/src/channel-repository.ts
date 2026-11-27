@@ -531,8 +531,8 @@ export class PgChannelRepository implements ChannelRepository {
     await this.#lockDecisions(environmentId);
     const made = await this.#makeDecisionRoom(environmentId);
     await this.client.query(`
-      INSERT INTO app.world_decision (organization_id, environment_id, statement, status, agreed_by, sources, importance)
-      VALUES ($1, $2, $3, $4, $5::text[], $6::jsonb, $7)
+      INSERT INTO app.world_decision (organization_id, environment_id, statement, status, agreed_by, sources, importance, established_at, first_at)
+      SELECT $1, $2, $3, $4, $5::text[], $6::jsonb, $7, stamp.at, stamp.at FROM (SELECT clock_timestamp() AS at) AS stamp
     `, [this.context.organizationId, environmentId, decision.statement, decision.status,
       decision.agreedBy, JSON.stringify(decision.sources), decision.importance ?? 3]);
     return made;
@@ -542,7 +542,7 @@ export class PgChannelRepository implements ChannelRepository {
     this.#assertScope(environmentId);
     await this.#lockDecisions(environmentId);
     const superseded = await this.client.query<Row>(`
-      UPDATE app.world_decision SET retired_at = now(), retired_reason = 'Superseded by a newer decision.'
+      UPDATE app.world_decision SET retired_at = clock_timestamp(), retired_reason = 'Superseded by a newer decision.'
       WHERE organization_id = $1 AND environment_id = $2 AND id = $3 AND retired_at IS NULL
       RETURNING changes, first_at::text AS first_at
     `, [this.context.organizationId, environmentId, supersededId]);
@@ -572,7 +572,7 @@ export class PgChannelRepository implements ChannelRepository {
     const made = active.rows.slice(0, room).map((row) => String(row.id));
     if (made.length > 0) {
       await this.client.query(`
-        UPDATE app.world_decision SET retired_at = now(), retired_reason = 'Made room for a newer decision.'
+        UPDATE app.world_decision SET retired_at = clock_timestamp(), retired_reason = 'Made room for a newer decision.'
         WHERE organization_id = $1 AND environment_id = $2 AND id = ANY($3::uuid[]) AND retired_at IS NULL
       `, [this.context.organizationId, environmentId, made]);
     }
@@ -582,7 +582,7 @@ export class PgChannelRepository implements ChannelRepository {
   async retireWorldDecision(environmentId: string, decisionId: string, reason: string): Promise<boolean> {
     this.#assertScope(environmentId);
     const result = await this.client.query(`
-      UPDATE app.world_decision SET retired_at = now(), retired_reason = $4
+      UPDATE app.world_decision SET retired_at = clock_timestamp(), retired_reason = $4
       WHERE organization_id = $1 AND environment_id = $2 AND id = $3 AND retired_at IS NULL
     `, [this.context.organizationId, environmentId, decisionId, reason.slice(0, 300)]);
     return result.rowCount === 1;
