@@ -83,6 +83,9 @@ describeDatabase("the real path, from a board's HTTP report to its Mate in the C
       "SELECT id, continuity, version FROM app.mate WHERE environment_id = $1", [seed.environment])).rows);
     await pool.query("INSERT INTO app.environment (id, organization_id, name) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
       [otherWorld, seed.organization, `${NAME} other world`]);
+    // Choose when the Channel is public, Requirement 1.3: the seed World existed before the setting and starts private.
+    // The World view below is the visitor's, so it is public from its creation while these tests run.
+    await pool.query("UPDATE app.environment SET channel_public_from = created_at WHERE id = $1", [seed.environment]);
 
     controllers = new ControllerService(pool, runner);
     // A board on a robot, set up as an owner does it: one device of a board with the robot as its part, and a Mate
@@ -101,6 +104,7 @@ describeDatabase("the real path, from a board's HTTP report to its Mate in the C
   });
 
   afterAll(async () => {
+    await pool.query("UPDATE app.environment SET channel_public_from = NULL WHERE id = $1", [seed.environment]);
     await cleanup();
     for (const mate of savedMates) {
       await pool.query("UPDATE app.mate SET continuity = $2::jsonb, version = $3 WHERE id = $1",

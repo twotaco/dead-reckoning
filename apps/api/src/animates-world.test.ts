@@ -11,7 +11,9 @@ const ENV = "f6f357b8-490c-437a-83ea-f0fb88a421de";
 const VIEWER = "b1e5c0de-7a11-4c3e-9f00-5e0a1d2c3b4a";
 
 const snapshot: WorkspaceSnapshot = {
-  environment: { id: ENV, slug: "second-workspace", name: "Second workspace", description: "A garage with a 3D printer.", experience: "dead_reckoning", timeZone: "Asia/Tokyo", theme: null, themePrompt: null, scenario: "", heartbeatMinutes: null, mode: "setup", hours: null },
+  environment: { id: ENV, slug: "second-workspace", name: "Second workspace", description: "A garage with a 3D printer.", experience: "dead_reckoning", timeZone: "Asia/Tokyo", theme: null, themePrompt: null, scenario: "", heartbeatMinutes: null, mode: "setup", hours: null,
+    // Choose when the Channel is public, Requirement 1.3: a World made before it starts private; this one is public from its creation.
+    createdAt: "2026-11-01T00:00:00.000Z", channelPublicFrom: "2026-11-01T00:00:00.000Z" },
   mates: [
     { id: "m1", name: "Moulder", identitySummary: "Suspicious explorer.", traits: ["imaginative"], bodyProviderId: "p-cam" },
     { id: "m2", name: "Scullery", identitySummary: "Forensic skeptic.", traits: ["skeptical"], bodyProviderId: null },

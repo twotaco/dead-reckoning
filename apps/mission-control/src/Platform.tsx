@@ -212,6 +212,11 @@ export type WorldView = Readonly<{
       /** Searches a Mate ran with this device, newest first; null or absent with no Mate, and for the public. */
       bodySearch?: readonly BodySearchView[] | null;
     }>[];
+    /**
+     * Whether this reader sees the Channel: always for a member; for a visitor, while the owner has made it public
+     * (Choose when the Channel is public). Absent from an older server.
+     */
+    channelPublic?: boolean;
     /** The World's Channel: its newest lines, oldest first. */
     channel: readonly ChannelEntry[];
     /** The World's members with their names and portraits; absent from an older server. */

@@ -8,6 +8,7 @@ import {
   EpisodeConflictError,
   ObservationIngestError,
   InvestigationCheckpointError,
+  validChannelPublicFrom,
   WorldSetupError,
   type ObservationIngestResult,
   type VerifiedPrincipalContext,
@@ -238,14 +239,15 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
     return sendImage(reply, image, "public, max-age=31536000, immutable");
   });
 
-  // A still a Mate showed in the public world's Channel. Public while the MVP is tested; see task 17.12.
+  // A still a public line of the public world's Channel shows (Choose when the Channel is public, Requirement 3.6).
   api.get<{ Params: { file: string } }>("/api/world/stills/:file", async (request, reply) => {
     const image = options.world?.still !== undefined
       ? await options.world.still(request.params.file.replace(/\.jpg$/u, "")).catch(() => null)
       : null;
     if (image === null) return reply.code(404).send({ status: "error", message: "Not found." });
-    // A still never changes under its id.
-    return sendImage(reply, image, "public, max-age=31536000, immutable");
+    // Kept only briefly, so a still stops being served soon after the owner makes the Channel private or moves its time
+    // later (Choose when the Channel is public).
+    return sendImage(reply, image, "public, max-age=300");
   });
 
   api.get("/api/config", async () => ({
@@ -586,14 +588,20 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
   api.get<{ Params: WorldParams }>("/api/worlds/:environmentId", (request, reply) =>
     send(reply, () => users.getWorld(bearerToken(request), request.params.environmentId)));
 
-  api.patch<{ Params: WorldParams; Body: { name?: unknown; description?: unknown; timeZone?: unknown } }>(
+  api.patch<{ Params: WorldParams; Body: { name?: unknown; description?: unknown; timeZone?: unknown; channelPublicFrom?: unknown } }>(
     "/api/worlds/:environmentId",
-    (request, reply) => send(reply, () => users.setup(bearerToken(request), request.params.environmentId, (setup) =>
-      setup.updateWorld(request.params.environmentId, {
+    (request, reply) => send(reply, () => users.setup(bearerToken(request), request.params.environmentId, async (setup) => {
+      // Choose when the Channel is public: absent leaves it as it is, null makes it private, and a time is checked before
+      // anything is saved (Requirement 2.5). Only the owner gets here (Requirement 2.4).
+      const publicFrom = request.body?.channelPublicFrom;
+      const from = publicFrom === undefined || publicFrom === null ? publicFrom : validChannelPublicFrom(publicFrom);
+      await setup.updateWorld(request.params.environmentId, {
         name: stringField(request.body?.name),
         description: stringField(request.body?.description),
         timeZone: stringField(request.body?.timeZone),
-      }))),
+      });
+      if (from !== undefined) await setup.setChannelPublicFrom(request.params.environmentId, from);
+    })),
   );
 
   api.post<{ Params: WorldParams; Body: Record<string, unknown> }>(

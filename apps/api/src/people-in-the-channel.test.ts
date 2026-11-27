@@ -51,7 +51,9 @@ function snapshot(channel: ChannelMessageRecord[], people: readonly MemberProfil
   return {
     environment: { id: WORLD, slug: "porch", name: "Porch", description: null, experience: null, timeZone: "Europe/Lisbon",
       theme: pictures.backdrop == null ? null : skinWith(pictures.backdrop), themePrompt: null,
-      scenario: "", heartbeatMinutes: null, moveBudget: 10, spendAlarm: null, mode: "live", hours: null },
+      scenario: "", heartbeatMinutes: null, moveBudget: 10, spendAlarm: null, mode: "live", hours: null,
+      // Replaced by Choose when the Channel is public, Requirement 3: the World is public from its creation, before line 1.
+      createdAt: "2026-11-21T09:00:00.000Z", channelPublicFrom: "2026-11-21T09:00:00.000Z" },
     channel,
     people,
     mates: [{ id: "mate-a", name: "Pip", identitySummary: "", traits: [], talkativeness: 1, bodyProviderId: null,
@@ -530,7 +532,11 @@ describe("People in the Channel: the public World", () => {
     const portrait = "5f000000-0000-4000-8000-000000000002";
     const runner: TenantTransactionRunner = {
       run: async (_context, operation) => operation({
-        world: { loadWorkspace: async () => snapshot(lines.slice(-60), [{ userId: OWNER, displayName: "Sam", portraitImageId: portrait }]) },
+        world: {
+          loadWorkspace: async () => snapshot(lines.slice(-60), [{ userId: OWNER, displayName: "Sam", portraitImageId: portrait }]),
+          // Support only: the public earlier-lines read asks for the Channel's setting alone (Choose when the Channel is public).
+          readChannelSetting: async () => ({ channelPublicFrom: "2026-11-21T09:00:00.000Z", timeZone: "Europe/Lisbon" }),
+        },
         episodes: { list: async () => [] },
         channel: {
           crew: async () => [{ id: "mate-a", name: "Pip" }],

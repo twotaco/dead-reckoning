@@ -240,8 +240,12 @@ export type MateThoughtRecord = Readonly<NewMateThought & {
 export interface ChannelRepository {
   post(message: NewChannelMessage): Promise<ChannelMessageRecord>;
   recent(environmentId: string, limit?: number): Promise<readonly ChannelMessageRecord[]>;
-  /** Up to `limit` lines before a sequence, oldest first, and whether any earlier line is left. */
-  channelBefore(environmentId: string, before: number, limit?: number): Promise<ChannelPage>;
+  /**
+   * Up to `limit` lines before a sequence, oldest first, and whether any earlier line is left. With `from`, only lines at
+   * or after that time, and `more` is false once the next earlier line is before it (Choose when the Channel is public,
+   * Requirement 3.2).
+   */
+  channelBefore(environmentId: string, before: number, limit?: number, from?: string): Promise<ChannelPage>;
   /** Up to `limit` lines after a sequence, oldest first; `more` says whether newer lines remain (A quick Channel). */
   channelAfter(environmentId: string, after: number, limit?: number): Promise<ChannelPage>;
   crew(environmentId: string): Promise<readonly ChannelMate[]>;
@@ -260,6 +264,12 @@ export interface ChannelRepository {
   sharedReadings(environmentId: string): Promise<readonly ChannelObservation[]>;
   /** The private storage key of an available still, for showing a Mate its own picture. */
   stillKey(environmentId: string, mediaIds: readonly string[]): Promise<string | null>;
+  /**
+   * The private storage key of an available still that a line at or after `from` shows: one of the line's own pictures,
+   * or the picture of an action on that line, when it is a Mate's line and the action is not waiting for approval. Null for any other still (Choose when the
+   * Channel is public, Requirement 3.6).
+   */
+  publicStillKey(environmentId: string, mediaId: string, from: string): Promise<string | null>;
   /** The object key of the first available clip among the given media ids, or null. */
   clipKey(environmentId: string, mediaIds: readonly string[]): Promise<string | null>;
   /** The object key of the first available clip linked to a detection Observation via observation_id, or null. */
@@ -388,14 +398,15 @@ export class PgChannelRepository implements ChannelRepository {
     return result.rows.map(toMessage).reverse();
   }
 
-  async channelBefore(environmentId: string, before: number, limit = 60): Promise<ChannelPage> {
+  async channelBefore(environmentId: string, before: number, limit = 60, from?: string): Promise<ChannelPage> {
     this.#assertScope(environmentId);
     const size = Math.max(1, Math.min(limit, 200));
     const result = await this.client.query<Row>(`
       SELECT * FROM app.channel_message
       WHERE organization_id = $1 AND environment_id = $2 AND sequence < $3
+        AND ($5::timestamptz IS NULL OR created_at >= $5::timestamptz)
       ORDER BY sequence DESC LIMIT $4
-    `, [this.context.organizationId, environmentId, before, size + 1]);
+    `, [this.context.organizationId, environmentId, before, size + 1, from ?? null]);
     return { lines: result.rows.slice(0, size).map(toMessage).reverse(), more: result.rows.length > size };
   }
 
@@ -1016,6 +1027,31 @@ export class PgChannelRepository implements ChannelRepository {
         AND media_kind = 'still' AND mime_type = 'image/jpeg' AND status = 'available'
       ORDER BY captured_at DESC NULLS LAST LIMIT 1
     `, [this.context.organizationId, environmentId, [...mediaIds]]);
+    return result.rows[0] ? String(result.rows[0].object_key) : null;
+  }
+
+  async publicStillKey(environmentId: string, mediaId: string, from: string): Promise<string | null> {
+    this.#assertScope(environmentId);
+    if (!UUID.test(mediaId)) return null;
+    const result = await this.client.query<Row>(`
+      SELECT s.object_key FROM app.media_object AS s
+      WHERE s.organization_id = $1 AND s.environment_id = $2 AND s.id = $3::uuid
+        AND s.media_kind = 'still' AND s.mime_type = 'image/jpeg' AND s.status = 'available'
+        AND (
+          EXISTS (SELECT 1 FROM app.channel_message AS m
+            WHERE m.organization_id = $1 AND m.environment_id = $2 AND m.created_at >= $4::timestamptz
+              AND $3::uuid = ANY (m.media_ids))
+          OR EXISTS (SELECT 1 FROM app.action_record AS a
+            JOIN app.channel_message AS m ON m.id = a.channel_message_id
+            JOIN app.observation AS o ON o.id = a.result_observation_id
+            WHERE a.organization_id = $1 AND a.environment_id = $2 AND a.approval_status <> 'pending'
+              AND m.organization_id = $1 AND m.environment_id = $2 AND m.created_at >= $4::timestamptz
+              -- Only a Mate's line shows an action, as the public view gives it.
+              AND m.sender_kind = 'mate'
+              AND o.organization_id = $1 AND o.environment_id = $2 AND o.media_ids @> jsonb_build_array($5::text))
+        )
+      LIMIT 1
+    `, [this.context.organizationId, environmentId, mediaId, from, mediaId.toLowerCase()]);
     return result.rows[0] ? String(result.rows[0].object_key) : null;
   }
 
