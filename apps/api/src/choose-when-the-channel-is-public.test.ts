@@ -210,6 +210,40 @@ describe("Choose when the Channel is public: what a visitor reads", () => {
     await api.close();
   });
 
+  it("pages back without reading the whole World", async () => {
+    const lines = Array.from({ length: 70 }, (_, index) => line(index + 1, index));
+    const { api, loads } = publicWorld(lines, { from: CREATED });
+    expect((await api.inject({ method: "GET", url: "/api/world/channel?before=11" })).json().entries).toHaveLength(10);
+    expect(loads.workspace).toBe(0);
+    await api.close();
+  });
+
+  it("never gives a visitor a Mate's Searches, whose goals can repeat what members asked, public Channel or not", async () => {
+    for (const from of [null, CREATED]) {
+      const world = {
+        ...snapshot([], from),
+        mates: [{ id: "mate-a", name: "Pebble", identitySummary: "", traits: [], talkativeness: 1, bodyProviderId: "cam", portraitImageId: null }],
+        devices: [{
+          providerId: "cam", alias: "Deck cam", placement: null, status: "active", paused: false, modelId: "model-cam", partModelIds: [],
+          controller: null, heldController: null, gateway: null, found: null, bodyFacts: [],
+          bodySearches: [{ id: "s1", mateId: "mate-a", goal: "Find the mug Sam asked about", status: "ended", endedReason: "found",
+            uses: 2, startedAt: "2026-11-20T09:00:00.000Z", endedAt: "2026-11-20T09:05:00.000Z" }],
+        }],
+        registry: [{ id: "model-cam", slug: "camera", manufacturer: "Acme", model: "Cam", category: "Camera", connectionType: "local_bridge",
+          connectionDetail: null, notes: null, connections: [], origin: "curated", provenCapabilities: 0, capabilities: [] }],
+      } as unknown as WorkspaceSnapshot;
+      const repositories = {
+        world: { loadWorkspace: async () => world },
+        episodes: { list: async () => [] },
+        deviceActions: { proposals: async () => [] },
+      } as unknown as TenantRepositories;
+      const runner: TenantTransactionRunner = { run: async (_context, operation) => operation(repositories) };
+      const view = await new PgWorldService(runner, PUBLIC, WORLD).getWorld();
+      expect(view.smallWorld.devices.map((device) => device.bodySearch)).toEqual([null]);
+      expect(JSON.stringify(view)).not.toContain("Find the mug");
+    }
+  });
+
   it("follows a new setting on the next read", async () => {
     const lines = Array.from({ length: 10 }, (_, index) => line(index + 1, index));
     const setting: Setting = { from: null };

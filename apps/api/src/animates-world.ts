@@ -647,6 +647,8 @@ export class PgWorldService implements WorldService {
           voice: null,
           // And what a Mate learned about its Body, with pictures from inside the home.
           bodyKnowledge: null,
+          // And its Searches, whose goals can repeat what members asked in the Channel.
+          bodySearch: null,
         })),
         // An episode follows the setting by its day (Requirement 4.1): approved, and of the setting's date or later.
         episodes: episodes.flatMap((episode) => (episode.dayNumber === null || episode.title === null
@@ -691,8 +693,8 @@ export class PgWorldService implements WorldService {
 
   async channelBefore(before: number): Promise<ChannelPageView> {
     const result = await this.runner.run(this.viewer, async (repositories) => {
-      const snapshot = await repositories.world.loadWorkspace(this.environmentId);
-      const from = snapshot === null ? null : publicFrom(snapshot.environment);
+      const setting = await repositories.world.readChannelSetting(this.environmentId);
+      const from = setting === null ? null : publicFrom(setting);
       // A private Channel has no earlier lines for a visitor.
       if (from === null) return null;
       // Only lines at or after the time, and `more` from the same filtered read, so paging never shows older lines exist.

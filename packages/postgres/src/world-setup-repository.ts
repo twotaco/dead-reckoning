@@ -775,9 +775,15 @@ export const NOT_A_TIME = "That isn't a date and time.";
  */
 export function validChannelPublicFrom(value: unknown): string {
   const text = typeof value === "string" ? value.trim() : "";
-  const shaped = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/iu.test(text);
-  const time = shaped ? Date.parse(text) : Number.NaN;
-  if (Number.isNaN(time)) throw new WorldSetupError("invalid_input", NOT_A_TIME);
+  const parts = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|([+-])(\d{2}):(\d{2}))$/iu.exec(text);
+  const time = parts === null ? Number.NaN : Date.parse(text);
+  if (parts === null || Number.isNaN(time)) throw new WorldSetupError("invalid_input", NOT_A_TIME);
+  // A day or time that doesn't exist, such as 31 February or 24:00, would roll over to another; it is refused instead.
+  const [year, month, day, hour, minute, second, , offsetHours, offsetMinutes] = parts.slice(1).map((part) => Number(part ?? 0));
+  const wall = new Date(Date.UTC(year!, month! - 1, day!, hour!, minute!, second!));
+  const exists = wall.getUTCFullYear() === year && wall.getUTCMonth() === month! - 1 && wall.getUTCDate() === day
+    && wall.getUTCHours() === hour && wall.getUTCMinutes() === minute && wall.getUTCSeconds() === second;
+  if (!exists || offsetHours! > 23 || offsetMinutes! > 59) throw new WorldSetupError("invalid_input", NOT_A_TIME);
   return new Date(time).toISOString();
 }
 

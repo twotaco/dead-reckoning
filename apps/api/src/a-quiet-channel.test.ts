@@ -71,7 +71,11 @@ function world() {
   ];
   const asked: (readonly string[] | undefined)[] = [];
   const repositories = {
-    world: { loadWorkspace: async () => snapshot(channel.slice(-60)) },
+    world: {
+      loadWorkspace: async () => snapshot(channel.slice(-60)),
+      // Support only: the public earlier-lines read asks for the Channel's setting alone (Choose when the Channel is public).
+      readChannelSetting: async () => ({ channelPublicFrom: "2026-11-22T09:00:00.000Z", timeZone: "Europe/Lisbon" }),
+    },
     episodes: { list: async () => [] },
     deviceActions: {
       latest: async () => [],

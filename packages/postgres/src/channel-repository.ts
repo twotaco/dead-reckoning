@@ -227,7 +227,7 @@ export interface ChannelRepository {
   stillKey(environmentId: string, mediaIds: readonly string[]): Promise<string | null>;
   /**
    * The private storage key of an available still that a line at or after `from` shows: one of the line's own pictures,
-   * or the picture of an action on that line that is not waiting for approval. Null for any other still (Choose when the
+   * or the picture of an action on that line, when it is a Mate's line and the action is not waiting for approval. Null for any other still (Choose when the
    * Channel is public, Requirement 3.6).
    */
   publicStillKey(environmentId: string, mediaId: string, from: string): Promise<string | null>;
@@ -845,6 +845,8 @@ export class PgChannelRepository implements ChannelRepository {
             JOIN app.observation AS o ON o.id = a.result_observation_id
             WHERE a.organization_id = $1 AND a.environment_id = $2 AND a.approval_status <> 'pending'
               AND m.organization_id = $1 AND m.environment_id = $2 AND m.created_at >= $4::timestamptz
+              -- Only a Mate's line shows an action, as the public view gives it.
+              AND m.sender_kind = 'mate'
               AND o.organization_id = $1 AND o.environment_id = $2 AND o.media_ids @> jsonb_build_array($5::text))
         )
       LIMIT 1

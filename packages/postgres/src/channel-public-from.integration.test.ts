@@ -128,7 +128,7 @@ describeDatabase("Choose when the Channel is public: the database", () => {
     await runner.run(owner(), (repositories) => repositories.worldSetup.setChannelPublicFrom(ids.world, null));
     expect(await read()).toBeNull();
     await runner.run(owner(), (repositories) => repositories.worldSetup.setChannelPublicFrom(ids.world, "2026-11-20T09:30:00Z"));
-    for (const bad of ["yesterday", "2026-11-20", "2026-11-20T09:30", "2026-11-20T25:30:00Z", ""]) {
+    for (const bad of ["yesterday", "2026-11-20", "2026-11-20T09:30", "2026-11-20T25:30:00Z", "2026-02-31T00:00Z", "2026-11-20T24:00Z", ""]) {
       await expect(runner.run(owner(), (repositories) => repositories.worldSetup.setChannelPublicFrom(ids.world, bad))).rejects.toThrow(NOT_A_TIME);
     }
     expect(await read()).toBe("2026-11-20T09:30:00.000Z");
@@ -140,7 +140,11 @@ describeDatabase("Choose when the Channel is public: the database", () => {
   it("checks a time before it reaches the database", () => {
     expect(validChannelPublicFrom("2026-11-20T18:30+09:00")).toBe("2026-11-20T09:30:00.000Z");
     expect(validChannelPublicFrom(" 2026-11-20T09:30:00.123Z ")).toBe("2026-11-20T09:30:00.123Z");
-    for (const bad of [null, 17, "2026-11-20 09:30Z", "Fri, 20 Nov 2026 09:30:00 GMT", "2026-11-20T09:30:00"]) {
+    expect(validChannelPublicFrom("2028-02-29T23:59:59+14:00")).toBe("2028-02-29T09:59:59.000Z");
+    for (const bad of [null, 17, "2026-11-20 09:30Z", "Fri, 20 Nov 2026 09:30:00 GMT", "2026-11-20T09:30:00",
+      // Days and times that don't exist would roll over to another one.
+      "2026-02-31T00:00Z", "2026-02-29T12:00Z", "2026-04-31T12:00+09:00", "2026-13-01T00:00Z", "2026-11-20T24:00Z",
+      "2026-11-20T23:60Z", "2026-11-20T23:59:60Z", "2026-11-20T12:00+24:00"]) {
       expect(() => validChannelPublicFrom(bad)).toThrow(NOT_A_TIME);
     }
   });
@@ -170,6 +174,14 @@ describeDatabase("Choose when the Channel is public: the database", () => {
     expect(await publicStill(late, at(40))).not.toBeNull();
     expect(await publicStill(early, at(0))).not.toBeNull();
     expect(await publicStill(actionEarly, at(0))).not.toBeNull();
+  });
+
+  it("gives no action picture for an action on a line that is not a Mate's", async () => {
+    const picture = await still();
+    const cardLine = (await pool.query(`INSERT INTO app.channel_message (organization_id, environment_id, sender_kind, sender_label, body, created_at)
+      VALUES ($1, $2, 'card', 'Lamp', 'The lamp changed colour.', $3) RETURNING id`, [ids.organization, ids.world, at(45)])).rows[0].id as string;
+    await act(cardLine, "approved", picture);
+    expect(await publicStill(picture, at(0))).toBeNull();
   });
 
   it("pages back to exactly the lines at or after the time, in order, with no repeats, and says no more at the time (Property 2)", async () => {

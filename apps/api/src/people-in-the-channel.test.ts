@@ -530,7 +530,11 @@ describe("People in the Channel: the public World", () => {
     const portrait = "5f000000-0000-4000-8000-000000000002";
     const runner: TenantTransactionRunner = {
       run: async (_context, operation) => operation({
-        world: { loadWorkspace: async () => snapshot(lines.slice(-60), [{ userId: OWNER, displayName: "Sam", portraitImageId: portrait }]) },
+        world: {
+          loadWorkspace: async () => snapshot(lines.slice(-60), [{ userId: OWNER, displayName: "Sam", portraitImageId: portrait }]),
+          // Support only: the public earlier-lines read asks for the Channel's setting alone (Choose when the Channel is public).
+          readChannelSetting: async () => ({ channelPublicFrom: "2026-11-21T09:00:00.000Z", timeZone: "Europe/Lisbon" }),
+        },
         episodes: { list: async () => [] },
         channel: {
           crew: async () => [{ id: "mate-a", name: "Pip" }],
