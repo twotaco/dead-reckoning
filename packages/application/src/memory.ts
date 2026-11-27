@@ -263,8 +263,8 @@ export const DECISIONS_GIVEN_MAX = 8;
 /** How many open decisions a Mate is given at most. */
 export const OPEN_DECISIONS_GIVEN = 3;
 
-/** The most earlier states given with one decision. The same number as the repository reads. */
-export const DECISION_HISTORY_GIVEN_D = 3;
+/** The most earlier states given with one decision. The same number as the repository's DECISION_HISTORY_GIVEN, which reads that many. */
+export const DECISION_HISTORY_GIVEN = 3;
 
 /** An active World decision as the repository reads it. */
 export type StoredDecision = Readonly<{
@@ -303,7 +303,7 @@ export function givenDecisions(decisions: readonly StoredDecision[], clock: (iso
       text: decision.statement, status: decision.status, agreed_by: decision.agreedBy,
       importance: decision.importance, since, changes: decision.changes,
       first: decision.changes === 0 ? since : clock(decision.firstAt),
-      before: decision.history.slice(0, DECISION_HISTORY_GIVEN_D).map((earlier) => ({
+      before: decision.history.slice(0, DECISION_HISTORY_GIVEN).map((earlier) => ({
         text: earlier.statement, status: earlier.status,
         from: clock(earlier.establishedAt), until: clock(earlier.retiredAt ?? decision.establishedAt),
       })),

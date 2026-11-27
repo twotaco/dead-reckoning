@@ -1,7 +1,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
-import { DECISION_HISTORY_GIVEN_D, DECISIONS_GIVEN_MAX, givenDecisions, OPEN_DECISIONS_GIVEN, type StoredDecision } from "./memory.js";
+import { DECISION_HISTORY_GIVEN, DECISIONS_GIVEN_MAX, givenDecisions, OPEN_DECISIONS_GIVEN, type StoredDecision } from "./memory.js";
 
 const clock = (iso: string) => `at ${iso}`;
 const time = fc.integer({ min: 0, max: 400 }).map((day) => new Date(Date.parse("2026-11-01T00:00:00.000Z") + day * 3_600_000).toISOString());
@@ -22,7 +22,7 @@ const storedDecision = fc.record({
       establishedAt: time,
       retiredAt: fc.option(time, { nil: null }),
     }),
-    { maxLength: DECISION_HISTORY_GIVEN_D },
+    { maxLength: DECISION_HISTORY_GIVEN },
   ),
 }) satisfies fc.Arbitrary<StoredDecision>;
 // Tests find a decision again by its words, so each statement ends with its own id to stay unique.
@@ -67,7 +67,22 @@ describe("the decisions a Mate is given", () => {
     }));
   });
 
-  // Property 4: The same decisions give the same Given_Decisions, in whatever order they are read
+  // Property 4: A standing decision is never dropped to make room for an open one
+  it("never drops a standing decision for a lower-importance open one", () => {
+    fc.assert(fc.property(manyDecisions, (decisions) => {
+      const given = givenDecisions(decisions, clock);
+      const givenTexts = new Set(given.map((item) => item.text));
+      const standingLeft = decisions.filter((d) => d.status === "standing" && !givenTexts.has(d.statement));
+      const openGiven = given.filter((d) => d.status === "open");
+      for (const left of standingLeft) {
+        for (const open of openGiven) {
+          expect(left.importance).toBeLessThanOrEqual(open.importance);
+        }
+      }
+    }));
+  });
+
+  // Property 5: The same decisions give the same Given_Decisions, in whatever order they are read
   it("is the same for any order of the same decisions", () => {
     fc.assert(fc.property(manyDecisions, fc.integer(), (decisions, seed) => {
       const hash = (id: string) => [...id].reduce((h, c) => ((h * 2654435761 + c.charCodeAt(0)) | 0), seed);
@@ -76,15 +91,15 @@ describe("the decisions a Mate is given", () => {
     }));
   });
 
-  // Property 5: Each Given_Decision's history is at most History_Given earlier states, newest first as stored
+  // Property 6: Each Given_Decision's history is at most History_Given earlier states, newest first as stored
   it("gives each decision at most three earlier states, newest first as stored", () => {
     fc.assert(fc.property(manyDecisions, (decisions) => {
       for (const item of givenDecisions(decisions, clock)) {
         const decision = decisions.find((held) => held.statement === item.text)!;
         expect(item.changes).toBe(decision.changes);
-        expect(item.before.length).toBeLessThanOrEqual(DECISION_HISTORY_GIVEN_D);
+        expect(item.before.length).toBeLessThanOrEqual(DECISION_HISTORY_GIVEN);
         expect(item.before.map((earlier) => earlier.text)).toEqual(
-          decision.history.map((earlier) => earlier.statement).slice(0, DECISION_HISTORY_GIVEN_D),
+          decision.history.map((earlier) => earlier.statement).slice(0, DECISION_HISTORY_GIVEN),
         );
         expect(item.first).toBe(decision.changes === 0 ? item.since : clock(decision.firstAt));
       }
