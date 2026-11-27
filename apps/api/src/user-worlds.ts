@@ -1334,11 +1334,9 @@ export class UserWorldsService {
     environmentId: string,
     clipId: string,
   ): Promise<Readonly<{ url: string; expiresInSeconds: number; startsAfterSeconds: number | null }>> {
-    // A clip is no more public than the Channel it appears in: anyone who is not a member is refused (Requirement 4.7).
-    const membership = await this.#membership(accessToken, environmentId).catch((error: unknown) => {
-      if (error instanceof UserWorldsError && error.code === "not_found") throw new UserWorldsError("forbidden", "Only the World's members can play its clips.");
-      throw error;
-    });
+    // A clip is no more public than the Channel it appears in: anyone who is not a member is told the World isn't
+    // found, as on every member route (Requirement 4.7).
+    const membership = await this.#membership(accessToken, environmentId);
     const clip = await this.runner.run(contextFor(membership, "tenant_read"), (repositories) =>
       repositories.channel.clip(environmentId, clipId));
     if (clip === null || this.episodes.media === undefined) {

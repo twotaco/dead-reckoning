@@ -41,13 +41,13 @@ Rules for every group:
     - _Design: Components / gateways.ts; Requirements: 3.1, 3.5_
   - [x] 1.7 Add routes to `apps/api/src/app.ts`:
     - `POST /api/gateway/devices/:deviceId/clips` (content-type `video/mp4`, body limit `MAX_CLIP_BYTES = 100 * 1024 * 1024`, optional query param `observationId`) → `gateways.addClip`
-    - `GET /api/worlds/:environmentId/clips/:clipId` → returns `{ url, expiresInSeconds: 300 }` via a 300-second pre-signed S3 `GetObject` URL; 404 when the clip is not found in that environment; 403 when the caller is not an environment member.
+    - `GET /api/worlds/:environmentId/clips/:clipId` → returns `{ url, expiresInSeconds: 300 }` via a 300-second pre-signed S3 `GetObject` URL; 404 when the clip is not found in that environment; 404 ("World not found") when the caller is not an environment member, as on every member route.
     - `GET /api/world/clips/:clipId` (agent-authenticated, same logic) for the agent MCP path.
     - _Design: API section; Requirements: 3.1, 4.1, 4.2, 6.2_
   - [x] 1.8 Write API tests in `apps/api/src/camera-detections.test.ts` and `apps/api/src/camera-detections.integration.test.ts`:
     - Clip upload: a valid gateway token and assigned device returns `mediaId`; a bad token is refused; a body over 100 MiB is refused with 413; the S3 key follows `org/.../clips/...mp4`; the registered row has `media_kind = 'clip'` and `status = 'available'`.
     - Clip upload with valid `observationId`: the `media_object` row has `observation_id` set; refused when observation belongs to a different device; refused when observation is in a different environment.
-    - Clip play route: a member receives a signed URL; a non-member receives 403; a non-existent clip receives 404.
+    - Clip play route: a member receives a signed URL; a non-member receives 404 ("World not found", as on every member route); a non-existent clip receives 404.
     - `channelEntry()` returns `clipUrl: null` when no clip is in `mediaIds`; returns the URL path when one is.
     - _Requirements: 2.3, 3.1–3.5, 4.1, 4.2, 4.7, Property 2_
   - [x] 1.9 Add `ClipRecorder` class to `packages/gateway/animates_gateway.py`:
@@ -100,7 +100,7 @@ Rules for every group:
     - _Requirements: 5.1–5.4_
   - [x] 2.10 Close the gaps found while building this group:
     - The clip upload refuses another device's Observation with 403 (Requirement 2.3), and dates the clip from its detection plus the recorded delay, not from the upload (Requirement 1.9).
-    - The clip play route refuses a non-member with 403 (Requirement 4.7) and returns `startsAfterSeconds`; the Clip_Player says how long after the detection the clip starts. The unused public `clipVideo` service is removed.
+    - The clip play route tells a non-member the World isn't found (404, as every member route does; Requirement 4.7) and returns `startsAfterSeconds`; the Clip_Player says how long after the detection the clip starts. The unused public `clipVideo` service is removed.
     - `read_events_since` gets clip ids and keys from the database (migration `1762100000093_agent_reads_see_clips.sql`), because agent reads run only through definer functions (Requirement 6).
     - The Gateway starts a clip the moment a detection fires, before its still is taken and its Observation sent, and links it to the Observation once sent, waiting for it within the six hours rather than uploading a clip without it (Requirements 1.1, 2.1); only from a camera whose still check has passed (Requirement 8.2). It measures the delay from the detection to the clip's first frame, and sends how long the Observation took to reach Animates, so Animates dates the clip by its own clock (Requirement 1.9). Its `settings` command keeps `clipStreamPath` as text (Requirement 7.5); a registry entry may set a text default for a `path` setting (Requirement 7.7). `VERSION` 0.5.8.
     - _Requirements: 1.9, 2.3, 4.7, 6.1–6.3, 7.5, 7.7, 8.2_

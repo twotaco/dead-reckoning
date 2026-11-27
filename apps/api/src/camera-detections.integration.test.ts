@@ -140,7 +140,7 @@ describeDatabase("Camera detections clip API against PostgreSQL", () => {
     await runner.run(owner, (repositories) => repositories.gateways.remove(gatewayId));
   });
 
-  it("clip play route returns a signed URL for a member and 403 for a non-member", async () => {
+  it("clip play route returns a signed URL for a member, 401 without a valid session, and 404 for a missing clip", async () => {
     // Insert a clip row directly for the signed URL test.
     const clipId = randomBytes(16).toString("hex").replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/, "$1-$2-$3-$4-$5");
     const objectKey = `org/${seed.organization}/env/${seed.environment}/clips/${clipId}.mp4`;

@@ -193,12 +193,13 @@ describe("clip routes (Requirement 4)", () => {
     await api.close();
   });
 
-  it("refuses anyone who is not a member with 403, and a request without a session with 401", async () => {
+  it("tells anyone who is not a member the World isn't found (404), as every member route does, and a request without a session 401", async () => {
     const { api, clipRead } = worldApi({ member: false });
     const stranger = await api.inject({
       method: "GET", url: `/api/worlds/${ENV}/clips/${CLIP_ID}`, headers: { authorization: "Bearer stranger-token" },
     });
-    expect(stranger.statusCode).toBe(403);
+    expect(stranger.statusCode).toBe(404);
+    expect(stranger.json()).toMatchObject({ message: "World not found." });
     expect((await api.inject({ method: "GET", url: `/api/worlds/${ENV}/clips/${CLIP_ID}` })).statusCode).toBe(401);
     expect(clipRead).not.toHaveBeenCalled();
     await api.close();

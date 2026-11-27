@@ -114,7 +114,7 @@ Returns a time-limited signed URL. Available to environment members.
 - Checks `app.media_object WHERE id = clipId AND environment_id = environmentId AND media_kind = 'clip' AND status = 'available'`.
 - Generates a pre-signed S3 `GetObject` URL valid for 300 seconds (5 minutes, same as episodes).
 - Returns `{ url: string; expiresInSeconds: number }`.
-- 404 when the clip is not found in that environment; 403 when the caller is not a member.
+- 404 when the clip is not found in that environment, and 404 ("World not found") when the caller is not a member, as on every member route.
 
 The same route exists on the agent-connection side under `/api/world/clips/:clipId` (without `:environmentId`) for the authenticated-to-one-world pattern the agent MCP uses.
 
@@ -251,7 +251,7 @@ For any detection, the Observation and its still are sent before clip recording 
 - **Daily budget reached:** clip not started; detection Observation still sent with still; logged once per day (Requirement 1.8).
 - **To turn clips off:** set `clipMegabytesPerDay` to 0 with the Gateway's `settings` command on its computer. Gateway 0.5.8 and later read it again on each sync pass; an older Gateway needs a restart. Mission Control has no switch for it.
 - **Device unassigned after recording starts:** `ClipRecorder.stop()` is called by the driver's `stop()`; ongoing ffmpeg is terminated; temp file deleted (Requirement 8.4).
-- **403 on clip play route:** returned when the caller has no environment access.
+- **404 on clip play route for a non-member:** "World not found", as on every member route, when the caller has no environment access.
 - **404 on clip play route:** returned when no available clip with that id exists in that environment.
 
 ## Testing Strategy
@@ -264,7 +264,7 @@ For any detection, the Observation and its still are sent before clip recording 
 **API** (`apps/api/src/camera-detections.test.ts`, `apps/api/src/camera-detections.integration.test.ts`):
 - Clip upload: authenticated gateway returns `mediaId`; refused for bad token; refused for 413 on over-size body; correct S3 key form; `media_kind = 'clip'` and `status = 'available'` after upload.
 - Clip upload with valid `observationId`: stores `observation_id` in `app.media_object`; refuses when observation belongs to a different device.
-- Clip play: member gets a signed URL; non-member gets 403; non-existent clip gets 404.
+- Clip play: member gets a signed URL; non-member gets 404 ("World not found"); non-existent clip gets 404.
 - `channelEntry()` returns `clipUrl: null` when no clip is in `mediaIds`; returns a URL when one is.
 - `clipKeyForObservation()` returns the clip's key when one is linked via `observation_id`.
 
