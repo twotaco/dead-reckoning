@@ -1324,28 +1324,39 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           // What the worker changes of the answer counts as a Validator_Rescue of the decide call (Requirement 2.2).
           const rescued = (what: string) => noteValidatorRescue({ call: "decide", modelId: decideCalls.at(-1)?.modelId ?? "", what });
           const held = new Set(heldDecisions.map((d) => d.id));
+          // Only someone who spoke in the Exchange can have voiced agreement in it.
+          const speakers = new Map(lines.map((line) => [line.speaker.trim().toLowerCase(), line.speaker]));
           const addDecisions = decided.add.flatMap((decision) => {
             if (decision.supersedes !== "" && !held.has(decision.supersedes)) { rescued("superseded a decision the World does not hold"); return []; }
             const sources = checkDecisionSources(decision.sources, citedReadings);
             if (sources.length === 0) { rescued("a decision with no valid source dropped"); return []; }
-            return [{ statement: decision.statement, status: decision.status, agreedBy: decision.agreedBy, sources, importance: decision.importance, supersedes: decision.supersedes }];
+            const agreedBy = decision.agreedBy.filter((name) => {
+              if (speakers.has(name.trim().toLowerCase())) return true;
+              rescued("an agreed_by name that did not speak in the exchange dropped");
+              return false;
+            });
+            return [{ statement: decision.statement, status: decision.status, agreedBy, sources, importance: decision.importance, supersedes: decision.supersedes }];
           });
           const withdraw = decided.withdraw.flatMap((item) => {
             if (held.has(item.id)) return [item];
             rescued("withdrew a decision the World does not hold");
             return [];
           });
-          await runner.run(as("character_write"), async (repositories) => {
+          const refused = await runner.run(as("character_write"), async (repositories) => {
+            const gone: string[] = [];
             for (const { supersedes, ...decision } of addDecisions) {
               if (!supersedes) { await repositories.channel.addWorldDecision(job.environmentId, decision); continue; }
               // Another wrap-up may have retired the held decision since it was read: nothing changes, and it is logged.
-              if (!await repositories.channel.supersedWorldDecision(job.environmentId, supersedes, decision)) {
-                log(`the World's decision ${supersedes} was no longer held, so the new decision was not saved`);
-                rescued("superseded a decision that was no longer held");
-              }
+              if (!await repositories.channel.supersedWorldDecision(job.environmentId, supersedes, decision)) gone.push(supersedes);
             }
             for (const item of withdraw) await repositories.channel.retireWorldDecision(job.environmentId, item.id, item.reason);
+            return gone;
           });
+          // Counted only once the change is saved: a rolled-back transaction refused nothing.
+          for (const supersedes of refused) {
+            log(`the World's decision ${supersedes} was no longer held, so the new decision was not saved`);
+            rescued("superseded a decision that was no longer held");
+          }
         } catch (error) {
           log(`the World's decisions weren't updated: ${error instanceof Error ? error.message : String(error)}`);
         }

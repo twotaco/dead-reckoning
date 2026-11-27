@@ -856,6 +856,8 @@ describe("the Channel's work", () => {
     const decisionStore = (times: () => string) => {
       const active: Stored[] = [];
       const retired: string[] = [];
+      /** Every id the worker asked the store to supersede or retire. */
+      const asked: string[] = [];
       let made = 0;
       const store = {
         worldDecisions: async () => active.map((decision) => ({ ...decision })),
@@ -866,8 +868,10 @@ describe("the Channel's work", () => {
           return [];
         },
         supersedWorldDecision: async (_env: string, supersededId: string, decision: Added) => {
+          asked.push(supersededId);
           const index = active.findIndex((decision) => decision.id === supersededId);
-          if (index < 0) return false;
+          // The worker only names a decision it read; an id this World never held is the worker's mistake.
+          if (index < 0) throw new Error(`no decision ${supersededId} in this World`);
           const [old] = active.splice(index, 1);
           retired.push(old!.id);
           const when = times();
@@ -877,13 +881,14 @@ describe("the Channel's work", () => {
           return true;
         },
         retireWorldDecision: async (_env: string, id: string) => {
+          asked.push(id);
           const index = active.findIndex((decision) => decision.id === id);
-          if (index < 0) return false;
+          if (index < 0) throw new Error(`no decision ${id} in this World`);
           retired.push(active.splice(index, 1)[0]!.id);
           return true;
         },
       };
-      return { active, retired, store };
+      return { active, retired, asked, store };
     };
 
     it("gives the decide model what was said and sensed: each line's words, speaker and time, and each reading's summary", async () => {
@@ -930,7 +935,7 @@ describe("the Channel's work", () => {
     });
 
     it("changes nothing for a supersede with no valid source, or naming a decision the World does not hold, and counts a rescue for each", async () => {
-      const { active, retired, store } = decisionStore(() => "2026-11-07T03:00:00.000Z");
+      const { active, retired, asked, store } = decisionStore(() => "2026-11-07T03:00:00.000Z");
       active.push({ ...held("d1", "Leave the deck light on."), history: [] });
       const { run, model } = harness({ since: exchange, extra: { channel: store } });
       model.decide.mockResolvedValueOnce({
@@ -943,7 +948,40 @@ describe("the Channel's work", () => {
       const rescues = await wrapUp(run);
       expect(active).toEqual([expect.objectContaining({ id: "d1", statement: "Leave the deck light on." })]);
       expect(retired).toEqual([]);
+      // The worker's own check stops both before the store is asked.
+      expect(asked).toEqual([]);
       expect(rescues).toHaveLength(3);
+    });
+
+    it("keeps only the agreed_by names that spoke in the Exchange, counting one rescue for each name dropped", async () => {
+      const { run, model, addedDecisions } = harness({ since: exchange });
+      model.decide.mockResolvedValueOnce({
+        add: [{ statement: "Stay inside tonight.", status: "standing", agreedBy: ["owner", "Moulder", "Scullery", "A neighbour"], supersedes: "", importance: 4,
+          sources: [{ kind: "told_by_member", ids: ["m4"] }, { kind: "told_by_mate", ids: ["m6"] }] }],
+        withdraw: [],
+      });
+      const rescues = await wrapUp(run);
+      expect(addedDecisions).toEqual([expect.objectContaining({ statement: "Stay inside tonight.", agreedBy: ["owner", "Moulder"] })]);
+      expect(rescues).toHaveLength(2);
+    });
+
+    it("counts no refused-supersede rescue when the change was rolled back", async () => {
+      const { run, model, logged } = harness({
+        decisions: [held("d1", "Old plan.")],
+        since: exchange,
+        extra: { channel: {
+          supersedWorldDecision: async () => false,
+          retireWorldDecision: async () => { throw new Error("the database went away"); },
+        } },
+      });
+      model.decide.mockResolvedValueOnce({
+        add: [{ statement: "New plan.", status: "standing", agreedBy: ["Owner"], supersedes: "d1", importance: 3, sources: [{ kind: "told_by_member", ids: ["m4"] }] }],
+        withdraw: [{ id: "d1", reason: "Gone." }],
+      });
+      const rescues = await wrapUp(run);
+      expect(rescues).toEqual([]);
+      expect(logged.some((line) => line.includes("decisions weren't updated"))).toBe(true);
+      expect(logged.some((line) => line.includes("was no longer held"))).toBe(false);
     });
 
     it("logs and counts one rescue when the held decision was retired before the supersede was saved", async () => {
