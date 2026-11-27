@@ -6,6 +6,7 @@ import {
   type Person,
 } from "./channel-lines.js";
 import { useChannelScroll, useLoadAtTop } from "./channel-scroll.js";
+import { ClipPlayer, type ClipLink } from "./ClipPlayer.js";
 import { PublicEpisodes, type PublicEpisode } from "./Episodes.js";
 import { SocialCallback } from "./SocialAccounts.js";
 import { Home } from "./Home.js";
@@ -15,7 +16,7 @@ import { BrandMark } from "./ui/BrandMark.js";
 import { Dialog } from "./ui/Dialog.js";
 import { findModels, isFiltered, modelType, modelTypes, modelVerbs, NO_FINDER, toggleVerb, typeLabelOf, verbLabelOf, verbsPresent, type Finder } from "./registry-find.js";
 import { MyWorlds, SignIn, WorldPage } from "./MakerPages.js";
-import { signOut, useSession, type SessionState } from "./session.js";
+import { apiRequest, signOut, useSession, type SessionState } from "./session.js";
 import { skinStyle, useBackdrop, useSkinFonts, useStillState, type WorldTheme } from "./skin.js";
 
 export type CapabilityStatus = "available" | "unverified" | "unavailable" | "not_connected";
@@ -553,6 +554,8 @@ export type ChannelEntry = Readonly<{
   showedPicture: boolean;
   /** The picture it showed, when it showed one: a Mate's, or one a member showed. */
   pictureUrl?: string | null;
+  /** The members' route to play the clip it showed, or null when none; absent from an older server and for visitors. */
+  clipUrl?: string | null;
   /** Its place in the Channel, for reading the lines before it; absent from an older server. */
   sequence?: number;
   /** The member who sent it; null for anyone else, absent from an older server. */
@@ -870,7 +873,8 @@ function SpeakerLine({ entry, continued, face, timeZone, decide, onAction }: Rea
             <ChannelPicture url={entry.pictureUrl} speaker={entry.speaker} />
             <figcaption className="wt-caption">What {entry.speaker} saw</figcaption>
           </figure>
-        ) : entry.showedPicture && <p className="muted">Showed the channel a picture.</p>}
+        ) : entry.showedPicture && entry.clipUrl == null && <p className="muted">Showed the channel a picture.</p>}
+        {entry.clipUrl != null && <ClipPlayer link={() => apiRequest<ClipLink>(entry.clipUrl!)} />}
         {entry.proposal?.state === "waiting_for_approval" && <ProposalBox proposal={entry.proposal} speaker={entry.speaker} decide={decide} />}
         {chip !== null && <ActionChip action={chip} onOpen={(button) => onAction?.(entry, button)} />}
       </div>
@@ -896,6 +900,7 @@ function OwnLine({ entry, continued, face, pending, timeZone, onRetry, onDiscard
         {entry.text !== "" && <p className="channel-text">{entry.text}</p>}
         {pending?.pictureUrl ? <PendingPicture url={pending.pictureUrl} speaker={entry.speaker} />
           : entry.pictureUrl ? <MemberPicture url={entry.pictureUrl} speaker={entry.speaker} /> : null}
+        {entry.clipUrl != null && <ClipPlayer link={() => apiRequest<ClipLink>(entry.clipUrl!)} />}
       </div>
       <p className={`wt-own-meta${pending === undefined ? " is-time" : pending.state === "sending" ? " wt-sending" : ""}`}>
         {pending === undefined ? (

@@ -40,24 +40,25 @@ The `RtspOnvifDriver` already calls `_on_detection_start` when a detection fires
 4. Both the upload and any retry go through the outbox on failure, same as Observations. The temp file is kept for up to 6 hours; after that it is deleted and a warning is logged.
 5. Deletes the temp file on success.
 
-**To disable clip recording without a Gateway update:** set `clipMegabytesPerDay` to 0 in the device's protocol settings via Mission Control. The Gateway reads this setting on startup and on each assignment refresh; a value of 0 means no clips are recorded for that camera.
+**To turn clips off:** on the Gateway's computer (in person or in a remote session), run the Gateway's `settings` command and set `clipMegabytesPerDay` to 0 for the camera. The settings live in the Gateway's own settings file; Mission Control has no switch for them. From Gateway 0.5.8 the Gateway reads a camera's clip settings again on every sync pass, so the change holds within a pass; an older Gateway reads them only when it starts, so restart it after the change. A value of 0 means no clips are recorded for that camera.
 
 **ffmpeg command for clip recording:**
 ```
-ffmpeg -rtsp_transport tcp -i rtsp://USERNAME:PASSWORD@ADDRESS:STREAMPORT/CLIPSTREAMPATH
-       -t CLIP_SECONDS -c copy -movflags +faststart -y /tmp/animates-gateway/clip-DEVICE_ID-TIMESTAMP.mp4
+ffmpeg -y -rtsp_transport tcp -i rtsp://USERNAME:PASSWORD@ADDRESS:STREAMPORT/CLIPSTREAMPATH
+       -t 5×CLIP_SECONDS -fs 0.95×MAX_CLIP_BYTES -c copy -movflags +faststart CONFIG_DIR/clips/clip-DEVICE_ID-RANDOM.mp4
 ```
 
 - `-c copy`: no re-encode (Requirement 1.2).
 - `-movflags +faststart`: places the MP4 index at the front so playback starts quickly.
-- `-t CLIP_SECONDS`: stops at the target duration; the watchdog also stops it if the size limit is hit first (Requirement 1.5).
+- `-t 5×CLIP_SECONDS`: the longest a clip may run once extended (Requirement 1.4); the watchdog asks ffmpeg to finish (`q`) at the recording's end time, then terminates and at last kills it if it won't. It polls ffmpeg every second: a process that ended by itself is finished at once and never extended, and one that ended with a non-zero code is discarded.
+- `-fs`: ffmpeg stops itself at 95% of Max_Clip_Megabytes, so the finished file stays under the cap and under Animates' own 100 MiB limit (Requirements 1.5, 3.4); the Gateway logs that the clip stopped at its size limit.
 - `CLIPSTREAMPATH` comes from the `clipStreamPath` Protocol_Setting (default `stream2`), not from the main `stream_path` used for stills.
 - The URL carries the camera credentials; the same redact path that guards stills applies here (Requirement 4.3 of Home Gateway).
 - ffmpeg is already a declared dependency; no new tool check is needed (Requirement 2.7 of Home Gateway).
 
-**ffmpeg connection delay.** ffmpeg needs 1–3 seconds to connect to the RTSP stream after launch. The clip therefore does not start at the exact moment of detection. `captured_at` on `app.media_object` is set to the ffmpeg launch time (when `_finish()` runs). The detection timestamp is `app.observation.created_at`. Readers can compute the delay as `media_object.captured_at − observation.created_at`; it is typically 1–3 s. The Daily Episode and Channel should not imply the clip shows the moment of detection.
+**ffmpeg connection delay.** ffmpeg needs 1–3 seconds to connect to the RTSP stream after launch, so the clip does not start at the exact moment of detection. The Gateway starts ffmpeg the moment the detection fires, before its still and its Observation, and measures `captured_offset_seconds`: from the detection to the clip's first frame (the first second its file has anything in it). It also sends how long the Observation took to reach Animates. `captured_at` on `app.media_object` is the clip's first frame by Animates' clock: the Observation's `received_at`, less the time it took to arrive, plus the offset. The Clip_Player says how long after the detection the clip starts, so neither the Channel nor the device page implies it shows the moment of detection.
 
-**Daily bandwidth sizing (Dead Reckoning World, Nov 25 2026):** Production logs showed 146 total observation worker jobs and 128 slow still uploads (>1 s) in one day. Gateway detection observation POSTs complete in under 1 second and do not appear in the slow-request log, so the exact camera detection count is not directly observable from logs; estimated at ~40 camera ONVIF detections per day for the cottage deck camera. The Tapo C520WS sub-stream runs at approximately 512 Kbps at 640×360, yielding ~640 KB per 10-second clip. At 40 detections per day: 40 × 640 KB ≈ 25 MB, well within the 200 MB daily budget default. Setting `clipMegabytesPerDay = 0` disables clips entirely without a Gateway update.
+**Daily bandwidth sizing (Dead Reckoning World, Nov 25 2026):** Production logs showed 146 total observation worker jobs and 128 slow still uploads (>1 s) in one day. Gateway detection observation POSTs complete in under 1 second and do not appear in the slow-request log, so the exact camera detection count is not directly observable from logs; estimated at ~40 camera ONVIF detections per day for the cottage deck camera. The Tapo C520WS sub-stream runs at approximately 512 Kbps at 640×360, yielding ~640 KB per 10-second clip. At 40 detections per day: 40 × 640 KB ≈ 25 MB, well within the 200 MB daily budget default. Setting `clipMegabytesPerDay = 0` with the Gateway's `settings` command turns clips off for that camera.
 
 Pan-tilt guard: `ClipRecorder.detection()` checks the driver's `_steering_hold` flag (already set during pan-tilt moves). If the flag is set, the clip is not started (Requirement 1.7).
 
@@ -113,7 +114,7 @@ Returns a time-limited signed URL. Available to environment members.
 - Checks `app.media_object WHERE id = clipId AND environment_id = environmentId AND media_kind = 'clip' AND status = 'available'`.
 - Generates a pre-signed S3 `GetObject` URL valid for 300 seconds (5 minutes, same as episodes).
 - Returns `{ url: string; expiresInSeconds: number }`.
-- 404 when the clip is not found in that environment; 403 when the caller is not a member.
+- 404 when the clip is not found in that environment, and 404 ("World not found") when the caller is not a member, as on every member route.
 
 The same route exists on the agent-connection side under `/api/world/clips/:clipId` (without `:environmentId`) for the authenticated-to-one-world pattern the agent MCP uses.
 
@@ -210,7 +211,7 @@ A message that shows a clip also sets `showedPicture = true` for the existing "s
 
 ### `app.media_object` (new column only)
 
-Already supports `media_kind = 'clip'` and `mime_type = 'video/mp4'`. Clips are stored with `status = 'available'` and `captured_at` from the ffmpeg launch time. The new `observation_id` column (nullable uuid FK to `app.observation`) is set at clip upload time when the gateway passes `?observationId`.
+Already supports `media_kind = 'clip'` and `mime_type = 'video/mp4'`. Clips are stored with `status = 'available'`, `captured_at` at the clip's first frame by Animates' clock, and `captured_offset_seconds` from the detection to that frame. The new `observation_id` column (nullable uuid FK to `app.observation`) is set at clip upload time when the gateway passes `?observationId`.
 
 ### `app.observation.media_ids` (unchanged)
 
@@ -248,9 +249,9 @@ For any detection, the Observation and its still are sent before clip recording 
 - **Size limit hit:** clip is stopped early, uploaded as-is, logged.
 - **Pan-tilt move in progress:** clip not started; detection Observation still sent with still (Requirement 1.7).
 - **Daily budget reached:** clip not started; detection Observation still sent with still; logged once per day (Requirement 1.8).
-- **To disable clips without a Gateway update:** set `clipMegabytesPerDay` to 0 in the device's protocol settings via Mission Control. The Gateway reads this on startup and on each assignment refresh.
+- **To turn clips off:** set `clipMegabytesPerDay` to 0 with the Gateway's `settings` command on its computer. Gateway 0.5.8 and later read it again on each sync pass; an older Gateway needs a restart. Mission Control has no switch for it.
 - **Device unassigned after recording starts:** `ClipRecorder.stop()` is called by the driver's `stop()`; ongoing ffmpeg is terminated; temp file deleted (Requirement 8.4).
-- **403 on clip play route:** returned when the caller has no environment access.
+- **404 on clip play route for a non-member:** "World not found", as on every member route, when the caller has no environment access.
 - **404 on clip play route:** returned when no available clip with that id exists in that environment.
 
 ## Testing Strategy
@@ -263,7 +264,7 @@ For any detection, the Observation and its still are sent before clip recording 
 **API** (`apps/api/src/camera-detections.test.ts`, `apps/api/src/camera-detections.integration.test.ts`):
 - Clip upload: authenticated gateway returns `mediaId`; refused for bad token; refused for 413 on over-size body; correct S3 key form; `media_kind = 'clip'` and `status = 'available'` after upload.
 - Clip upload with valid `observationId`: stores `observation_id` in `app.media_object`; refuses when observation belongs to a different device.
-- Clip play: member gets a signed URL; non-member gets 403; non-existent clip gets 404.
+- Clip play: member gets a signed URL; non-member gets 404 ("World not found"); non-existent clip gets 404.
 - `channelEntry()` returns `clipUrl: null` when no clip is in `mediaIds`; returns a URL when one is.
 - `clipKeyForObservation()` returns the clip's key when one is linked via `observation_id`.
 

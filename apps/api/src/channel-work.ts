@@ -36,6 +36,7 @@ import {
   SILENT_SPEAKER_MARK,
   type MateTurn,
   isSilent,
+  type OwnClip,
   type OwnReading,
   type ThoughtInput,
   type UrgeStep,
@@ -312,7 +313,8 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             wakeReason: wake,
             body: turn.say,
             observationIds: cited,
-            mediaIds: turn.showImage && sensed !== null ? sensed.mediaIds.slice(0, 1) : [],
+            // The picture it sensed, then a clip of its own it chose to show (Camera detections with clips, Requirement 5.1).
+            mediaIds: [...(turn.showImage && sensed !== null ? sensed.mediaIds.slice(0, 1) : []), ...(turn.clip === undefined ? [] : [turn.clip])],
             // What the Mate says the picture shows, for the other Mates and the Director; people see the picture itself.
             // It is that Mate's interpretation, stored and passed on as one, never as a record of what the picture holds.
             ...(turn.showImage && turn.picture !== null ? { request: { picture: turn.picture, pictureLabel: PICTURE_LABEL, ...input.record } } : input.record === undefined ? {} : { request: input.record }),
@@ -697,9 +699,12 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         };
         const movements = new Map<string, Awaited<ReturnType<typeof movementFor>>>();
         const lastSaid = new Map<string, string | null>();
+        // Camera detections with clips: each Mate's own Body's recent clips, for its Thought and its line alike.
+        const clips = new Map<string, readonly OwnClip[]>();
         for (const mate of receivers) {
           movements.set(mate.id, await movementFor(repositories, job.environmentId, mate));
           lastSaid.set(mate.id, await repositories.channel.lastSaidBy(job.environmentId, mate.id));
+          clips.set(mate.id, await ownClips(repositories, job.environmentId, mate, base));
         }
         // A member's line: whom it names (and, for readings they were not told, where their previous line stands).
         const member = perception.from === "member" ? await repositories.channel.memberMessageContext(job.environmentId, perception.id) : null;
@@ -743,7 +748,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           && (said.mediaIds as readonly string[] | undefined ?? []).length > 0;
         const shownKey = showsPicture ? await repositories.channel.stillKey(job.environmentId, said.mediaIds) : null;
         const shownBy = shownKey === null ? null : said!.senderLabel;
-        return { ...loaded, receivers, movements, lastSaid, member, own, shownKey, shownBy };
+        return { ...loaded, receivers, movements, lastSaid, clips, member, own, shownKey, shownBy };
       });
       steps.mark("scene");
       // Someone already spoke for this Perception (a retry): no one speaks twice from one Perception.
@@ -770,6 +775,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             movement: scene.movements.get(mate.id), lastSaid: scene.lastSaid.get(mate.id) ?? null,
             spokenTo: spokenToIds.includes(mate.id),
             unreported: ownReadings(scene, mate),
+            clips: scene.clips.get(mate.id) ?? [],
           })));
           return { mate, thought, failed: false };
         } catch (error) {
@@ -843,9 +849,10 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       let turn: MateTurn;
       // The readings of its own Body it was given beyond what it just sensed: a line may cite these and nothing else.
       const unreported = ownReadings(scene, mate);
+      const clips = scene.clips.get(mate.id) ?? [];
       try {
         turn = await metered(as, job.environmentId, mate.id, () => model.speak(speakInput(scene, mate, recalled, scene.movements.get(mate.id), sensed, image, {
-          unreported, wake, thought: { urgeStep: thought.urgeStep ?? stepOf(thought.urge), urge: thought.urge, importance: thought.importance as MateThought["importance"], reason: thought.reason, text: thought.text, cites: thought.cites },
+          unreported, wake, clips, thought: { urgeStep: thought.urgeStep ?? stepOf(thought.urge), urge: thought.urge, importance: thought.importance as MateThought["importance"], reason: thought.reason, text: thought.text, cites: thought.cites },
           ...(shownImage === null || scene.shownBy === null ? {} : { shown: { by: scene.shownBy, image: shownImage } }),
           ...(heartbeat === true ? { request: perception.summary } : {}),
         })), speaking);
@@ -1203,7 +1210,10 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       // A member who may approve asks it to stop: its loop ends and its waiting sequence is declined, before it answers.
       const asking = askedIn === null ? undefined : scene.lines.find((line) => line.id === askedIn);
       if (asking !== undefined && asking.kind === "member") await stopOnRequest(job, as, mate, asking.text, askedIn!);
-      const movement = await runner.run(as("character_write"), (repositories) => movementFor(repositories, job.environmentId, mate));
+      const { movement, clips } = await runner.run(as("character_write"), async (repositories) => ({
+        movement: await movementFor(repositories, job.environmentId, mate),
+        clips: await ownClips(repositories, job.environmentId, mate, scene),
+      }));
 
       const sensed = scene.observation !== null && scene.observation.providerId === mate.body?.providerId
         ? scene.observation
@@ -1216,6 +1226,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       const speaking: ModelCallUsage[] = [];
       const turn = await metered(as, job.environmentId, mate.id, () => model.speak(speakInput(scene, mate, recalled, movement, sensed, image, {
         wake: ["trigger", "mention", "member", "heartbeat", "director"].includes(wake) ? wake : "director",
+        clips,
         ...(job.payload.request ? { request: text(job.payload.request) } : {}),
         ...(job.payload.addressedBy ? { addressedBy: text(job.payload.addressedBy) } : {}),
       })), speaking);
@@ -2034,7 +2045,7 @@ function speakInput(
   sensed: ChannelObservation | null, image: Uint8Array | null,
   more: Readonly<{
     wake: MateTurnInput["wake"]; request?: string; addressedBy?: string; thought?: MateThought; unreported?: readonly OwnReading[];
-    shown?: MateTurnInput["shown"];
+    shown?: MateTurnInput["shown"]; clips?: readonly OwnClip[];
   }>,
 ): MateTurnInput {
   return {
@@ -2058,6 +2069,7 @@ function speakInput(
     ...(more.thought === undefined ? {} : { thought: more.thought }),
     ...(more.unreported === undefined || more.unreported.length === 0 ? {} : { unreported: more.unreported }),
     ...(more.shown === undefined ? {} : { shown: more.shown }),
+    ...(more.clips === undefined || more.clips.length === 0 ? {} : { clips: more.clips }),
     ...(sensed === null ? {} : {
       sensed: {
         id: sensed.id, source: heardBy(mate, sensed) === null ? sensed.providerAlias : HEARD_SOURCE, at: scene.clock(sensed.at),
@@ -2066,6 +2078,25 @@ function speakInput(
       },
     }),
   };
+}
+
+/** How many of its own Body's clips a Mate is offered, and how old the oldest may be. */
+const OWN_CLIPS = 3;
+const OWN_CLIP_HOURS = 24;
+
+/**
+ * Camera detections with clips: the latest clips its own Body recorded, which it may show the Channel. Only their ids
+ * and what each detection reported reach the Mate, never the clip itself (Requirement 5.3).
+ */
+async function ownClips(
+  repositories: TenantRepositories, environmentId: string, mate: ChannelMate,
+  scene: Readonly<{ clock: (iso: string) => string; now: number }>,
+): Promise<readonly OwnClip[]> {
+  if (mate.body === null) return [];
+  const clips = await repositories.channel.deviceClips(environmentId, mate.body.providerId, OWN_CLIPS);
+  return clips
+    .filter((clip) => scene.now - Date.parse(clip.at) <= OWN_CLIP_HOURS * 3_600_000)
+    .map((clip) => ({ id: clip.id, of: clip.observationId, at: scene.clock(clip.at), summary: clip.summary }));
 }
 
 /** The readings only this Mate's own Body reported since the member's previous line that the member has not been told. */
@@ -2082,6 +2113,8 @@ function thoughtInput(
     movement: Awaited<ReturnType<typeof movementFor>>; lastSaid: string | null; spokenTo?: boolean; unreported?: readonly OwnReading[];
     /** Who showed the Channel the picture given as `image`, when someone did. */
     shownBy?: string;
+    /** Its own Body's recent clips, which its line may show. */
+    clips?: readonly OwnClip[];
   }>,
 ): ThoughtInput {
   const side = mateSide(scene, mate, recalled, more.movement);
@@ -2107,6 +2140,7 @@ function thoughtInput(
     lastSaid: more.lastSaid,
     ...(more.spokenTo === true ? { spokenTo: true } : {}),
     ...(more.unreported === undefined || more.unreported.length === 0 ? {} : { unreported: more.unreported }),
+    ...(more.clips === undefined || more.clips.length === 0 ? {} : { clips: more.clips }),
   };
 }
 

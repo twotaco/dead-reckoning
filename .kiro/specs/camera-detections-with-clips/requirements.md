@@ -75,7 +75,7 @@ This story builds on, and does not redefine:
 4. FROM the Channel, WHEN a message carries a clip (via its `mediaIds`), THE Clip_Player SHALL be shown inline in the message, in the same position as a picture.
 5. THE Clip_Player SHALL be an HTML `<video>` element that requests the signed URL on demand (not on page load), loads it via the same fetch-and-proxy pattern the episode player uses, and respects `prefers-reduced-motion` for its play/pause control.
 6. THE Clip_Player SHALL never autoplay; the maker or member taps or clicks to play.
-7. A MEMBER or OWNER calling the clip play route SHALL receive the signed URL. A caller without environment access SHALL receive 403.
+7. A MEMBER or OWNER calling the clip play route SHALL receive the signed URL. A caller without environment access SHALL receive 404 ("World not found"), as on every other member route, so a non-member cannot tell whether the World exists.
 
 ### Requirement 5: Share a clip in the Channel
 

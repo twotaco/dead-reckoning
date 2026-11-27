@@ -4,7 +4,8 @@ import { BoundedLimits, BoundedStatusBody, movementLimits, type MovementCapabili
 import { cardRows, type CardCapability } from "./card-rows.js";
 import { isDefaultLimits, useOf, type Use } from "./device-summary.js";
 import { returnLimits, ReturnLimits, ReturnStatusBody, type ReturnPolicyView } from "./ReturnSafety.js";
-import { formatWhen, readingAge, STATUS_LABELS, type BodySearchView, type WorldView } from "./Platform.js";
+import { ClipPlayer, type ClipLink } from "./ClipPlayer.js";
+import { ChannelPicture, formatWhen, readingAge, STATUS_LABELS, type BodySearchView, type WorldView } from "./Platform.js";
 import { apiRequest } from "./session.js";
 
 type Device = WorldView["smallWorld"]["devices"][number];
@@ -160,6 +161,17 @@ export function WhatItCanDo({ device, setUse, showAges, permission }: Readonly<{
 /** One of a device's Cards in the Channel, as the device's activity route gives it. */
 export type DeviceFeedEntry = Readonly<{ id: string; at: string; text: string }>;
 
+/** A detection that carries a clip, as the device's activity route gives it: its still, and the route to play the clip. */
+export type DeviceClipEntry = Readonly<{
+  id: string;
+  observationId: string;
+  at: string;
+  summary: string;
+  pictureUrl: string | null;
+  clipUrl: string;
+  startsAfterSeconds: number | null;
+}>;
+
 /** Where the device's feed stands: being read, read, or not read. */
 export type DeviceFeedState =
   | Readonly<{ kind: "loading" }>
@@ -193,6 +205,30 @@ export function DeviceFeed({ state, onRetry }: Readonly<{ state: DeviceFeedState
   );
 }
 
+/**
+ * Its latest detections with a clip (Camera detections with clips, Requirement 4.3): each with its still, and the clip
+ * below it, which loads only when played. Nothing shows for a device with no clips.
+ */
+export function DeviceClips({ clips }: Readonly<{ clips: readonly DeviceClipEntry[] }>) {
+  if (clips.length === 0) return null;
+  return (
+    <div className="device-clips">
+      <h4>Clips</h4>
+      <ul className="device-clip-list">
+        {clips.map((clip) => (
+          <li key={clip.id}>
+            <p>
+              <span>{clip.summary}</span> <time className="muted" dateTime={clip.at}>{formatWhen(clip.at)}</time>
+            </p>
+            {clip.pictureUrl !== null && <ChannelPicture url={clip.pictureUrl} speaker="the camera" alt={`The still of ${clip.summary}`} />}
+            <ClipPlayer link={() => apiRequest<ClipLink>(clip.clipUrl)} startsAfterSeconds={clip.startsAfterSeconds} />
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** Reads the device's Cards when its page opens, and again on Try again. */
 export function DeviceChannelFeed({ worldId, deviceId }: Readonly<{ worldId: string; deviceId: string }>) {
   const [state, setState] = useState<DeviceFeedState>({ kind: "loading" });
@@ -206,7 +242,26 @@ export function DeviceChannelFeed({ worldId, deviceId }: Readonly<{ worldId: str
     );
     return () => { active = false; };
   }, [worldId, deviceId, attempt]);
-  return <DeviceFeed state={state} onRetry={() => setAttempt((count) => count + 1)} />;
+  return (
+    <>
+      <DeviceFeed state={state} onRetry={() => setAttempt((count) => count + 1)} />
+      <DeviceClipsFeed worldId={worldId} deviceId={deviceId} />
+    </>
+  );
+}
+
+/** Reads the device's clips when its page opens. A device with none, or a read that fails, shows nothing. */
+export function DeviceClipsFeed({ worldId, deviceId }: Readonly<{ worldId: string; deviceId: string }>) {
+  const [clips, setClips] = useState<readonly DeviceClipEntry[]>([]);
+  useEffect(() => {
+    let active = true;
+    apiRequest<{ clips: readonly DeviceClipEntry[] }>(`/api/worlds/${worldId}/devices/${deviceId}/clips`).then(
+      (result) => { if (active) setClips(result.clips); },
+      () => { if (active) setClips([]); },
+    );
+    return () => { active = false; };
+  }, [worldId, deviceId]);
+  return <DeviceClips clips={clips} />;
 }
 
 const SEARCH_STATUS_LABELS: Record<string, string> = {

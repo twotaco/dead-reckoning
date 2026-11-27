@@ -311,6 +311,11 @@ export type MateTurnInput = Readonly<{
   unreported?: readonly OwnReading[];
   /** What this Mate's own device just sensed, if that is why it woke. */
   sensed?: Readonly<{ id: string; source: string; at: string; summary: string; reported?: string; image?: Uint8Array }>;
+  /**
+   * Camera detections with clips: short clips its own device recorded lately, newest first, each by its media id with
+   * the detection it belongs to (`of`). The Mate never sees one; it may show one in the Channel (`clip`).
+   */
+  clips?: readonly OwnClip[];
   /** Its own Thought about what it is answering, when it chose to speak. The line is written from it. */
   thought?: MateThought;
 }>;
@@ -372,6 +377,9 @@ export type Perception = Readonly<{
 /** A reading from a Mate's own Body, as that Mate is given it to say what it alone perceived. */
 export type OwnReading = Readonly<{ id: string; source: string; at: string; summary: string; reported?: string }>;
 
+/** A clip a Mate's own device recorded: its media id, the detection Observation it belongs to, when, and what was detected. */
+export type OwnClip = Readonly<{ id: string; of: string; at: string; summary: string }>;
+
 /** What one Mate is given to think about one Perception. */
 export type ThoughtInput = Readonly<{
   world: Readonly<{ name: string; description: string; now?: string }>;
@@ -394,6 +402,8 @@ export type ThoughtInput = Readonly<{
    * the member has not been told, oldest first. Nothing says whether the line asks for them; the Mate decides.
    */
   unreported?: readonly OwnReading[];
+  /** Camera detections with clips: its own device's recent clips, which its line may show (never their frames). */
+  clips?: readonly OwnClip[];
 }>;
 
 /** A Mate's short private reaction to one Perception, kept whether or not it speaks. */
@@ -475,6 +485,8 @@ export type MateTurn = Readonly<{
   showImage: boolean;
   /** With a shown picture: what it plainly shows to this Mate, kept for the others as its interpretation and never shown in the Channel. */
   picture: string | null;
+  /** Camera detections with clips: the media id of one of its own clips it shows the Channel with its line. Absent when none. */
+  clip?: string;
   /** Set when `say` is null: how the model ended and the start of what it returned, for the log. */
   silence?: Readonly<{ stopReason: string | null; answer: string }>;
   /** One of its own body's actions it asks to do; it runs once a person approves, or on its own in a live World. */
@@ -747,6 +759,10 @@ export function validateMateTurn(raw: unknown, input: MateTurnInput, rescued: Re
       : { action: asked, settings: proposedSettings(proposal.settings, askedAbility?.settings, rescued), ...(forItself ? { forItself: true } : {}) };
   if (value.showImage === true && say !== null && input.sensed?.image === undefined) rescued("showed a picture it had not sensed");
   const showImage = say !== null && value.showImage === true && input.sensed?.image !== undefined;
+  // A clip goes with a line, and only one of its own that it was offered.
+  const askedClip = typeof value.clip === "string" && value.clip.trim() !== "" ? value.clip.trim() : null;
+  const clip = askedClip !== null && say !== null && (input.clips ?? []).some((offered) => offered.id === askedClip) ? askedClip : null;
+  if (askedClip !== null && clip === null) rescued(say === null ? "showed a clip without saying anything" : "showed a clip it was not offered");
   const learned = learnedFacts(value.learned, learnable(input.mate), citableIds(input), input.mate.bodyKnowledge ?? [], rescued);
   const saveView = namesViews(input.mate) ? savedView(value.saveView, viewableIds(input), rescued) : rejectedView(value.saveView, rescued);
   // A Mate searches with its Body: starts a Search using a forItself-eligible action it owns.
@@ -773,6 +789,7 @@ export function validateMateTurn(raw: unknown, input: MateTurnInput, rescued: Re
     addressMateIds: say === null ? [] : addressMateIds,
     showImage,
     picture: showImage && typeof value.picture === "string" && value.picture.trim() ? value.picture.trim().slice(0, 400) : null,
+    ...(clip === null ? {} : { clip }),
     propose,
     ...(learned.length === 0 ? {} : { learned }),
     ...(saveView === null ? {} : { saveView }),
@@ -1504,6 +1521,19 @@ const SEARCH_SCHEMA_BASE = {
   },
 };
 
+const CLIP_DESCRIPTION = "The id of one of your clips (clips: short videos your own device recorded with a detection, which you cannot watch; you know only what the detection reported) to show the channel with your line, or an empty string for none. Show one only when it helps, such as when someone asks to see what happened.";
+
+/**
+ * Camera detections with clips: told only to a Mate whose own device recorded clips lately. It cannot watch them, and
+ * they are the only recordings it has; its line may show one (the turn's clip).
+ */
+export const MATE_SYSTEM_CLIPS = `Clips: clips lists short videos your own device recorded with recent detections, each by id with the detection it belongs to (of) and what that detection reported. They are the only recordings you have, and you cannot watch them: you know only what each detection reported. When you speak you may show one in the channel (clip), such as when someone asks to see what happened.`;
+
+/** A system prompt with the clips note added when this Mate was offered clips. */
+export function withClips(system: string, input: Readonly<{ clips?: readonly OwnClip[] }>): string {
+  return (input.clips ?? []).length > 0 ? `${system}\n${MATE_SYSTEM_CLIPS}` : system;
+}
+
 export function mateTurnSchema(input: MateTurnInput): object {
   const base = MATE_TURN_SCHEMA_BASE;
   const propose = base.properties.propose;
@@ -1520,12 +1550,16 @@ export function mateTurnSchema(input: MateTurnInput): object {
   const searchOffer = searchIds.length > 0
     ? { search: { ...SEARCH_SCHEMA_BASE, properties: { ...SEARCH_SCHEMA_BASE.properties, action: { ...SEARCH_SCHEMA_BASE.properties.action, enum: searchIds } } } }
     : {};
+  // Camera detections with clips: a clip is offered only when its own device recorded one lately.
+  const clipIds = (input.clips ?? []).map((clip) => clip.id);
+  const clipOffer = clipIds.length > 0 ? { clip: { type: "string", enum: ["", ...clipIds], description: CLIP_DESCRIPTION } } : {};
   return {
     ...base,
-    required: speaks ? [...base.required, "sayAloud"] : base.required,
+    required: [...base.required, ...(speaks ? ["sayAloud"] : []), ...(clipIds.length > 0 ? ["clip"] : [])],
     properties: {
       ...always,
       ...(speaks ? { sayAloud } : {}),
+      ...clipOffer,
       ...learned,
       ...viewOffer(input.mate, viewableIds(input)),
       ...searchOffer,
@@ -2124,7 +2158,7 @@ export class BedrockChannelModel implements ChannelModel {
     if (image !== undefined) content.push({ image: { format: "jpeg", source: { bytes: image } } });
     content.push({ text: THINK_CLOSING });
     // Room for up to two Body_Facts as well, when they are offered.
-    const raw = await this.#call(this.#config.mateModelId, THINK_SYSTEM, content, "mate_thought", thinkSchema(input), thoughtMayLearn(input) ? 1_000 : 600);
+    const raw = await this.#call(this.#config.mateModelId, withClips(THINK_SYSTEM, input), content, "mate_thought", thinkSchema(input), thoughtMayLearn(input) ? 1_000 : 600);
     return validateThought(raw, input, noteRescue("think", this.#config.mateModelId));
   }
 
@@ -2143,7 +2177,7 @@ export class BedrockChannelModel implements ChannelModel {
     else if (shown?.image !== undefined) content.push({ image: { format: "jpeg", source: { bytes: shown.image } } });
     content.push({ text: TURN_CLOSING });
     let ended: { stopReason: string | null; text: string } = { stopReason: null, text: "" };
-    const raw = await this.#call(this.#config.mateModelId, mateSystem(input.mate), content, "mate_turn", mateTurnSchema(input), 1_000, (answer) => { ended = answer; });
+    const raw = await this.#call(this.#config.mateModelId, withClips(mateSystem(input.mate), input), content, "mate_turn", mateTurnSchema(input), 1_000, (answer) => { ended = answer; });
     const turn = validateMateTurn(raw, input, noteRescue("mate_turn", this.#config.mateModelId));
     return isSilent(turn) ? { ...turn, silence: { stopReason: ended.stopReason, answer: loggableAnswer(ended.text) } } : turn;
   }

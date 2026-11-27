@@ -46,7 +46,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = "0.5.7"
+VERSION = "0.5.8"
 DEVICE_LOOP_SECONDS = 300
 # How often the gateway looks for a changed login between passes, so rerunning
 # `login` (say, after a camera moves to a new address) reconnects it in seconds.
@@ -277,7 +277,10 @@ def upload_still_for_device(server: str, token: str, device_id: str, jpeg: bytes
         raise _answered_with(server, error.code, f"Animates answered {error.code} to the picture.") from None
 
 
-def upload_clip_for_device(server: str, token: str, device_id: str, obs_id: str | None, mp4_path: str, captured_offset_seconds: float = 0.0) -> str:
+def upload_clip_for_device(server: str, token: str, device_id: str, obs_id: str | None, mp4_path: str, captured_offset_seconds: float = 0.0,
+                           sent_after_seconds: float | None = None) -> str:
+    """Uploads a clip. captured_offset_seconds: from the detection to the clip's first frame. sent_after_seconds: from the
+    detection to when Animates had its Observation, so Animates can date the clip by its own clock."""
     with open(mp4_path, "rb") as f:
         mp4 = f.read()
     route = f"/api/gateway/devices/{device_id}/clips"
@@ -285,6 +288,8 @@ def upload_clip_for_device(server: str, token: str, device_id: str, obs_id: str 
         route += f"?observationId={urllib.parse.quote(obs_id)}&capturedOffsetSeconds={captured_offset_seconds}"
     else:
         route += f"?capturedOffsetSeconds={captured_offset_seconds}"
+    if sent_after_seconds is not None:
+        route += f"&sentAfterSeconds={round(max(0.0, sent_after_seconds), 2)}"
     request = urllib.request.Request(server.rstrip("/") + route, data=mp4, method="POST")
     request.add_header("user-agent", f"animates-gateway/{VERSION}")
     request.add_header("content-type", "video/mp4")
@@ -696,10 +701,8 @@ class ClipRecorder:
                  address: str, username: str, password: str, stream_port: int,
                  server: str, token: str, is_steering) -> None:
         self._device_id = device_id
-        self._clip_stream_path = clip_stream_path
-        self._clip_seconds = max(10, clip_seconds)
-        self._max_clip_bytes = max_clip_megabytes * 1_048_576
-        self._budget_bytes = clip_megabytes_per_day * 1_048_576
+        self._lock = threading.Lock()
+        self.configure(clip_stream_path, clip_seconds, max_clip_megabytes, clip_megabytes_per_day)
         self._address = address
         self._username = username
         self._password = password
@@ -708,65 +711,107 @@ class ClipRecorder:
         self._token = token
         self._is_steering = is_steering
 
-        self._lock = threading.Lock()
         self._ffmpeg_proc: subprocess.Popen | None = None
         self._start_at: float = 0.0
         self._end_at: float = 0.0
         self._detection_wall_time: float = 0.0
         self._ffmpeg_wall_start: float = 0.0
         self._obs_id: str | None = None
+        # The open recording's link to its detection Observation, filled in when the Observation is sent.
+        self._linked: dict | None = None
+        self._first_frame_wall: float | None = None
         self._temp_path: str | None = None
         self._bytes_today: int = 0
         self._today: str = ""
         self._stop_event = threading.Event()
+        self._budget_logged_day = ""
 
         os.makedirs(_CLIP_TEMP_DIR, exist_ok=True)
+        self._sweep()
         threading.Thread(target=self._watchdog_loop, daemon=True).start()
 
-    def detection(self, obs_id: str | None) -> None:
-        """Called when a motion observation is confirmed (obs_id from the server).
-        Starts a clip recording, or extends the current one if already running."""
+    def configure(self, clip_stream_path: str, clip_seconds: int, max_clip_megabytes: int, clip_megabytes_per_day: int) -> None:
+        """Its clip settings, read when it starts and again on each sync pass; a recording already open keeps its own."""
+        with self._lock:
+            self._clip_stream_path = str(clip_stream_path).lstrip("/") or "stream2"
+            self._clip_seconds = min(300, max(10, int(clip_seconds)))
+            self._max_clip_bytes = min(100, max(1, int(max_clip_megabytes))) * 1_048_576
+            self._budget_bytes = min(2000, max(0, int(clip_megabytes_per_day))) * 1_048_576
+
+    def _sweep(self) -> None:
+        """Deletes this camera's clips left in the working folder by a Gateway that stopped (Requirement 1.6)."""
+        try:
+            names = os.listdir(_CLIP_TEMP_DIR)
+        except OSError:
+            return
+        for name in names:
+            if name.startswith(self._prefix()) and name.endswith(".mp4"):
+                try:
+                    os.unlink(os.path.join(_CLIP_TEMP_DIR, name))
+                except OSError:
+                    pass
+
+    def _prefix(self) -> str:
+        return f"clip-{re.sub(r'[^A-Za-z0-9-]', '', self._device_id)}-"
+
+    def _fs_bytes(self) -> int:
+        """Where ffmpeg stops: under the size cap, leaving room for the end of the file and below Animates' own limit."""
+        return max(512 * 1024, int(self._max_clip_bytes * 0.95))
+
+    def detection(self, obs_id: str | None, detected_at: float | None = None) -> dict | None:
+        """Called the moment a detection fires (detected_at, wall time), before its still is taken and its Observation
+        sent, so the clip starts as soon as it can. Starts a clip recording, or extends the current one if already
+        running. Returns the recording's link, for link() once the Observation is sent; None when no clip records."""
         if self._budget_bytes == 0:
-            return
+            return None
         if self._is_steering():
-            return
+            return None
         with self._lock:
             today = time.strftime("%Y-%m-%d")
             if today != self._today:
                 self._today = today
                 self._bytes_today = 0
             if self._bytes_today >= self._budget_bytes:
-                return
+                if self._budget_logged_day != today:
+                    self._budget_logged_day = today
+                    log(f"Clips for device {self._device_id} reached today's {self._budget_bytes // 1_048_576} MB; no more until tomorrow.")
+                return None
             now = time.monotonic()
+            if self._ffmpeg_proc is not None and self._ffmpeg_proc.poll() is not None:
+                # ffmpeg already ended by itself: that recording is finished, never extended; this detection starts a new one.
+                self._hand_over(self._take_recording())
             if self._ffmpeg_proc is None:
-                self._detection_wall_time = time.time()
+                self._detection_wall_time = detected_at if detected_at is not None else time.time()
                 self._start_recording(now, obs_id)
             else:
                 # Extend the clip, capped at 5× clip_seconds from start.
                 cap = self._start_at + 5 * self._clip_seconds
                 self._end_at = min(now + self._clip_seconds, cap)
+                if obs_id and self._linked is not None and self._linked["obs_id"] is None:
+                    self._linked["obs_id"] = obs_id
+            return self._linked if self._ffmpeg_proc is not None else None
+
+    def link(self, linked: dict | None, obs_id: str | None, sent_after_seconds: float | None = None) -> None:
+        """The detection's Observation was sent: the clip it started (or extended) belongs to it, unless an earlier one
+        of the same recording was sent first."""
+        if linked is None or not obs_id:
+            return
+        with self._lock:
+            if linked["obs_id"] is None:
+                linked["obs_id"] = obs_id
+                linked["sent_after"] = sent_after_seconds
 
     def stop(self) -> None:
-        """Shut down the recorder; called when the driver stops."""
+        """Shut down the recorder; called when the driver stops. Its open recording and any waiting upload are dropped."""
         self._stop_event.set()
         with self._lock:
             proc = self._ffmpeg_proc
             temp = self._temp_path
             self._ffmpeg_proc = None
             self._temp_path = None
+            self._linked = None
         if proc is not None:
-            try:
-                if proc.stdin:
-                    proc.stdin.write(b"q\n")
-                    proc.stdin.flush()
-                    proc.stdin.close()
-                try:
-                    proc.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    proc.terminate()
-                    proc.wait(timeout=5)
-            except OSError:
-                pass
+            _stop_ffmpeg(proc)
         if temp is not None:
             try:
                 os.unlink(temp)
@@ -775,7 +820,7 @@ class ClipRecorder:
 
     def _start_recording(self, now: float, obs_id: str | None) -> None:
         """Must be called with self._lock held."""
-        fd, path = tempfile.mkstemp(suffix=".mp4", dir=_CLIP_TEMP_DIR)
+        fd, path = tempfile.mkstemp(prefix=self._prefix(), suffix=".mp4", dir=_CLIP_TEMP_DIR)
         os.close(fd)
         rtsp_url = (f"rtsp://{urllib.parse.quote(self._username, safe='')}:"
                     f"{urllib.parse.quote(self._password, safe='')}@"
@@ -784,8 +829,8 @@ class ClipRecorder:
             proc = subprocess.Popen(
                 ["ffmpeg", "-y", "-rtsp_transport", "tcp",
                  "-i", rtsp_url, "-t", str(5 * self._clip_seconds),
-                 "-fs", str(self._max_clip_bytes),
-                 "-c", "copy", path],
+                 "-fs", str(self._fs_bytes()),
+                 "-c", "copy", "-movflags", "+faststart", path],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -798,10 +843,55 @@ class ClipRecorder:
             return
         self._ffmpeg_proc = proc
         self._ffmpeg_wall_start = time.time()
+        self._first_frame_wall = None
         self._temp_path = path
         self._obs_id = obs_id
+        self._linked = {"obs_id": obs_id, "sent_after": None}
         self._start_at = now
         self._end_at = now + self._clip_seconds
+
+    def _take_recording(self) -> dict | None:
+        """Takes the open recording out of the recorder, to be stopped and finished. Must be called with self._lock held."""
+        if self._ffmpeg_proc is None:
+            return None
+        taken = {
+            "proc": self._ffmpeg_proc, "path": self._temp_path, "obs_id": self._obs_id, "linked": self._linked,
+            "detected": self._detection_wall_time,
+            "first_frame": self._first_frame_wall if self._first_frame_wall is not None else self._ffmpeg_wall_start,
+            "early": time.monotonic() < self._end_at,
+        }
+        self._ffmpeg_proc = None
+        self._temp_path = None
+        self._obs_id = None
+        self._linked = None
+        return taken
+
+    def _hand_over(self, taken: dict | None) -> None:
+        """Stops a taken recording's ffmpeg if it still runs, then uploads it on a thread of its own, or discards it."""
+        if taken is None:
+            return
+
+        def finish() -> None:
+            code = _stop_ffmpeg(taken["proc"])
+            path = taken["path"]
+            if path is None:
+                return
+            if code != 0:
+                # A clip whose ffmpeg failed may not play: it is discarded, never uploaded.
+                log(f"Clip for device {self._device_id} discarded: ffmpeg ended with code {code}.")
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+                return
+            try:
+                size = os.path.getsize(path)
+            except OSError:
+                size = 0
+            if taken["early"] and size >= self._fs_bytes() * 0.9:
+                log(f"Clip for device {self._device_id} stopped at its size limit of {self._max_clip_bytes // 1_048_576} MB; uploading what it has.")
+            self._finish(path, taken["obs_id"], taken["detected"], taken["first_frame"], linked=taken["linked"])
+        threading.Thread(target=finish, daemon=True).start()
 
     def _watchdog_loop(self) -> None:
         while not self._stop_event.is_set():
@@ -809,41 +899,30 @@ class ClipRecorder:
             with self._lock:
                 if self._ffmpeg_proc is None:
                     continue
-                if time.monotonic() < self._end_at:
+                # Its first frame: the first tick the file has anything in it (within a second), after ffmpeg connected.
+                if self._first_frame_wall is None and self._temp_path is not None:
+                    try:
+                        if os.path.getsize(self._temp_path) > 0:
+                            self._first_frame_wall = time.time()
+                    except OSError:
+                        pass
+                # Its time is up, or ffmpeg ended by itself (the size limit, the longest clip, or a failure).
+                if time.monotonic() < self._end_at and self._ffmpeg_proc.poll() is None:
                     continue
-                proc = self._ffmpeg_proc
-                path = self._temp_path
-                obs_id = self._obs_id
-                detection_wall_time = self._detection_wall_time
-                ffmpeg_wall_start = self._ffmpeg_wall_start
-                self._ffmpeg_proc = None
-                self._temp_path = None
-                self._obs_id = None
-            # Stop ffmpeg outside the lock.
-            try:
-                if proc.stdin:
-                    proc.stdin.write(b"q\n")
-                    proc.stdin.flush()
-                    proc.stdin.close()
-                try:
-                    proc.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    proc.terminate()
-                    proc.wait(timeout=5)
-            except OSError:
-                pass
-            if path is not None:
-                threading.Thread(
-                    target=self._finish, args=(path, obs_id, detection_wall_time, ffmpeg_wall_start), daemon=True
-                ).start()
+                taken = self._take_recording()
+            self._hand_over(taken)
 
-    def _finish(self, temp_path: str, obs_id: str | None, detection_wall_time: float, ffmpeg_wall_start: float) -> None:
-        """Upload the clip, retrying for up to 6 hours, then clean up."""
+    def _finish(self, temp_path: str, obs_id: str | None, detection_wall_time: float, ffmpeg_wall_start: float,
+                linked: dict | None = None) -> None:
+        """Upload the clip, retrying for up to 6 hours, then clean up. With linked, it waits within those 6 hours for its
+        detection's Observation to be sent, so a clip is never uploaded without the Observation it belongs to. It stops
+        when the recorder stops (the device was unassigned or the Gateway is stopping), and never retries a refusal."""
         try:
             size = os.path.getsize(temp_path)
         except OSError:
             return
         if size == 0:
+            log(f"Clip for device {self._device_id} discarded: ffmpeg wrote nothing.")
             try:
                 os.unlink(temp_path)
             except OSError:
@@ -853,27 +932,70 @@ class ClipRecorder:
 
         deadline = time.monotonic() + 6 * 3600
         delay = 5
-        while time.monotonic() < deadline:
-            try:
-                upload_clip_for_device(self._server, self._token, self._device_id, obs_id, temp_path, captured_offset_seconds)
-                with self._lock:
-                    self._bytes_today += size
+        gave_up: str | None = None
+        while True:
+            with self._lock:
+                current = linked["obs_id"] if linked is not None else obs_id
+                sent_after = linked.get("sent_after") if linked is not None else None
+            if linked is None or current is not None:
+                try:
+                    upload_clip_for_device(self._server, self._token, self._device_id, current, temp_path, captured_offset_seconds,
+                                           **({} if sent_after is None else {"sent_after_seconds": sent_after}))
+                    with self._lock:
+                        self._bytes_today += size
+                    break
+                except GatewayError as error:
+                    if error.status < 500:
+                        # Refused (the device was unassigned, the token is gone, or the clip itself): trying again won't help.
+                        gave_up = f"Animates refused it with {error.status}"
+                        break
+                    reason = f"Animates answered {error.status}"
+                except (urllib.error.URLError, OSError) as error:
+                    reason = f"Animates couldn't be reached ({redact(str(error))})"
+            else:
+                reason = "its Observation hasn't been sent yet"
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                gave_up = f"6 hours passed and {reason}"
                 break
-            except (GatewayError, urllib.error.URLError, OSError) as error:
-                if isinstance(error, GatewayError) and error.status < 500 and error.status != 401:
-                    break
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    break
-                time.sleep(min(delay, remaining))
-                delay = min(delay * 2, 300)
-        else:
-            log(f"Clip upload gave up after 6 hours for device {self._device_id}; deleting temp file.")
+            # Waits as the outbox does; the recorder stopping (unassigned, or the Gateway stopping) ends the wait.
+            if self._stop_event.wait(min(delay, remaining)):
+                gave_up = f"the device's driver stopped while {reason}"
+                break
+            delay = min(delay * 2, 300)
+        if gave_up is not None:
+            log(f"Clip upload for device {self._device_id} gave up: {gave_up}. Deleting its temp file.")
 
         try:
             os.unlink(temp_path)
         except OSError:
             pass
+
+
+def _stop_ffmpeg(proc) -> int | None:
+    """Asks ffmpeg to finish its file (q), then terminates and at last kills it; its exit code, or None if it won't end."""
+    try:
+        if proc.poll() is None and proc.stdin:
+            proc.stdin.write(b"q\n")
+            proc.stdin.flush()
+    except OSError:
+        pass
+    try:
+        if proc.stdin:
+            proc.stdin.close()
+    except OSError:
+        pass
+    for step in (None, "terminate", "kill"):
+        try:
+            if step is not None:
+                getattr(proc, step)()
+            proc.wait(timeout=10 if step is None else 5)
+            return proc.returncode
+        except subprocess.TimeoutExpired:
+            continue
+        except OSError:
+            return proc.returncode
+    return None
 
 
 # --------------------------------------------------- rtsp-onvif driver ---
@@ -946,6 +1068,15 @@ class RtspOnvifDriver:
             server=server,
             token=token,
             is_steering=lambda: self._hold is not None,
+        )
+
+    def update_settings(self, settings: dict) -> None:
+        """The device's settings again, from this computer's settings file or the registry: clips follow them at once."""
+        self._clip_recorder.configure(
+            clip_stream_path=str(settings.get("clipStreamPath", "stream2")),
+            clip_seconds=int(settings.get("clipSeconds", 10)),
+            max_clip_megabytes=int(settings.get("maxClipMegabytes", 10)),
+            clip_megabytes_per_day=int(settings.get("clipMegabytesPerDay", 200)),
         )
 
     # ------------------------------------------------------------------ login helpers
@@ -1202,7 +1333,11 @@ class RtspOnvifDriver:
         if self._clock() < self._quiet_until:
             # The camera's own turn sets off its motion detection: kept in the event log (record_event), not reported.
             return
-        self._last_motion_at = time.time()
+        detected_at = time.time()
+        self._last_motion_at = detected_at
+        # The clip starts at once, before the still is taken and the Observation sent (Requirement 1.1), and only from a
+        # camera whose still check has passed (Requirement 8.2). It is linked to the Observation once that is sent.
+        linked = self._clip_recorder.detection(None, detected_at) if self._check_status.get("still", (False, ""))[0] else None
         position = self._still_details()
         jpeg, _ = self._take_still()
         summary = detection_summary(message, name)
@@ -1210,7 +1345,7 @@ class RtspOnvifDriver:
             summary += " The picture didn't come."
         details = {"detection": name, "topic": message["topic"], "source": message["source"], "data": message["data"], **position}
         self._report("motion", summary, jpeg, details,
-                     on_sent=lambda obs_id: self._clip_recorder.detection(obs_id))
+                     on_sent=lambda obs_id: self._clip_recorder.link(linked, obs_id, time.time() - detected_at))
 
     # ------------------------------------------------------------------ routine stills
 
@@ -3298,6 +3433,11 @@ def sync_drivers(config: dict, devices: list, outbox: Outbox,
         update = getattr(running.get(device_id), "update_device", None)
         if callable(update):
             update(device)
+        # And one that reads its settings as it goes (a camera's clip settings) reads them again, so a change made with
+        # the settings command, such as turning clips off, holds from this pass without a restart.
+        reread = getattr(running.get(device_id), "update_settings", None)
+        if callable(reread):
+            reread(load_settings(device_id) or device_settings(device))
 
         # Post checks for this device (one failing device never stops the others)
         try:
@@ -3620,6 +3760,14 @@ def cmd_settings(args) -> int:
             raw = input(prompt).strip()
             if not raw and cur is not None:
                 new_settings[field_name] = cur
+            elif unit == "path":
+                # A stream path (clipStreamPath) is text: any non-empty path, without spaces or the stream's own slash.
+                if raw and not any(ch.isspace() for ch in raw):
+                    new_settings[field_name] = raw.lstrip("/")
+                else:
+                    print(f"  Invalid; keeping {cur}.", flush=True)
+                    if cur is not None:
+                        new_settings[field_name] = cur
             else:
                 try:
                     value = int(raw)

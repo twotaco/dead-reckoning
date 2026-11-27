@@ -9,6 +9,7 @@ import type {
   ChannelMate,
   ChannelObservation,
   ClaimedWork,
+  DeviceClip,
   TenantRepositories,
   TenantTransactionRunner,
 } from "@dead-reckoning/postgres";
@@ -96,6 +97,8 @@ function harness(options: Readonly<{
   roombaTriggers?: Record<string, { enabled?: boolean }>;
   /** Every reading any device reported, for what a Mate perceived since a member's previous line. */
   readings?: ChannelObservation[];
+  /** Camera detections with clips: the clips each device recorded, newest first. */
+  clips?: (DeviceClip & { providerId: string })[];
   /** Whom a member's message names, and where their previous message stands. */
   memberContext?: { addresseeMateIds: string[]; previous: { sequence: number; at: string } | null };
   /** More of a repository than the defaults give, by name, for movement. */
@@ -193,6 +196,7 @@ function harness(options: Readonly<{
       memberMessageContext: async () => options.memberContext ?? { addresseeMateIds: [], previous: null },
       direction: async () => ({ name: "Cottage", description: "A cottage.", scenario: options.scenario ?? "", heartbeatMinutes: 30, timeZone: "Asia/Tokyo" }),
       stillKey: async (_env: string, mediaIds: readonly string[]) => (mediaIds.length > 0 ? "org/x/still.jpg" : null),
+      deviceClips: async (_env: string, providerId: string) => (options.clips ?? []).filter((clip) => clip.providerId === providerId),
       sharedReadings: async () => [damp],
     },
     deviceActions: {
@@ -3777,5 +3781,60 @@ describe("a Mate searches with its Body", () => {
       receiverMateIds: ["look-mate"],
       perception: { kind: "told", from: "director" },
     });
+  });
+});
+
+describe("a Mate shows one of its own clips (Camera detections with clips, Requirement 5)", () => {
+  const NOW = Date.parse("2026-11-07T03:00:00.000Z");
+  const recent = { id: "clip-1", providerId: "p-cam", observationId: "obs-motion", at: "2026-11-07T02:14:00.000Z", summary: "Motion on the east rail.", stillId: "media-1", startsAfterSeconds: 2 };
+  const old = { ...recent, id: "clip-old", observationId: "obs-old", at: "2026-11-05T02:14:00.000Z" };
+  const other = { ...recent, id: "clip-roomba", providerId: "p-roomba" };
+
+  it("is offered its own Body's clips from the last day, by id and what each detection reported, and never the clip", async () => {
+    const { run, model } = harness({ now: () => NOW, clips: [recent, old, other] });
+    model.speak.mockImplementationOnce(async () => ({ say: "02:14. East rail.", addressMateIds: [], showImage: false, picture: null, propose: null }));
+    await run("mate_turn", { mateId: "deep-focus", wake: "member", chain: 0 });
+    const input = model.speak.mock.calls[0]![0];
+    expect(input.clips).toEqual([{ id: "clip-1", of: "obs-motion", at: expect.any(String), summary: "Motion on the east rail." }]);
+  });
+
+  it("offers no clips to a Mate whose Body recorded none, or that has no Body", async () => {
+    const { run, model } = harness({ now: () => NOW, clips: [other] });
+    model.speak.mockImplementationOnce(async () => ({ say: "Nothing new.", addressMateIds: [], showImage: false, picture: null, propose: null }));
+    await run("mate_turn", { mateId: "deep-focus", wake: "member", chain: 0 });
+    expect(model.speak.mock.calls[0]![0]).not.toHaveProperty("clips");
+  });
+
+  it("posts the clip it chose with its line, after the picture it showed", async () => {
+    const { run, model, posted } = harness({ now: () => NOW, clips: [recent] });
+    model.speak.mockImplementationOnce(async () => ({
+      say: "Here it is.", addressMateIds: [], showImage: true, picture: "A dark shape on the rail.", clip: "clip-1", propose: null,
+    }));
+    await run("mate_turn", { mateId: "deep-focus", observationId: "obs-motion", wake: "trigger", chain: 0 });
+    expect(posted.at(-1)).toMatchObject({ body: "Here it is.", mediaIds: ["media-1", "clip-1"] });
+  });
+
+  it("tells each Mate's Thought about its own clips, so a request to see one can be answered, and its line may show one", async () => {
+    const { run, model, posted } = harness({ now: () => NOW, clips: [recent] });
+    // Only the Mate whose Body has the clip wants to answer, so it is the one that speaks.
+    model.think.mockImplementation(async (input) => input.clips === undefined
+      ? { urgeStep: "nothing", urge: 0, importance: 1, reason: "r", text: "t", cites: [] }
+      : { urgeStep: "new_and_matters_now", urge: 1, importance: 3, reason: "r", text: "t", cites: [] });
+    model.speak.mockImplementationOnce(async () => ({ say: "Here.", addressMateIds: [], showImage: false, picture: null, clip: "clip-1", propose: null }));
+    const asked = { id: "l2", kind: "told" as const, source: "Owner", summary: "Can I see what the deck saw?", at: "2026-11-07T02:20:00.000Z", from: "member" as const };
+    await run("perceive", { perception: asked, receiverMateIds: ["moulder", "deep-focus"], momentId: "moment-1", mateLines: 0 });
+    const offered = [{ id: "clip-1", of: "obs-motion", at: expect.any(String), summary: "Motion on the east rail." }];
+    expect(model.think.mock.calls).toHaveLength(2);
+    expect(model.think.mock.calls.filter((call) => call[0].clips !== undefined).map((call) => call[0].clips)).toEqual([offered]);
+    expect(model.speak).toHaveBeenCalledOnce();
+    expect(model.speak.mock.calls[0]![0].clips).toEqual(offered);
+    expect(posted.at(-1)).toMatchObject({ body: "Here.", mediaIds: ["clip-1"] });
+  });
+
+  it("posts a clip alone when it shows no picture", async () => {
+    const { run, model, posted } = harness({ now: () => NOW, clips: [recent] });
+    model.speak.mockImplementationOnce(async () => ({ say: "The clip.", addressMateIds: [], showImage: false, picture: null, clip: "clip-1", propose: null }));
+    await run("mate_turn", { mateId: "deep-focus", wake: "member", chain: 0 });
+    expect(posted.at(-1)).toMatchObject({ body: "The clip.", mediaIds: ["clip-1"] });
   });
 });
