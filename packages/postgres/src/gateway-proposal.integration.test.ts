@@ -119,7 +119,7 @@ describeDatabase("proposing a model reached through a Gateway", () => {
     const camera = snapshot!.registry.find((model) => model.slug === "tplink-tapo-c520ws");
     expect(camera?.connections.find((way) => way.via === "wifi")).toMatchObject({ reachedBy: ["gateway"], protocol: "rtsp-onvif" });
     const protocol = snapshot!.protocols?.find((item) => item.slug === "rtsp-onvif");
-    expect(protocol).toMatchObject({ version: 1, features: { motion: { kind: "event" } } });
+    expect(protocol).toMatchObject({ version: 2, features: { motion: { kind: "event" } } });
     expect(protocol?.connectionFields.password).toMatchObject({ secret: true });
 
     // Removing the Gateway leaves the device reached by nothing.

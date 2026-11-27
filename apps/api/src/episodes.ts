@@ -41,6 +41,7 @@ export function projectEpisode(record: EpisodeRecord): EpisodeView {
 /** Short-lived links to episode videos in the private bucket. */
 export interface EpisodeMedia {
   videoUrl(videoKey: string, download: boolean): Promise<string>;
+  signedLink(objectKey: string, seconds: number): Promise<string>;
 }
 
 /** Starts the episode render task for one world and date. */

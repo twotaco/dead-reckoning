@@ -349,16 +349,6 @@ export const TABLE_MANIFEST: readonly TableEntry[] = [
     writer: update("administrator", "tenant_admin", "status = 'inactive'"),
   },
   {
-    table: "media_object",
-    class: "world",
-    ownership: "world",
-    seed: `INSERT INTO app.media_object (id, organization_id, environment_id, object_key, media_kind, mime_type)
-      VALUES ({{id:media}}, {{org}}, {{env}}, 'world-isolation/{{W}}/still.jpg', 'still', 'image/jpeg')`,
-    key: { id: "{{id:media}}" },
-    reader: read("administrator"),
-    writer: update("world_gateway", "media_upload", "status = 'available'"),
-  },
-  {
     table: "observation",
     class: "world",
     ownership: "world",
@@ -370,6 +360,16 @@ export const TABLE_MANIFEST: readonly TableEntry[] = [
     reader: read("administrator"),
     writer: null,
     ownershipNote: appendOnly,
+  },
+  {
+    table: "media_object",
+    class: "world",
+    ownership: "world",
+    seed: `INSERT INTO app.media_object (id, organization_id, environment_id, object_key, media_kind, mime_type, observation_id)
+      VALUES ({{id:media}}, {{org}}, {{env}}, 'world-isolation/{{W}}/still.jpg', 'still', 'image/jpeg', {{id:observation}})`,
+    key: { id: "{{id:media}}" },
+    reader: read("administrator"),
+    writer: update("world_gateway", "media_upload", "status = 'available'"),
   },
   {
     // Steer gateway cameras: a camera's Saved_Views, written only by definer functions. Seeded as named by a Mate (A Mate

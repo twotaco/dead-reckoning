@@ -442,6 +442,8 @@ export type ChannelEntry = Readonly<{
   showedPicture: boolean;
   /** The picture it showed (a Mate's still or a member's picture), when it showed one. */
   pictureUrl: string | null;
+  /** The URL path for the first available clip in this entry's mediaIds, or null when none. */
+  clipUrl: string | null;
   /** An action this message proposed, and where it stands; members only. */
   proposal?: ProposalView | null;
   /**
@@ -569,6 +571,8 @@ export interface WorldService {
   getWorld(authentication: MissionControlView["authentication"]): Promise<WorldView>;
   /** A short-lived link to an approved episode of the public world. */
   episodeVideo?(episodeId: string, download: boolean): Promise<Readonly<{ url: string; expiresInSeconds: number }>>;
+  /** A short-lived signed URL for a clip in the public world. */
+  clipVideo?(clipId: string): Promise<Readonly<{ url: string; expiresInSeconds: number }>>;
   /** The public world's saved skin picture, and nothing else. */
   skinImage?(imageId: string): Promise<SkinImage | null>;
   /** A still a Mate or a member showed in the public world's Channel. */
@@ -691,6 +695,13 @@ export class PgWorldService implements WorldService {
       throw new WorkspaceUnavailableError();
     }
     return { url: await this.media.videoUrl(record.videoKey, download), expiresInSeconds: 300 };
+  }
+
+  async clipVideo(clipId: string): Promise<Readonly<{ url: string; expiresInSeconds: number }>> {
+    const objectKey = await this.runner.run(this.viewer, (repositories) =>
+      repositories.channel.clipKey(this.environmentId, [clipId]));
+    if (objectKey === null || this.media === undefined) throw new WorkspaceUnavailableError();
+    return { url: await this.media.signedLink(objectKey, 300), expiresInSeconds: 300 };
   }
 }
 
@@ -922,6 +933,7 @@ export function channelEntry(
     wake: message.wakeReason,
     showedPicture: message.mediaIds.length > 0,
     pictureUrl: message.mediaIds[0] === undefined ? null : stillPath(message.mediaIds[0]),
+    clipUrl: null,
     ...(message.senderKind === "mate" && message.request?.saidAloud === true ? { saidAloud: true as const } : {}),
   };
 }

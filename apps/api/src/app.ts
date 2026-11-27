@@ -29,7 +29,7 @@ import { channelAfterCursor, channelCursor, type WorldService } from "./animates
 import { UserWorldsError, type UserWorldsService } from "./user-worlds.js";
 import { AgentAccessError, type AgentAccessManagement } from "./agent-access.js";
 import type { AgentReviewManagement } from "./agent-review.js";
-import { ControllerError, MAX_STILL_BYTES, type ControllerService } from "./controllers.js";
+import { ControllerError, MAX_CLIP_BYTES, MAX_STILL_BYTES, type ControllerService } from "./controllers.js";
 import { MAX_RECORDING_BYTES } from "@dead-reckoning/application";
 import type { GatewayService } from "./gateways.js";
 import { episodeDate } from "./episodes.js";
@@ -226,6 +226,7 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
       }
     },
   );
+
 
   api.get<{ Params: { file: string } }>("/api/world/skin/:file", async (request, reply) => {
     const imageId = request.params.file.replace(/\.jpg$/u, "");
@@ -518,6 +519,13 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
     "/api/worlds/:environmentId/episodes/:episodeId/video",
     (request, reply) => send(reply, () => users.episodeVideo(
       bearerToken(request), request.params.environmentId, request.params.episodeId, request.query.download === "1",
+    )),
+  );
+
+  api.get<{ Params: WorldParams & { clipId: string } }>(
+    "/api/worlds/:environmentId/clips/:clipId",
+    (request, reply) => send(reply, () => users.clipVideo(
+      bearerToken(request), request.params.environmentId, request.params.clipId,
     )),
   );
 
@@ -1132,6 +1140,16 @@ function registerGatewayRoutes(api: FastifyInstance, options: CreateApiOptions):
     stills.post<DeviceParams & { Body: Buffer }>("/api/gateway/devices/:deviceId/stills", { bodyLimit: MAX_STILL_BYTES }, (request, reply) =>
       send(reply, async () => ({ mediaId: await gateways.addStill(bearerToken(request), request.params.deviceId,
         Buffer.isBuffer(request.body) ? new Uint8Array(request.body) : new Uint8Array()) })));
+  });
+  api.register(async (clips) => {
+    clips.addContentTypeParser("video/mp4", { parseAs: "buffer", bodyLimit: MAX_CLIP_BYTES },
+      (_request, body, done) => { done(null, body); });
+    clips.post<DeviceParams & { Body: Buffer; Querystring: { observationId?: string; capturedOffsetSeconds?: string } }>(
+      "/api/gateway/devices/:deviceId/clips", { bodyLimit: MAX_CLIP_BYTES }, (request, reply) =>
+        send(reply, async () => ({ mediaId: await gateways.addClip(bearerToken(request), request.params.deviceId,
+          typeof request.query.observationId === "string" ? request.query.observationId : undefined,
+          typeof request.query.capturedOffsetSeconds === "string" ? parseFloat(request.query.capturedOffsetSeconds) : undefined,
+          Buffer.isBuffer(request.body) ? new Uint8Array(request.body) : new Uint8Array()) })));
   });
 }
 
