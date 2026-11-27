@@ -484,7 +484,7 @@ export const TABLE_MANIFEST: readonly TableEntry[] = [
       VALUES ({{id:mate_thought}}, {{org}}, {{env}}, {{id:mate}}, {{id:observation}}, 'sensed', {{id:observation}},
         0.5, 0.5, 3, 'Something moved', 'I wonder what moved', false)`,
     key: { id: "{{id:mate_thought}}" },
-    reader: read("background_agent", "character_write"),
+    reader: read("administrator"),
     writer: update("background_agent", "character_write", "spoke = true, channel_message_id = {{id:channel_message}}"),
   },
   {

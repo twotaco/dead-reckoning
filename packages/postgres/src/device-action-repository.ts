@@ -241,6 +241,8 @@ export interface DeviceActionRepository {
   /** What the worker needs to report how an action went, or null when there is no such action. */
   outcomeOf(environmentId: string, actionId: string): Promise<ActionOutcomeInput | null>;
   latest(environmentId: string): Promise<readonly DeviceActionSummary[]>;
+  /** A Mate's most recent actions (mate-initiated only), newest first, up to `limit`. */
+  recentActionsForMate(environmentId: string, mateId: string, limit: number): Promise<readonly DeviceActionSummary[]>;
   /** A Mate searches with its Body: starts a Search and returns its id. */
   startBodySearch(environmentId: string, mateId: string, capability: string, goal: string, first: readonly Readonly<Record<string, unknown>>[], askedIn?: string | null): Promise<string>;
   /** The running Search for this Mate and provider's capability, or null when none is running. */
@@ -807,6 +809,21 @@ export class PgDeviceActionRepository implements DeviceActionRepository {
       ${DEFINITION_JOIN}
       ORDER BY a.provider_id
     `, [this.context.organizationId, environmentId]);
+    return result.rows.map(summary);
+  }
+
+  async recentActionsForMate(environmentId: string, mateId: string, limit: number): Promise<readonly DeviceActionSummary[]> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(`
+      SELECT ${SUMMARY_COLUMNS}
+      FROM app.action_record AS a
+      JOIN app.provider_capability AS c ON c.id = a.capability_id
+      ${DEFINITION_JOIN}
+      WHERE a.organization_id = $1 AND a.environment_id = $2 AND a.mate_id = $3
+        AND a.requested_by = 'mate'
+      ORDER BY a.created_at DESC, a.id DESC
+      LIMIT $4
+    `, [this.context.organizationId, environmentId, mateId, limit]);
     return result.rows.map(summary);
   }
 
