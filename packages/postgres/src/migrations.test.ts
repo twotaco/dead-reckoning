@@ -104,6 +104,7 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       { table_schema: "app", table_name: "social_account" },
       { table_schema: "app", table_name: "social_connect_state" },
       { table_schema: "app", table_name: "turn_input_record" },
+      { table_schema: "app", table_name: "world_decision" },
       { table_schema: "app", table_name: "world_event_sequence" },
       { table_schema: "app", table_name: "world_fact" },
       { table_schema: "app", table_name: "world_summary" },
@@ -480,8 +481,8 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       ORDER BY relation.relname
     `);
 
-    // 52 since A Mate searches with its Body (migration 82) added body_search.
-    expect(tables.rows).toHaveLength(52);
+    // 53 since A World keeps its decisions (migration 87) added world_decision.
+    expect(tables.rows).toHaveLength(53);
     for (const table of tables.rows) {
       expect(table, table.table_name).toMatchObject({
         row_security: true,

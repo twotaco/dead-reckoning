@@ -484,7 +484,7 @@ export const TABLE_MANIFEST: readonly TableEntry[] = [
       VALUES ({{id:mate_thought}}, {{org}}, {{env}}, {{id:mate}}, {{id:observation}}, 'sensed', {{id:observation}},
         0.5, 0.5, 3, 'Something moved', 'I wonder what moved', false)`,
     key: { id: "{{id:mate_thought}}" },
-    reader: read("background_agent", "character_write"),
+    reader: read("administrator"),
     writer: update("background_agent", "character_write", "spoke = true, channel_message_id = {{id:channel_message}}"),
   },
   {
@@ -620,6 +620,18 @@ export const TABLE_MANIFEST: readonly TableEntry[] = [
         ({{id:world_fact}}, {{org}}, {{env}}, 'The door in {{W}} is red', '["seed"]', {{id:world_fact_before}})`,
     // Replaces an earlier fact of its own World, so the replaces key can be probed.
     key: { id: "{{id:world_fact}}" },
+    reader: read("administrator"),
+    writer: update("background_agent", "character_write", "retired_at = now(), retired_reason = 'changed'"),
+  },
+  {
+    table: "world_decision",
+    class: "world",
+    ownership: "world",
+    seed: `INSERT INTO app.world_decision (id, organization_id, environment_id, statement, status, sources, supersedes)
+      VALUES ({{id:world_decision_before}}, {{org}}, {{env}}, 'Is something outside?', 'open', '["seed"]', NULL),
+        ({{id:world_decision}}, {{org}}, {{env}}, 'Something is outside.', 'standing', '["seed"]', {{id:world_decision_before}})`,
+    // Supersedes an earlier decision of its own World, so the supersedes key can be probed.
+    key: { id: "{{id:world_decision}}" },
     reader: read("administrator"),
     writer: update("background_agent", "character_write", "retired_at = now(), retired_reason = 'changed'"),
   },
