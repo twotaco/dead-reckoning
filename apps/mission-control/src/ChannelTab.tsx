@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 import { mergeLines, newestSequence, storedCopy } from "./channel-lines.js";
 import { Composer, NameFirst, type Outgoing } from "./Composer.js";
 import type { MemberWorldView } from "./MakerPages.js";
+import { MateMindPanel } from "./MateMindPanel.js";
 import { OwnEntry } from "./People.js";
 import { Channel, CrewList, EarlierTurns, type ChannelPage, type PendingLine, type WorldView } from "./Platform.js";
 import { ApiError, apiRequest, apiUpload } from "./session.js";
@@ -134,9 +135,11 @@ export function ChannelTab({ view, member, environmentId, change, setView, portr
   const [thinking, setThinking] = useState(false);
   const [portraitOpen, setPortraitOpen] = useState(false);
   const [earlierOpen, setEarlierOpen] = useState(false);
+  const [selectedMateId, setSelectedMateId] = useState<string | null>(null);
   const owner = member?.world.canEdit === true;
   const [activityOn, setActivityOn] = useState(() => readDeviceActivity(environmentId));
   useEffect(() => { setActivityOn(readDeviceActivity(environmentId)); }, [environmentId]);
+  useEffect(() => { setSelectedMateId(null); }, [environmentId]);
   const switchActivity = (on: boolean) => {
     setActivityOn(on);
     writeDeviceActivity(environmentId, on);
@@ -343,13 +346,35 @@ export function ChannelTab({ view, member, environmentId, change, setView, portr
         />
       </div>
       <aside className="wt-crew" aria-label="About this World">
-        <CrewList world={view} portraits={portraits} ownUserId={me?.userId}
-          ownEntry={me === undefined ? undefined : <OwnEntry me={me} onPortrait={() => setPortraitOpen(true)} onRename={rename} />}
-          deviceLink={owner ? (mate) => (mate.bodyDeviceId === null ? undefined : `/worlds/${view.worldSlug}/devices/${mate.bodyDeviceId}`) : undefined} />
-        <div className="wt-earlier">
-          <button type="button" className="btn-quiet" onClick={() => setEarlierOpen(true)}>Earlier turns</button>
-          {owner && <DeviceActivitySwitch on={activityOn} onChange={switchActivity} />}
-        </div>
+        {selectedMateId !== null
+          ? (() => {
+              const selectedMate = view.smallWorld.mates.find((m) => m.id === selectedMateId);
+              const device = selectedMate?.bodyDeviceId === null || selectedMate?.bodyDeviceId === undefined
+                ? undefined
+                : view.smallWorld.devices.find((d) => d.id === selectedMate.bodyDeviceId);
+              const deviceHref = owner && device !== undefined ? `/worlds/${view.worldSlug}/devices/${device.id}` : undefined;
+              return (
+                <MateMindPanel
+                  key={environmentId + selectedMateId}
+                  worldId={environmentId}
+                  mateId={selectedMateId}
+                  mateName={selectedMate?.name ?? "Mate"}
+                  deviceHref={deviceHref}
+                  timeZone={view.timeZone ?? member?.world.timeZone ?? undefined}
+                  onClose={() => setSelectedMateId(null)}
+                />
+              );
+            })()
+          : <>
+              <CrewList world={view} portraits={portraits} ownUserId={me?.userId}
+                ownEntry={me === undefined ? undefined : <OwnEntry me={me} onPortrait={() => setPortraitOpen(true)} onRename={rename} />}
+                onSelect={member !== undefined ? (id) => setSelectedMateId(id) : undefined} />
+              <div className="wt-earlier">
+                <button type="button" className="btn-quiet" onClick={() => setEarlierOpen(true)}>Earlier turns</button>
+                {owner && <DeviceActivitySwitch on={activityOn} onChange={switchActivity} />}
+              </div>
+            </>
+        }
       </aside>
       <Dialog title="Earlier turns" open={earlierOpen} onClose={() => setEarlierOpen(false)} keepContent>
         <EarlierTurns world={view} />

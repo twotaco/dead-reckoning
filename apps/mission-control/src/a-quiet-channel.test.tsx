@@ -241,20 +241,23 @@ describe("the Owner's Device activity switch (Requirement 3)", () => {
   });
 });
 
-describe("the crew list's Mates (Requirement 5)", () => {
-  it("links each Mate to its device, or to Mates & devices without one, for the Owner only", () => {
-    const owner = renderTab(memberView("administrator"), memberView("administrator"));
-    expect(owner).toContain('<a class="wt-crew-link" href="/worlds/test-world/devices/d1"><strong>Pebble</strong></a>');
-    expect(owner).toContain('<a class="wt-crew-link" href="#crew"><strong>Tumble</strong></a>');
-    for (const role of ["operator", "observer"] as const) {
+describe("the crew list's Mates (Requirement 5, replaced by Character continuity views)", () => {
+  it("shows a Mind panel button for each Mate for every signed-in member; no buttons for a visitor", () => {
+    // Device links moved into the MateMindPanel Body section (Character continuity views, Decision 7).
+    for (const role of ["administrator", "operator", "observer"] as const) {
       const html = renderTab(memberView(role), memberView(role));
-      expect(html).not.toContain("wt-crew-link");
+      expect(html).toContain("wt-crew-select");
       expect(html).toContain("<strong>Pebble</strong>");
+      expect(html).not.toContain("wt-crew-link");
     }
-    expect(renderTab(memberView("administrator"))).not.toContain("wt-crew-link");
+    // A visitor sees no buttons and no links.
+    const visitor = renderTab(memberView("administrator"));
+    expect(visitor).not.toContain("wt-crew-select");
+    expect(visitor).not.toContain("wt-crew-link");
+    expect(visitor).toContain("<strong>Pebble</strong>");
   });
 
-  it("stays as it is without a link for each Mate", () => {
+  it("stays as it is without a link or button for each Mate when neither deviceLink nor onSelect is given", () => {
     const html = renderToStaticMarkup(<CrewList world={memberView("administrator")} />);
     expect(html).toContain("<span><strong>Pebble</strong><small>Lamp</small></span>");
   });
