@@ -46,14 +46,18 @@ Rules that hold for every group:
     - The four API tests pass with their fixtures public from the World's creation. Three other tests read a World as a visitor and needed the same, as fixture changes under Requirement 1.3, approved by the owner: `animates-world.test.ts` "reads the workspace as a read-only observer of the configured environment", and two in `real-path.integration.test.ts` that set the seed World public for their run and put it back after.
 
 - [ ] 3. The web app and the docs
-  - [ ] 3.1 Show the Channel tab to a visitor when `channelPublic` is true, read-only.
+  - [x] 3.1 Show the Channel tab to a visitor when `channelPublic` is true, read-only.
     - _Requirements: 3.7_
-  - [ ] 3.2 Add the switch, the "Show lines from" time and the line under them to `WorldSettings`.
+    - A view from an older server that doesn't say is taken as private.
+  - [x] 3.2 Add the switch, the "Show lines from" time and the line under them to `WorldSettings`.
     - _Requirements: 2.1, 2.2, 2.3, 4.5_
-  - [ ] 3.3 Rewrite the two `Platform.test.tsx` tests as the design's table gives, and add tests for the tab and the settings form.
+    - They sit in the "About it" group of the Details form, with its one Save. The setting is sent only when the owner changed it, so saving the name never moves the time to the minute; turned on, the time starts at the World's creation, rounded down to the minute.
+  - [x] 3.3 Rewrite the two `Platform.test.tsx` tests as the design's table gives, and add tests for the tab and the settings form.
     - _Requirements: 3.7, 6.1, 6.2, 6.3_
-  - [ ] 3.4 Set the story's line in `docs/epics/world-management.md` to built, with the pull request number. Group 4 stays the owner's to tick.
+    - The shared visitor fixture carries `channelPublic: true`; nothing the two tests assert changed. The time zone tests pass on a machine in another zone.
+  - [x] 3.4 Set the story's line in `docs/epics/world-management.md` to built, with the pull request number. Group 4 stays the owner's to tick.
   - [ ] 3.5 Open the pull request for groups 1 to 3.
+    - Left for the owner to open. The epic's line says "PR pending" until then.
 
 - [ ] 4. Owner: turn it on for the live World (needs the owner)
   - [ ] 4.1 Merge, deploy and apply the migration. Check in a private window that the live World shows no Channel tab.
