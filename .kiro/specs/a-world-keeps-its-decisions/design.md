@@ -124,6 +124,7 @@ decisions (what the cast has agreed and what questions they have left open — d
   - an `add` with a non-empty `supersedes` goes to `supersedWorldDecision`; others go to `addWorldDecision`;
   - `withdraw` goes to `retireWorldDecision`.
   - If `supersedWorldDecision` returns false, the step logs it and counts one rescue.
+  - agreed_by keeps only names that spoke in the Exchange's lines, with one rescue for each name dropped. A `standing` decision needs at least two distinct participants: its remaining agreed_by names together with the speakers of its line sources, members and Mates counted alike. With fewer it is saved as `open`, with its words and sources and an empty agreed_by, and one rescue is counted (Requirement 1.11). It is then given under Open_Decisions_Given like any open decision.
   - The step has its own `try` and log, so a failure here does not affect the facts step or the rest of the wrap-up.
 
 ### Constants

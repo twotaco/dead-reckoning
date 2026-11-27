@@ -1326,6 +1326,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           const held = new Set(heldDecisions.map((d) => d.id));
           // Only someone who spoke in the Exchange can have voiced agreement in it.
           const speakers = new Map(lines.map((line) => [line.speaker.trim().toLowerCase(), line.speaker]));
+          const spokenBy = new Map(lines.map((line) => [line.id, line.speaker]));
           const addDecisions = decided.add.flatMap((decision) => {
             if (decision.supersedes !== "" && !held.has(decision.supersedes)) { rescued("superseded a decision the World does not hold"); return []; }
             const sources = checkDecisionSources(decision.sources, citedReadings);
@@ -1335,6 +1336,16 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
               rescued("an agreed_by name that did not speak in the exchange dropped");
               return false;
             });
+            // A standing decision needs two distinct participants, Mates or members alike: who agreed, and who spoke in its line sources.
+            // With fewer it is kept as an open question, with its words and sources (it is given under the open cap like any other).
+            const participants = new Set([
+              ...agreedBy.map((name) => name.trim().toLowerCase()),
+              ...sources.flatMap((source) => (source.kind === "told_by_mate" || source.kind === "told_by_member" ? [spokenBy.get(source.messageId)?.trim().toLowerCase() ?? ""] : [])).filter((name) => name !== ""),
+            ]);
+            if (decision.status === "standing" && participants.size < 2) {
+              rescued("a standing decision with fewer than two participants kept as open");
+              return [{ statement: decision.statement, status: "open" as const, agreedBy: [], sources, importance: decision.importance, supersedes: decision.supersedes }];
+            }
             return [{ statement: decision.statement, status: decision.status, agreedBy, sources, importance: decision.importance, supersedes: decision.supersedes }];
           });
           const withdraw = decided.withdraw.flatMap((item) => {
