@@ -20,6 +20,7 @@ const ids = Object.freeze({
   camera: "cd000000-0000-4000-8000-000000000001",
   otherEnv: "cd000000-0000-4000-8000-000000000002",
   otherOrg: "cd000000-0000-4000-8000-000000000003",
+  otherCamera: "cd000000-0000-4000-8000-000000000004",
 });
 const NAME = "Camera detections test";
 
@@ -31,9 +32,10 @@ const owner: VerifiedPrincipalContext = {
 async function cleanup(pool: Pool) {
   await pool.query("DELETE FROM app.media_object WHERE environment_id = $1", [seed.environment]);
   await pool.query("DELETE FROM app.observation WHERE provider_id = $1", [ids.camera]);
+  await pool.query("DELETE FROM app.observation WHERE provider_id = $1", [ids.otherCamera]);
   await pool.query("DELETE FROM app.provider_capability WHERE provider_id = $1", [ids.camera]);
-  await pool.query("DELETE FROM app.installed_device WHERE provider_id = $1", [ids.camera]);
-  await pool.query("DELETE FROM app.provider WHERE id = $1", [ids.camera]);
+  await pool.query("DELETE FROM app.installed_device WHERE provider_id IN ($1, $2)", [ids.camera, ids.otherCamera]);
+  await pool.query("DELETE FROM app.provider WHERE id IN ($1, $2)", [ids.camera, ids.otherCamera]);
   await pool.query("DELETE FROM app.environment WHERE id = $1", [ids.otherEnv]);
 }
 
@@ -63,6 +65,16 @@ describeDatabase("Camera detections with clips — database", () => {
     await pool.query(
       "INSERT INTO app.environment (id, organization_id, name) VALUES ($1, $2, $3)",
       [ids.otherEnv, seed.organization, `${NAME} other env`],
+    );
+    // A provider in the other environment, so observations there satisfy the FK.
+    await pool.query(
+      "INSERT INTO app.provider (id, organization_id, environment_id, kind, display_alias, status) VALUES ($1, $2, $3, 'installed_device', $4, 'active')",
+      [ids.otherCamera, seed.organization, ids.otherEnv, `${NAME} other camera`],
+    );
+    await pool.query(
+      `INSERT INTO app.installed_device (provider_id, organization_id, environment_id, device_model_id)
+       VALUES ($1, $2, $3, (SELECT id FROM catalog.device_model WHERE slug = 'tplink-tapo-c520ws'))`,
+      [ids.otherCamera, seed.organization, ids.otherEnv],
     );
   });
 
@@ -97,6 +109,27 @@ describeDatabase("Camera detections with clips — database", () => {
     const obsId = await insertObservation();
     const key = `org/${seed.organization}/env/${seed.environment}/clips/${randomUUID()}.mp4`;
     await expect(insertClip(key, obsId)).resolves.toMatch(/^[0-9a-f-]{36}$/u);
+  });
+
+  it("rejects a clip whose observation_id belongs to a different World", async () => {
+    const result = await pool.query<{ id: string }>(
+      `INSERT INTO app.observation (organization_id, environment_id, provider_id, provider_kind,
+         source_identity, source_time_status, observation_type, fact, idempotency_key)
+       VALUES ($1, $2, $3, 'installed_device', 'camera-det-test', 'unavailable',
+               'onvif.event-observation', '{"summary":"Motion."}'::jsonb, $4)
+       RETURNING id`,
+      [seed.organization, ids.otherEnv, ids.otherCamera, randomUUID()],
+    );
+    // This observation is in otherEnv; the clip is in seed.environment → different World.
+    const otherObsId = String(result.rows[0]!.id);
+    const key = `org/${seed.organization}/env/${seed.environment}/clips/${randomUUID()}.mp4`;
+    await expect(
+      pool.query(
+        `INSERT INTO app.media_object (id, organization_id, environment_id, object_key, media_kind, mime_type, byte_size, sha256, captured_at, status, observation_id)
+         VALUES ($1, $2, $3, $4, 'clip', 'video/mp4', 1024, NULL, NOW(), 'available', $5)`,
+        [randomUUID(), seed.organization, seed.environment, key, otherObsId],
+      )
+    ).rejects.toThrow();
   });
 
   it("clipKeyForObservation returns the object key when a clip is linked", async () => {

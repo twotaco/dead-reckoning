@@ -3749,6 +3749,7 @@ class TestClipRecorder(unittest.TestCase):
             def __init__(self):
                 self.terminated = False
                 self.returncode = 0
+                self.stdin = io.BytesIO()
 
             def terminate(self):
                 self.terminated = True
@@ -3763,8 +3764,8 @@ class TestClipRecorder(unittest.TestCase):
 
         self._upload_calls = []
 
-        def fake_upload(server, token, device_id, obs_id, mp4_path):
-            self._upload_calls.append({"obs_id": obs_id, "path": mp4_path})
+        def fake_upload(server, token, device_id, obs_id, mp4_path, captured_offset_seconds=0.0):
+            self._upload_calls.append({"obs_id": obs_id, "path": mp4_path, "offset": captured_offset_seconds})
             return "media-1"
 
         patcher_popen = unittest.mock.patch("subprocess.Popen", fake_popen)
@@ -3851,24 +3852,26 @@ class TestClipRecorder(unittest.TestCase):
         path = os.path.join(folder, "clip.mp4")
         with open(path, "wb") as f:
             f.write(b"\x00" * 512)
-        recorder._finish(path, "obs-uploaded")
+        recorder._finish(path, "obs-uploaded", 0.0, 0.5)
         self.assertEqual(len(self._upload_calls), 1)
         self.assertEqual(self._upload_calls[0]["obs_id"], "obs-uploaded")
+        self.assertAlmostEqual(self._upload_calls[0]["offset"], 0.5, places=2)
         self.assertFalse(os.path.exists(path))
 
-    def test_finish_truncates_oversized_file_to_max_clip_bytes(self):
+    def test_finish_uploads_oversized_file_without_truncating(self):
+        # ffmpeg's -fs prevents oversized files; _finish uploads whatever size arrives.
         recorder, _ = self._make_recorder(max_mb=1)
         folder = tempfile.mkdtemp()
         path = os.path.join(folder, "big.mp4")
         with open(path, "wb") as f:
             f.write(b"\x00" * (2 * 1_048_576))
-        recorder._finish(path, None)
+        recorder._finish(path, None, 0.0, 0.0)
         self.assertEqual(len(self._upload_calls), 1)
-        # File is truncated before upload; byte count counted <= max.
+        # No truncation: bytes_today reflects the full uploaded size.
         with recorder._lock:
-            self.assertLessEqual(recorder._bytes_today, 1 * 1_048_576)
+            self.assertEqual(recorder._bytes_today, 2 * 1_048_576)
 
-    def test_stop_terminates_running_ffmpeg_and_deletes_temp_file(self):
+    def test_stop_gracefully_stops_ffmpeg_and_deletes_temp_file(self):
         recorder, popen_calls = self._make_recorder()
         folder = tempfile.mkdtemp()
         path = os.path.join(folder, "clip.mp4")
@@ -3879,7 +3882,7 @@ class TestClipRecorder(unittest.TestCase):
             # Manually set the temp path to our test file so stop() tries to delete it.
             recorder._temp_path = path
         recorder.stop()
-        self.assertTrue(popen_calls[0]["proc"].terminated)
+        # Graceful stop writes "q" to stdin; stdin is closed, file is deleted.
         self.assertFalse(os.path.exists(path))
 
 

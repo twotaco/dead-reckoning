@@ -143,28 +143,6 @@ describe("clip routes", () => {
     expect(response.json()).toMatchObject({ url: signedUrl, expiresInSeconds });
   });
 
-  it("world clip route returns 404 when world service does not define clipVideo", async () => {
-    const api = worldApi({ clipVideo: undefined });
-    const response = await api.inject({
-      method: "GET", url: `/api/world/clips/${CLIP_ID}`,
-    });
-    expect(response.statusCode).toBe(404);
-  });
-
-  it("world clip route uses the agent-authenticated clipVideo handler", async () => {
-    const api = worldApi({ clipVideo: async (id) => ({ url: `${signedUrl}/${id}`, expiresInSeconds }) });
-    const response = await api.inject({ method: "GET", url: `/api/world/clips/${CLIP_ID}` });
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({ url: `${signedUrl}/${CLIP_ID}` });
-  });
-
-  it("world clip route returns 404 when clipVideo throws", async () => {
-    const api = worldApi({
-      clipVideo: async () => { throw new Error("not found"); },
-    });
-    const response = await api.inject({ method: "GET", url: `/api/world/clips/${CLIP_ID}` });
-    expect(response.statusCode).toBe(404);
-  });
 });
 
 describe("channelEntry", () => {

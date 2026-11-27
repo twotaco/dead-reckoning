@@ -46,7 +46,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = "0.5.6"
+VERSION = "0.5.7"
 DEVICE_LOOP_SECONDS = 300
 # How often the gateway looks for a changed login between passes, so rerunning
 # `login` (say, after a camera moves to a new address) reconnects it in seconds.
@@ -277,12 +277,14 @@ def upload_still_for_device(server: str, token: str, device_id: str, jpeg: bytes
         raise _answered_with(server, error.code, f"Animates answered {error.code} to the picture.") from None
 
 
-def upload_clip_for_device(server: str, token: str, device_id: str, obs_id: str | None, mp4_path: str) -> str:
+def upload_clip_for_device(server: str, token: str, device_id: str, obs_id: str | None, mp4_path: str, captured_offset_seconds: float = 0.0) -> str:
     with open(mp4_path, "rb") as f:
         mp4 = f.read()
     route = f"/api/gateway/devices/{device_id}/clips"
     if obs_id:
-        route += f"?observationId={urllib.parse.quote(obs_id)}"
+        route += f"?observationId={urllib.parse.quote(obs_id)}&capturedOffsetSeconds={captured_offset_seconds}"
+    else:
+        route += f"?capturedOffsetSeconds={captured_offset_seconds}"
     request = urllib.request.Request(server.rstrip("/") + route, data=mp4, method="POST")
     request.add_header("user-agent", f"animates-gateway/{VERSION}")
     request.add_header("content-type", "video/mp4")
@@ -710,6 +712,8 @@ class ClipRecorder:
         self._ffmpeg_proc: subprocess.Popen | None = None
         self._start_at: float = 0.0
         self._end_at: float = 0.0
+        self._detection_wall_time: float = 0.0
+        self._ffmpeg_wall_start: float = 0.0
         self._obs_id: str | None = None
         self._temp_path: str | None = None
         self._bytes_today: int = 0
@@ -735,6 +739,7 @@ class ClipRecorder:
                 return
             now = time.monotonic()
             if self._ffmpeg_proc is None:
+                self._detection_wall_time = time.time()
                 self._start_recording(now, obs_id)
             else:
                 # Extend the clip, capped at 5× clip_seconds from start.
@@ -751,7 +756,15 @@ class ClipRecorder:
             self._temp_path = None
         if proc is not None:
             try:
-                proc.terminate()
+                if proc.stdin:
+                    proc.stdin.write(b"q\n")
+                    proc.stdin.flush()
+                    proc.stdin.close()
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proc.terminate()
+                    proc.wait(timeout=5)
             except OSError:
                 pass
         if temp is not None:
@@ -770,9 +783,10 @@ class ClipRecorder:
         try:
             proc = subprocess.Popen(
                 ["ffmpeg", "-y", "-rtsp_transport", "tcp",
-                 "-i", rtsp_url, "-t", str(self._clip_seconds),
+                 "-i", rtsp_url, "-t", str(5 * self._clip_seconds),
+                 "-fs", str(self._max_clip_bytes),
                  "-c", "copy", path],
-                stdin=subprocess.DEVNULL,
+                stdin=subprocess.PIPE,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
@@ -783,6 +797,7 @@ class ClipRecorder:
                 pass
             return
         self._ffmpeg_proc = proc
+        self._ffmpeg_wall_start = time.time()
         self._temp_path = path
         self._obs_id = obs_id
         self._start_at = now
@@ -799,23 +814,31 @@ class ClipRecorder:
                 proc = self._ffmpeg_proc
                 path = self._temp_path
                 obs_id = self._obs_id
+                detection_wall_time = self._detection_wall_time
+                ffmpeg_wall_start = self._ffmpeg_wall_start
                 self._ffmpeg_proc = None
                 self._temp_path = None
                 self._obs_id = None
             # Stop ffmpeg outside the lock.
             try:
-                proc.terminate()
-                proc.wait(timeout=10)
+                if proc.stdin:
+                    proc.stdin.write(b"q\n")
+                    proc.stdin.flush()
+                    proc.stdin.close()
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proc.terminate()
+                    proc.wait(timeout=5)
             except OSError:
                 pass
             if path is not None:
                 threading.Thread(
-                    target=self._finish, args=(path, obs_id), daemon=True
+                    target=self._finish, args=(path, obs_id, detection_wall_time, ffmpeg_wall_start), daemon=True
                 ).start()
 
-    def _finish(self, temp_path: str, obs_id: str | None) -> None:
+    def _finish(self, temp_path: str, obs_id: str | None, detection_wall_time: float, ffmpeg_wall_start: float) -> None:
         """Upload the clip, retrying for up to 6 hours, then clean up."""
-        # Truncate if the file exceeds the per-clip cap.
         try:
             size = os.path.getsize(temp_path)
         except OSError:
@@ -826,19 +849,13 @@ class ClipRecorder:
             except OSError:
                 pass
             return
-        if size > self._max_clip_bytes:
-            try:
-                with open(temp_path, "r+b") as f:
-                    f.truncate(self._max_clip_bytes)
-                size = self._max_clip_bytes
-            except OSError:
-                pass
+        captured_offset_seconds = round(max(0.0, ffmpeg_wall_start - detection_wall_time), 2)
 
         deadline = time.monotonic() + 6 * 3600
         delay = 5
         while time.monotonic() < deadline:
             try:
-                upload_clip_for_device(self._server, self._token, self._device_id, obs_id, temp_path)
+                upload_clip_for_device(self._server, self._token, self._device_id, obs_id, temp_path, captured_offset_seconds)
                 with self._lock:
                     self._bytes_today += size
                 break

@@ -15,6 +15,9 @@ WHERE slug = 'rtsp-onvif';
 ALTER TABLE app.media_object
   ADD COLUMN observation_id uuid REFERENCES app.observation(id) ON DELETE SET NULL;
 
+ALTER TABLE app.media_object
+  ADD COLUMN captured_offset_seconds numeric(8,2);
+
 CREATE INDEX media_object_observation_idx ON app.media_object (observation_id)
   WHERE observation_id IS NOT NULL;
 
@@ -50,6 +53,7 @@ DROP TRIGGER IF EXISTS media_object_observation_scope ON app.media_object;
 DROP FUNCTION IF EXISTS app.media_object_observation_scope();
 DROP INDEX IF EXISTS app.media_object_observation_idx;
 
+ALTER TABLE app.media_object DROP COLUMN IF EXISTS captured_offset_seconds;
 ALTER TABLE app.media_object DROP COLUMN observation_id;
 
 UPDATE catalog.connection_protocol

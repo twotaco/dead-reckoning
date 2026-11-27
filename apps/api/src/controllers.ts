@@ -268,7 +268,7 @@ export class ControllerService {
     return mediaId;
   }
 
-  async addClipFor({ context }: DeviceScope, mp4: Uint8Array, observationId?: string): Promise<string> {
+  async addClipFor({ context }: DeviceScope, mp4: Uint8Array, observationId?: string, capturedOffsetSeconds?: number): Promise<string> {
     if (this.stills === undefined) throw new ControllerError("invalid_input", "This server doesn't keep media.");
     if (mp4.length === 0) throw new ControllerError("invalid_input", "A clip must not be empty.");
     const mediaId = randomUUID();
@@ -277,6 +277,7 @@ export class ControllerService {
     await this.runner.run(context, (repositories) => repositories.controller.registerClip({
       mediaId, objectKey, byteSize: mp4.length, sha256: createHash("sha256").update(mp4).digest("hex"),
       capturedAt: new Date(), ...(observationId !== undefined ? { observationId } : {}),
+      ...(capturedOffsetSeconds !== undefined ? { capturedOffsetSeconds } : {}),
     }));
     return mediaId;
   }

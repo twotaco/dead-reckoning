@@ -167,7 +167,7 @@ export class GatewayService {
     return this.controllers.addStillFor(scope, jpeg);
   }
 
-  async addClip(token: string | undefined, deviceId: string, observationId: string | undefined, mp4: Uint8Array): Promise<string> {
+  async addClip(token: string | undefined, deviceId: string, observationId: string | undefined, capturedOffsetSeconds: number | undefined, mp4: Uint8Array): Promise<string> {
     const { scope } = await this.#device(token, deviceId, "media_upload");
     if (observationId !== undefined) {
       if (!UUID.test(observationId)) throw new ControllerError("invalid_input", "That isn't an observation id.");
@@ -179,7 +179,7 @@ export class GatewayService {
         throw new ControllerError("invalid_input", "That observation doesn't belong to this device.");
       }
     }
-    return this.controllers.addClipFor(scope, mp4, observationId);
+    return this.controllers.addClipFor(scope, mp4, observationId, capturedOffsetSeconds);
   }
 
   #digest(token: string | undefined): Buffer {

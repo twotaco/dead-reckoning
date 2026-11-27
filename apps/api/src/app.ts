@@ -227,17 +227,6 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
     },
   );
 
-  api.get<{ Params: { clipId: string } }>(
-    "/api/world/clips/:clipId",
-    async (request, reply) => {
-      if (options.world?.clipVideo === undefined) return reply.code(404).send({ status: "error", message: "Not found." });
-      try {
-        return await options.world.clipVideo(request.params.clipId);
-      } catch {
-        return reply.code(404).send({ status: "error", message: "That clip isn't available." });
-      }
-    },
-  );
 
   api.get<{ Params: { file: string } }>("/api/world/skin/:file", async (request, reply) => {
     const imageId = request.params.file.replace(/\.jpg$/u, "");
@@ -1148,10 +1137,11 @@ function registerGatewayRoutes(api: FastifyInstance, options: CreateApiOptions):
   api.register(async (clips) => {
     clips.addContentTypeParser("video/mp4", { parseAs: "buffer", bodyLimit: MAX_CLIP_BYTES },
       (_request, body, done) => { done(null, body); });
-    clips.post<DeviceParams & { Body: Buffer; Querystring: { observationId?: string } }>(
+    clips.post<DeviceParams & { Body: Buffer; Querystring: { observationId?: string; capturedOffsetSeconds?: string } }>(
       "/api/gateway/devices/:deviceId/clips", { bodyLimit: MAX_CLIP_BYTES }, (request, reply) =>
         send(reply, async () => ({ mediaId: await gateways.addClip(bearerToken(request), request.params.deviceId,
           typeof request.query.observationId === "string" ? request.query.observationId : undefined,
+          typeof request.query.capturedOffsetSeconds === "string" ? parseFloat(request.query.capturedOffsetSeconds) : undefined,
           Buffer.isBuffer(request.body) ? new Uint8Array(request.body) : new Uint8Array()) })));
   });
 }

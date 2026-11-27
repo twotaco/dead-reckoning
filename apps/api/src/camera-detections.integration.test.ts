@@ -85,7 +85,7 @@ describeDatabase("Camera detections clip API against PostgreSQL", () => {
       }));
 
     const mp4 = new Uint8Array(2048).fill(1);
-    const clipId = await gateways.addClip(token, cameraId, undefined, mp4);
+    const clipId = await gateways.addClip(token, cameraId, undefined, undefined, mp4);
     clipIds.push(clipId);
 
     expect(stored.some((key) => key.includes("/clips/") && key.endsWith(".mp4"))).toBe(true);
@@ -130,7 +130,7 @@ describeDatabase("Camera detections clip API against PostgreSQL", () => {
     const obsId = String(obs.rows[0]!.id);
 
     const mp4 = new Uint8Array(1024).fill(2);
-    const clipId = await gateways.addClip(token, cameraId, obsId, mp4);
+    const clipId = await gateways.addClip(token, cameraId, obsId, undefined, mp4);
     clipIds.push(clipId);
 
     const row = await pool.query<{ observation_id: string }>(
