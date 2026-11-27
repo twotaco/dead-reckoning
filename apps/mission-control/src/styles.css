@@ -526,8 +526,12 @@ textarea, select { font: inherit; }
 .channel-picture img { display: block; width: 100%; height: auto; border: 1px solid var(--border); }
 
 .clip-player { max-width: min(100%, 32rem); margin-top: 0.4rem; }
-.clip-play-button { cursor: pointer; padding: 0.3rem 0.8rem; border: 1px solid var(--border); background: var(--bg-secondary, var(--bg)); font-size: 0.85rem; }
+.clip-play-button { cursor: pointer; padding: 0.3rem 0.8rem; color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); font-size: 0.85rem; }
 .clip-video { display: block; width: 100%; height: auto; border: 1px solid var(--border); }
+.clip-note { margin: 0.25rem 0 0; font-size: 0.85rem; }
+.device-clips h4 { margin: 1rem 0 0.4rem; font-size: 0.95rem; }
+.device-clip-list { display: grid; gap: 1rem; margin: 0; padding: 0; list-style: none; }
+.device-clip-list p { margin: 0; }
 
 /* Agent access: connections, the one-time credential, and its setup text. */
 .agent-list { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; background: var(--border); }

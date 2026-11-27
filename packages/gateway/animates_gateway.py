@@ -46,7 +46,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = "0.5.7"
+VERSION = "0.5.8"
 DEVICE_LOOP_SECONDS = 300
 # How often the gateway looks for a changed login between passes, so rerunning
 # `login` (say, after a camera moves to a new address) reconnects it in seconds.
@@ -1209,8 +1209,10 @@ class RtspOnvifDriver:
         if jpeg is None:
             summary += " The picture didn't come."
         details = {"detection": name, "topic": message["topic"], "source": message["source"], "data": message["data"], **position}
+        # A clip only from a camera that answers: its still check has passed and it gave this detection's picture.
+        still_ok = self._check_status.get("still", (False, ""))[0] and jpeg is not None
         self._report("motion", summary, jpeg, details,
-                     on_sent=lambda obs_id: self._clip_recorder.detection(obs_id))
+                     on_sent=lambda obs_id: self._clip_recorder.detection(obs_id) if still_ok else None)
 
     # ------------------------------------------------------------------ routine stills
 
@@ -3620,6 +3622,14 @@ def cmd_settings(args) -> int:
             raw = input(prompt).strip()
             if not raw and cur is not None:
                 new_settings[field_name] = cur
+            elif unit == "path":
+                # A stream path (clipStreamPath) is text: any non-empty path, without spaces or the stream's own slash.
+                if raw and not any(ch.isspace() for ch in raw):
+                    new_settings[field_name] = raw.lstrip("/")
+                else:
+                    print(f"  Invalid; keeping {cur}.", flush=True)
+                    if cur is not None:
+                        new_settings[field_name] = cur
             else:
                 try:
                     value = int(raw)

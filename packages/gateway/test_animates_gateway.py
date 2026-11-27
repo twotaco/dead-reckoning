@@ -4,6 +4,7 @@ Run with:  python3 -m pytest packages/gateway/test_animates_gateway.py
   or via:  npm run test:gateway
 """
 import base64
+import contextlib
 import copy
 import hashlib
 import io
@@ -13,6 +14,7 @@ import re
 import sys
 import tempfile
 import time
+import types
 import unittest
 import unittest.mock
 import urllib.error
@@ -3956,3 +3958,71 @@ class TestClipRecorderSettings(unittest.TestCase):
 
         # clipSeconds "5" gets clamped to min=10.
         self.assertGreaterEqual(new_settings.get("clipSeconds", 0), 10)
+
+
+class TestClipsOnlyFromACameraThatAnswers(PtzCase):
+    """Camera detections with clips, Requirement 8.2: no clip from a camera that isn't reachable or whose still check hasn't passed."""
+
+    MESSAGE = {"topic": "tns1:RuleEngine/CellMotionDetector/Motion", "source": {}, "data": {"IsMotion": "true"}}
+
+    def run_detection(self, driver):
+        sent = []
+
+        def report(feature, summary, picture=None, details=None, value=None, source_time=None, key=None, answers_action=None, on_sent=None):
+            self.reports.append({"feature": feature, "summary": summary, "picture": picture, "details": details or {}})
+            if on_sent is not None:
+                on_sent("obs-1")
+        driver._report = report
+        driver._clip_recorder.detection = lambda obs_id: sent.append(obs_id)
+        driver._on_detection_start("IsMotion", self.MESSAGE)
+        return sent
+
+    def test_a_clip_starts_once_the_still_check_has_passed_and_the_detection_has_its_picture(self):
+        driver = self.driver()
+        driver.check()
+        self.assertEqual(self.run_detection(driver), ["obs-1"])
+        driver.stop()
+
+    def test_no_clip_before_the_still_check_has_passed(self):
+        driver = self.driver()
+        self.assertEqual(self.run_detection(driver), [])
+        self.assertEqual(len(self.of("motion")), 1)
+        driver.stop()
+
+    def test_no_clip_when_the_camera_gave_no_picture_for_the_detection(self):
+        driver = self.driver()
+        driver.check()
+        driver._take_still = lambda: (None, "The camera didn't answer.")
+        self.assertEqual(self.run_detection(driver), [])
+        # The detection is still reported, with its words.
+        self.assertIn("The picture didn't come.", self.of("motion")[0]["summary"])
+        driver.stop()
+
+
+class TestSettingsCommandStreamPath(unittest.TestCase):
+    """Camera detections with clips, Requirement 7.5: the settings command sets clipStreamPath as text and the rest as numbers."""
+
+    DEVICE = {"id": "dev-1", "name": "Porch cam", "settings": {
+        "clipStreamPath": {"unit": "path", "default": "stream2"},
+        "clipSeconds": {"unit": "seconds", "min": 10, "max": 300, "default": 10},
+        "clipMegabytesPerDay": {"unit": "megabytes", "min": 0, "max": 2000, "default": 200},
+    }}
+
+    def run_settings(self, answers):
+        saved = {}
+        replies = iter(answers)
+        with unittest.mock.patch.object(gw, "load_config", return_value={"server": "https://x", "token": "t"}), \
+             unittest.mock.patch.object(gw, "_get_devices", return_value=[copy.deepcopy(self.DEVICE)]), \
+             unittest.mock.patch.object(gw, "load_settings", return_value=None), \
+             unittest.mock.patch.object(gw, "save_settings", lambda device_id, settings: saved.update(settings)), \
+             unittest.mock.patch("builtins.input", lambda prompt: next(replies)), \
+             contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(gw.cmd_settings(types.SimpleNamespace(name=None)), 0)
+        return saved
+
+    def test_a_stream_path_is_kept_as_text_without_a_leading_slash(self):
+        self.assertEqual(self.run_settings(["/stream1", "20", "0"]), {"clipStreamPath": "stream1", "clipSeconds": 20, "clipMegabytesPerDay": 0})
+
+    def test_a_blank_or_spaced_path_keeps_the_current_one_and_numbers_are_held_to_their_range(self):
+        self.assertEqual(self.run_settings(["bad path", "5", "5000"]), {"clipStreamPath": "stream2", "clipSeconds": 10, "clipMegabytesPerDay": 2000})
+        self.assertEqual(self.run_settings(["", "", ""]), {"clipStreamPath": "stream2", "clipSeconds": 10, "clipMegabytesPerDay": 200})

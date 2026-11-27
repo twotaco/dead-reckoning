@@ -531,8 +531,6 @@ export type TimelineEntry = Readonly<{
   genuine: boolean;
   source: string;
   summary: string;
-  /** The URL path for the clip linked to this entry's observation, or null when none. */
-  clipUrl: string | null;
   lines: readonly Readonly<{ mateName: string; text: string }>[];
 }>;
 
@@ -559,8 +557,6 @@ export interface WorldService {
   getWorld(authentication: MissionControlView["authentication"]): Promise<WorldView>;
   /** A short-lived link to an approved episode of the public world. */
   episodeVideo?(episodeId: string, download: boolean): Promise<Readonly<{ url: string; expiresInSeconds: number }>>;
-  /** A short-lived signed URL for a clip in the public world. */
-  clipVideo?(clipId: string): Promise<Readonly<{ url: string; expiresInSeconds: number }>>;
   /** The public world's saved skin picture, and nothing else. */
   skinImage?(imageId: string): Promise<SkinImage | null>;
   /** A still a Mate or a member showed in the public world's Channel. */
@@ -683,13 +679,6 @@ export class PgWorldService implements WorldService {
       throw new WorkspaceUnavailableError();
     }
     return { url: await this.media.videoUrl(record.videoKey, download), expiresInSeconds: 300 };
-  }
-
-  async clipVideo(clipId: string): Promise<Readonly<{ url: string; expiresInSeconds: number }>> {
-    const objectKey = await this.runner.run(this.viewer, (repositories) =>
-      repositories.channel.clipKey(this.environmentId, [clipId]));
-    if (objectKey === null || this.media === undefined) throw new WorkspaceUnavailableError();
-    return { url: await this.media.signedLink(objectKey, 300), expiresInSeconds: 300 };
   }
 }
 
@@ -904,6 +893,8 @@ export function channelEntry(
   message: ChannelMessageRecord,
   mateNames: ReadonlyMap<string, string>,
   stillPath: (mediaId: string) => string,
+  /** Which of the line's media are clips, and the members' path to play one; without it the line shows no clip. */
+  clips?: ClipMedia,
 ): ChannelEntry {
   return {
     id: message.id,
@@ -920,10 +911,26 @@ export function channelEntry(
     }),
     wake: message.wakeReason,
     showedPicture: message.mediaIds.length > 0,
-    pictureUrl: message.mediaIds[0] === undefined ? null : stillPath(message.mediaIds[0]),
-    clipUrl: null,
+    ...entryMedia(message.mediaIds, stillPath, clips),
     ...(message.senderKind === "mate" && message.request?.saidAloud === true ? { saidAloud: true as const } : {}),
   };
+}
+
+/** Which of a line's media are clips, and the path a member plays one through (Camera detections with clips). */
+export type ClipMedia = Readonly<{ ids: ReadonlySet<string>; path: (mediaId: string) => string }>;
+
+/**
+ * A line's picture and clip. A clip is played, never shown as a picture, so the picture is the first of its media that
+ * is not a clip; without `clips` the line shows no clip.
+ */
+export function entryMedia(
+  mediaIds: readonly string[],
+  stillPath: (mediaId: string) => string,
+  clips?: ClipMedia,
+): Readonly<{ pictureUrl: string | null; clipUrl: string | null }> {
+  const picture = mediaIds.find((id) => clips?.ids.has(id) !== true);
+  const clip = clips === undefined ? undefined : mediaIds.find((id) => clips.ids.has(id));
+  return { pictureUrl: picture === undefined ? null : stillPath(picture), clipUrl: clip === undefined ? null : clips!.path(clip) };
 }
 
 /**
@@ -965,7 +972,6 @@ function toTimelineEntry(item: TimelineRecord, mateNames: ReadonlyMap<string, st
       genuine: true,
       source: item.providerAlias,
       summary: item.summary ?? `${item.observationType.replaceAll("_", " ")} from ${item.providerAlias}`,
-      clipUrl: null,
       lines: [],
     }];
   }
@@ -984,7 +990,6 @@ function toTimelineEntry(item: TimelineRecord, mateNames: ReadonlyMap<string, st
     genuine,
     source: genuine && typeof alias === "string" ? alias : "Typed in by hand",
     summary,
-    clipUrl: null,
     lines: (record?.interpretations ?? []).flatMap((interpretation) => {
       const text = interpretation.content?.[0]?.text;
       return typeof text === "string"

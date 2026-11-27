@@ -42,7 +42,7 @@ import {
 /** How long a pairing code works. */
 export const PAIRING_MINUTES = 15;
 
-export type ControllerErrorCode = "unauthenticated" | "invalid_input" | "busy";
+export type ControllerErrorCode = "unauthenticated" | "invalid_input" | "busy" | "forbidden";
 
 export class ControllerError extends Error {
   constructor(readonly code: ControllerErrorCode, message: string) {
@@ -268,7 +268,9 @@ export class ControllerService {
     return mediaId;
   }
 
-  async addClipFor({ context }: DeviceScope, mp4: Uint8Array, observationId?: string, capturedOffsetSeconds?: number): Promise<string> {
+  async addClipFor(
+    { context }: DeviceScope, mp4: Uint8Array, observationId?: string, capturedOffsetSeconds?: number, capturedAt = new Date(),
+  ): Promise<string> {
     if (this.stills === undefined) throw new ControllerError("invalid_input", "This server doesn't keep media.");
     if (mp4.length === 0) throw new ControllerError("invalid_input", "A clip must not be empty.");
     const mediaId = randomUUID();
@@ -276,7 +278,7 @@ export class ControllerService {
     await this.stills.put(objectKey, mp4);
     await this.runner.run(context, (repositories) => repositories.controller.registerClip({
       mediaId, objectKey, byteSize: mp4.length, sha256: createHash("sha256").update(mp4).digest("hex"),
-      capturedAt: new Date(), ...(observationId !== undefined ? { observationId } : {}),
+      capturedAt, ...(observationId !== undefined ? { observationId } : {}),
       ...(capturedOffsetSeconds !== undefined ? { capturedOffsetSeconds } : {}),
     }));
     return mediaId;

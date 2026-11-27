@@ -169,17 +169,22 @@ export class GatewayService {
 
   async addClip(token: string | undefined, deviceId: string, observationId: string | undefined, capturedOffsetSeconds: number | undefined, mp4: Uint8Array): Promise<string> {
     const { scope } = await this.#device(token, deviceId, "media_upload");
+    const offset = capturedOffsetSeconds !== undefined && Number.isFinite(capturedOffsetSeconds) && capturedOffsetSeconds >= 0
+      && capturedOffsetSeconds <= 3_600 ? capturedOffsetSeconds : undefined;
+    let capturedAt: Date | undefined;
     if (observationId !== undefined) {
       if (!UUID.test(observationId)) throw new ControllerError("invalid_input", "That isn't an observation id.");
-      const result = await this.database.query<{ id: string }>(
-        "SELECT id FROM app.observation WHERE id = $1 AND provider_id = $2 AND environment_id = $3",
-        [observationId.toLowerCase(), deviceId, scope.context.environmentIds[0]],
+      const result = await this.database.query<{ id: string; received_at: Date | string }>(
+        "SELECT id, received_at FROM app.observation WHERE id = $1 AND provider_id = $2 AND organization_id = $3 AND environment_id = $4",
+        [observationId.toLowerCase(), deviceId.toLowerCase(), scope.context.organizationId, scope.context.environmentIds[0]],
       );
-      if (result.rows.length === 0) {
-        throw new ControllerError("invalid_input", "That observation doesn't belong to this device.");
-      }
+      const row = result.rows[0];
+      // Only the device's own Observation in its own World (Requirement 2.3).
+      if (row === undefined) throw new ControllerError("forbidden", "That observation doesn't belong to this device.");
+      // Its first frame: when ffmpeg started, the detection's time plus the delay the Gateway measured (Requirement 1.9).
+      if (row.received_at !== undefined) capturedAt = new Date(new Date(row.received_at).getTime() + Math.round((offset ?? 0) * 1000));
     }
-    return this.controllers.addClipFor(scope, mp4, observationId, capturedOffsetSeconds);
+    return this.controllers.addClipFor(scope, mp4, observationId?.toLowerCase(), offset, capturedAt);
   }
 
   #digest(token: string | undefined): Buffer {
@@ -296,7 +301,9 @@ function mergeDevice(row: DeviceRow): Merged {
     return [name, field.secret === true || value === undefined ? rest : { ...rest, default: value }];
   }));
   const settings = Object.fromEntries(Object.entries(row.protocol.settings).map(([name, setting]) => [
-    name, name in defaults && typeof defaults[name] === "number" ? { ...setting, default: defaults[name] } : setting,
+    // A registry entry may set its own default: a number, or text for a stream path (Camera detections with clips 7.7).
+    name, name in defaults && (typeof defaults[name] === "number" || (typeof defaults[name] === "string" && setting.unit === "path"))
+      ? { ...setting, default: defaults[name] } : setting,
   ]));
   const capabilities = Array.isArray(row.capabilities)
     ? row.capabilities.filter((item): item is Record<string, unknown> => item !== null && typeof item === "object") : [];

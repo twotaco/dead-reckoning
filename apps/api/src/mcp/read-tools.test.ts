@@ -107,8 +107,7 @@ function fakeRunner(events: WorldEventRow[], granted: string[], expiresAt?: Date
         spend: async () => [],
       };
       const auth = authorization(granted, expiresAt);
-      const channel = { clipMediaForObservations: async () => new Map() };
-      return { outcome: "ok", value: await operation({ agentReads: reads, channel } as unknown as TenantRepositories, auth), authorization: auth };
+      return { outcome: "ok", value: await operation({ agentReads: reads } as unknown as TenantRepositories, auth), authorization: auth };
     },
   };
   return { runner, seen };

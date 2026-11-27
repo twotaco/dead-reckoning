@@ -733,6 +733,9 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
   // A device's Cards from the Channel, newest first, the latest 20.
   api.get<{ Params: WorldParams & { deviceId: string } }>("/api/worlds/:environmentId/devices/:deviceId/activity", (request, reply) =>
     send(reply, () => users.deviceActivity(bearerToken(request), request.params.environmentId, request.params.deviceId)));
+  // Camera detections with clips: the device's latest detections with a clip, for its page (Requirement 4.3).
+  api.get<{ Params: WorldParams & { deviceId: string } }>("/api/worlds/:environmentId/devices/:deviceId/clips", (request, reply) =>
+    send(reply, () => users.deviceClips(bearerToken(request), request.params.environmentId, request.params.deviceId)));
 
   api.post<{ Params: WorldParams; Body: Record<string, unknown> }>(
     "/api/worlds/:environmentId/devices",
@@ -981,7 +984,7 @@ function registerControllerRoutes(api: FastifyInstance, options: CreateApiOption
       return await work();
     } catch (error) {
       if (error instanceof ControllerError) {
-        return reply.code(error.code === "unauthenticated" ? 401 : error.code === "busy" ? 429 : 400)
+        return reply.code(error.code === "unauthenticated" ? 401 : error.code === "busy" ? 429 : error.code === "forbidden" ? 403 : 400)
           .send({ status: "error", message: error.message });
       }
       logFailure("board", error);
@@ -1094,7 +1097,7 @@ function registerGatewayRoutes(api: FastifyInstance, options: CreateApiOptions):
       return await work();
     } catch (error) {
       if (error instanceof ControllerError) {
-        return reply.code(error.code === "unauthenticated" ? 401 : 400).send({ status: "error", message: error.message });
+        return reply.code(error.code === "unauthenticated" ? 401 : error.code === "forbidden" ? 403 : 400).send({ status: "error", message: error.message });
       }
       logFailure("gateway", error);
       return reply.code(503).send({ status: "error", message: "Animates is temporarily unavailable." });

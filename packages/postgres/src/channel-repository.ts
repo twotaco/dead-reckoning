@@ -114,6 +114,21 @@ export type BodyKnowledgeFact = Readonly<{ id: string; capability: string; fact:
 /** The most Body_Facts a Mate is given in a turn (A Mate learns its own Body, Requirement 3.4). */
 export const BODY_KNOWLEDGE_GIVEN = 24;
 
+/** A clip a device recorded, with the detection Observation it belongs to (Camera detections with clips). */
+export type DeviceClip = Readonly<{
+  /** The clip's media id. */
+  id: string;
+  observationId: string;
+  /** When the detection was received. */
+  at: string;
+  /** What the detection reported. */
+  summary: string;
+  /** The detection's still, when it has one. */
+  stillId: string | null;
+  /** Seconds from the detection to the clip's first frame, when the Gateway recorded them. */
+  startsAfterSeconds: number | null;
+}>;
+
 export type ChannelObservation = Readonly<{
   id: string;
   providerId: string;
@@ -227,8 +242,10 @@ export interface ChannelRepository {
   clipKeyForObservation(environmentId: string, observationId: string): Promise<string | null>;
   /** Which of the given media IDs are available clips; for batch channel enrichment. */
   clipIds(environmentId: string, mediaIds: readonly string[]): Promise<ReadonlySet<string>>;
-  /** For each observation that has an available clip: its media ID and object key; for batch timeline and MCP enrichment. */
-  clipMediaForObservations(environmentId: string, observationIds: readonly string[]): Promise<ReadonlyMap<string, Readonly<{ id: string; objectKey: string }>>>;
+  /** An available clip by its media id: its private key, and the seconds from its detection to its first frame when known. */
+  clip(environmentId: string, clipId: string): Promise<Readonly<{ objectKey: string; startsAfterSeconds: number | null }> | null>;
+  /** A device's latest available clips, each with the detection Observation it belongs to, newest first. */
+  deviceClips(environmentId: string, providerId: string, limit?: number): Promise<readonly DeviceClip[]>;
   /** The World's running summary, or null before the first one. */
   summary(environmentId: string): Promise<WorldSummary | null>;
   /**
@@ -860,16 +877,46 @@ export class PgChannelRepository implements ChannelRepository {
     return new Set(result.rows.map((row) => String(row.id)));
   }
 
-  async clipMediaForObservations(environmentId: string, observationIds: readonly string[]): Promise<ReadonlyMap<string, Readonly<{ id: string; objectKey: string }>>> {
+  async clip(environmentId: string, clipId: string): Promise<Readonly<{ objectKey: string; startsAfterSeconds: number | null }> | null> {
     this.#assertScope(environmentId);
-    if (observationIds.length === 0) return new Map();
+    if (!UUID.test(clipId)) return null;
     const result = await this.client.query<Row>(`
-      SELECT DISTINCT ON (observation_id) id, observation_id, object_key FROM app.media_object
-      WHERE organization_id = $1 AND environment_id = $2 AND observation_id = ANY($3::uuid[])
-        AND media_kind = 'clip' AND status = 'available'
-      ORDER BY observation_id, captured_at DESC NULLS LAST
-    `, [this.context.organizationId, environmentId, [...observationIds]]);
-    return new Map(result.rows.map((row) => [String(row.observation_id), { id: String(row.id), objectKey: String(row.object_key) }]));
+      SELECT object_key, captured_offset_seconds FROM app.media_object
+      WHERE organization_id = $1 AND environment_id = $2 AND id = $3
+        AND media_kind = 'clip' AND mime_type = 'video/mp4' AND status = 'available'
+    `, [this.context.organizationId, environmentId, clipId]);
+    const row = result.rows[0];
+    if (row === undefined) return null;
+    return { objectKey: String(row.object_key), startsAfterSeconds: row.captured_offset_seconds === null ? null : Number(row.captured_offset_seconds) };
+  }
+
+  async deviceClips(environmentId: string, providerId: string, limit = 10): Promise<readonly DeviceClip[]> {
+    this.#assertScope(environmentId);
+    if (!UUID.test(providerId)) return [];
+    const result = await this.client.query<Row>(`
+      SELECT c.id, c.observation_id, c.captured_offset_seconds, o.received_at, o.fact,
+        (SELECT s.id FROM app.media_object AS s
+          WHERE s.organization_id = o.organization_id AND s.environment_id = o.environment_id AND s.media_kind = 'still'
+            AND s.status = 'available' AND s.id::text IN (SELECT jsonb_array_elements_text(o.media_ids))
+          ORDER BY s.created_at, s.id LIMIT 1) AS still_id
+      FROM app.media_object AS c
+      JOIN app.observation AS o
+        ON o.organization_id = c.organization_id AND o.environment_id = c.environment_id AND o.id = c.observation_id
+      WHERE c.organization_id = $1 AND c.environment_id = $2 AND o.provider_id = $3
+        AND c.media_kind = 'clip' AND c.status = 'available'
+      ORDER BY o.received_at DESC, c.id LIMIT $4
+    `, [this.context.organizationId, environmentId, providerId, Math.max(1, Math.min(limit, 50))]);
+    return result.rows.map((row) => {
+      const fact = row.fact !== null && typeof row.fact === "object" ? row.fact as Record<string, unknown> : {};
+      return {
+        id: String(row.id),
+        observationId: String(row.observation_id),
+        at: (row.received_at instanceof Date ? row.received_at : new Date(String(row.received_at))).toISOString(),
+        summary: typeof fact.summary === "string" && fact.summary.trim() !== "" ? fact.summary.trim() : "A detection.",
+        stillId: row.still_id === null ? null : String(row.still_id),
+        startsAfterSeconds: row.captured_offset_seconds === null ? null : Number(row.captured_offset_seconds),
+      };
+    });
   }
 
   async #latest(environmentId: string, providerId: string): Promise<ChannelObservation[]> {

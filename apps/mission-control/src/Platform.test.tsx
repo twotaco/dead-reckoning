@@ -8,7 +8,7 @@ import {
 import { Composer, enterSends } from "./Composer.js";
 import { briefly, MateCards } from "./Platform.js";
 import { WorldSetup } from "./setup-with-device-manage.js";
-import { ActionCard, ADDED_AT_SETUP, canonicalPath, Channel, deviceAddress, deviceOf, EarlierTurns, Platform, routeFor, type ChannelEntry, type WorldView } from "./Platform.js";
+import { ActionCard, ADDED_AT_SETUP, canonicalPath, Channel, deviceAddress, deviceOf, Platform, routeFor, type ChannelEntry, type WorldView } from "./Platform.js";
 import { setKiroween } from "./kiroween.js";
 
 const world: WorldView = {
@@ -208,40 +208,6 @@ describe("Platform", () => {
     const html = renderToStaticMarkup(<Channel deviceActivity entries={world.smallWorld.channel} composer={<form id="speak-box" />} />);
     expect(html.indexOf("Humidity 86%. 86 is above 80.")).toBeLessThan(html.indexOf("02:14. Movement, east rail."));
     expect(html.indexOf("02:14. Movement, east rail.")).toBeLessThan(html.indexOf("speak-box"));
-  });
-
-  it("renders a clip player for a Channel entry with clipUrl, and not for one without", () => {
-    const withClip: ChannelEntry = {
-      id: "clip1", at: "2026-11-07T03:00:00.000Z", kind: "mate", speaker: "Deep Focus", mateId: "m3",
-      text: "Movement detected.", addressedTo: [], wake: "trigger", showedPicture: false, clipUrl: "/api/worlds/w1/clips/abc",
-    };
-    const withoutClip: ChannelEntry = {
-      id: "clip2", at: "2026-11-07T03:01:00.000Z", kind: "mate", speaker: "Moulder", mateId: "m1",
-      text: "Nothing here.", addressedTo: [], wake: "none", showedPicture: false,
-    };
-    const html = renderToStaticMarkup(<Channel entries={[withClip, withoutClip]} />);
-    expect(html).toContain("clip-player");
-    expect(html).toContain("Play clip");
-    // Only one clip player should render (from withClip, not withoutClip).
-    expect(html.split("clip-play-button").length - 1).toBe(1);
-  });
-
-  it("renders a clip player for a timeline entry with clipUrl", () => {
-    const withClip: WorldView = {
-      ...world,
-      smallWorld: {
-        ...world.smallWorld,
-        timeline: [
-          { id: "obs1", at: "2026-11-07T02:00:00.000Z", genuine: true, source: "Deep Focus",
-            summary: "Movement near deck.", clipUrl: "/api/worlds/w1/clips/xyz", lines: [] },
-          { id: "t1", at: "2026-11-06T05:01:00.000Z", genuine: false, source: "Typed in by hand",
-            summary: "The sunroom light was left on.", lines: [] },
-        ],
-      },
-    };
-    const html = renderToStaticMarkup(<EarlierTurns world={withClip} />);
-    expect(html).toContain("clip-player");
-    expect(html.split("clip-play-button").length - 1).toBe(1);
   });
 
   // Replaced by People in the Channel, Requirement 5.8: Enter sends with a mouse or trackpad; on a phone only Send sends.

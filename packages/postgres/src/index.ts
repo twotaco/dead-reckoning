@@ -180,6 +180,7 @@ export {
   WORLD_FACTS_MAX,
   type ChannelMessageRecord,
   type ChannelObservation,
+  type DeviceClip,
   type ChannelPage,
   type ChannelRepository,
   type ChannelSenderKind,

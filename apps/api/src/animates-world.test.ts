@@ -150,10 +150,10 @@ describe("projectWorld", () => {
     const { timeline, devices } = projectWorld(snapshot, publicImagePath).smallWorld;
     expect(timeline).toEqual([
       {
-        id: "t1", at: "2026-11-06T05:01:00.000Z", genuine: true, source: "Garage cam", summary: "Motion on the deck.", clipUrl: null,
+        id: "t1", at: "2026-11-06T05:01:00.000Z", genuine: true, source: "Garage cam", summary: "Motion on the deck.",
         lines: [{ mateName: "Moulder", text: "Something is out there." }, { mateName: "Scullery", text: "Probably a branch." }],
       },
-      { id: "t0", at: "2026-11-06T04:00:00.000Z", genuine: false, source: "Typed in by hand", summary: "Typed note.", clipUrl: null, lines: [] },
+      { id: "t0", at: "2026-11-06T04:00:00.000Z", genuine: false, source: "Typed in by hand", summary: "Typed note.", lines: [] },
     ]);
     expect(devices.map((device) => device.lastReportedAt)).toEqual(["2026-11-06T05:00:00.000Z", null]);
   });

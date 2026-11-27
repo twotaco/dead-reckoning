@@ -22,8 +22,8 @@ import { draftPost, fitsLimit, PLATFORMS, PLATFORM_NAMES, PostError, type Platfo
 import type { ChannelMessageRecord, PostMode } from "@dead-reckoning/postgres";
 
 import {
-  CHANNEL_PAGE, channelEntry, deviceActionView, GATEWAY_ONLINE_MS, projectWorld, proposalView, viewPicture,
-  type ChannelPageView, type ProposalView, type WorldView,
+  CHANNEL_PAGE, channelEntry, deviceActionView, entryMedia, GATEWAY_ONLINE_MS, projectWorld, proposalView, viewPicture,
+  type ChannelPageView, type ClipMedia, type ProposalView, type WorldView,
 } from "./animates-world.js";
 import { installCommand, MAX_STILL_BYTES, newPairingCode } from "./controllers.js";
 import {
@@ -218,6 +218,35 @@ const THEME_DESIGNS_PER_HOUR = 20;
 /** A device's Cards in the Channel, newest first. */
 export type DeviceActivityView = Readonly<{ entries: readonly Readonly<{ id: string; at: string; text: string }>[] }>;
 
+/** The device's latest detections with a clip, newest first. */
+export type DeviceClipsView = Readonly<{ clips: readonly DeviceClipView[] }>;
+
+/** A detection with its clip, for the device page: its still, when it has one, with the clip below it. */
+export type DeviceClipView = Readonly<{
+  id: string;
+  observationId: string;
+  at: string;
+  summary: string;
+  pictureUrl: string | null;
+  /** The members' route that gives a short-lived link to play it. */
+  clipUrl: string;
+  /** Seconds from the detection to the clip's first frame, when recorded. */
+  startsAfterSeconds: number | null;
+}>;
+
+/** How many of a device's clips its page lists. */
+export const DEVICE_CLIPS = 10;
+
+/** Which of the lines' media are clips; nothing to look up for lines that carry no media. */
+async function clipIdsOf(repositories: TenantRepositories, environmentId: string, mediaIds: readonly string[]): Promise<ReadonlySet<string>> {
+  return mediaIds.length === 0 ? new Set() : repositories.channel.clipIds(environmentId, mediaIds);
+}
+
+/** The members' route that gives a short-lived link to play a clip. */
+export function memberClipPath(environmentId: string): (mediaId: string) => string {
+  return (mediaId) => `/api/worlds/${environmentId}/clips/${mediaId}`;
+}
+
 /** How many of a device's Cards its page lists. */
 export const DEVICE_ACTIVITY = 20;
 
@@ -279,17 +308,15 @@ export class UserWorldsService {
 
   async getWorld(accessToken: string | undefined, environmentId: string): Promise<MemberWorldView> {
     const membership = await this.#membership(accessToken, environmentId);
-    const { snapshot, actions, proposals, me, channelClipIds, timelineClips } = await this.runner.run(contextFor(membership, "tenant_read"), async (repositories) => {
+    const { snapshot, actions, proposals, me, clipIds } = await this.runner.run(contextFor(membership, "tenant_read"), async (repositories) => {
       const snapshot = await repositories.world.loadWorkspace(environmentId);
-      const allMediaIds = snapshot?.channel.flatMap((m) => m.mediaIds) ?? [];
-      const observationIds = (snapshot?.timeline ?? []).flatMap((t) => (t.kind === "observation" ? [t.id] : []));
       return {
         snapshot,
         actions: await repositories.deviceActions.latest(environmentId),
         proposals: await repositories.deviceActions.proposals(environmentId),
         me: await repositories.people.own(environmentId),
-        channelClipIds: await repositories.channel.clipIds(environmentId, allMediaIds),
-        timelineClips: await repositories.channel.clipMediaForObservations(environmentId, observationIds),
+        // Camera detections with clips: which of the lines' media are clips, so members can play them.
+        clipIds: await clipIdsOf(repositories, environmentId, (snapshot?.channel ?? []).flatMap((message) => message.mediaIds)),
       };
     });
     if (snapshot === null) throw new UserWorldsError("not_found", "World not found.");
@@ -302,24 +329,19 @@ export class UserWorldsService {
     const steeringOf = new Map(world.smallWorld.devices.map((device) => [device.id, device.steering ?? null]));
     const byMessage = proposalsByMessage(proposals, environmentId, steeringOf);
     const messages = new Map(snapshot.channel.map((message) => [message.id, message]));
-    const clipPath = (mediaId: string) => `/api/worlds/${environmentId}/clips/${mediaId}`;
+    const clips: ClipMedia = { ids: clipIds, path: memberClipPath(environmentId) };
     return {
       ...world,
       smallWorld: {
         ...world.smallWorld,
         channel: world.smallWorld.channel.map((entry) => {
           const message = messages.get(entry.id);
-          const clipMediaId = message?.mediaIds.find((id) => channelClipIds.has(id));
           return {
             ...entry,
-            clipUrl: clipMediaId ? clipPath(clipMediaId) : null,
+            ...(message === undefined ? {} : entryMedia(message.mediaIds, memberStillPath(environmentId), clips)),
             proposal: byMessage.get(entry.id) ?? null,
             ...ownClientId(message, membership.userId),
           };
-        }),
-        timeline: world.smallWorld.timeline.map((entry) => {
-          const clip = timelineClips.get(entry.id);
-          return clip ? { ...entry, clipUrl: clipPath(clip.id) } : entry;
         }),
         devices: world.smallWorld.devices.map((device) => ({ ...device, lastAction: lastActions.get(device.id) ?? null })),
       },
@@ -368,13 +390,13 @@ export class UserWorldsService {
   ): Promise<ChannelPageView> {
     const { page, mates, proposals, views, clipIds } = await this.runner.run(contextFor(membership, "tenant_read"), async (repositories) => {
       const page = await read(repositories.channel);
-      const allMediaIds = page.lines.flatMap((m) => m.mediaIds);
       return {
         page,
         mates: await repositories.channel.crew(environmentId),
+        // Only the proposals made on this page's lines, and each camera's Saved_Views so a look shows where it points.
         proposals: page.lines.length === 0 ? [] : await repositories.deviceActions.proposals(environmentId, page.lines.map((line) => line.id)),
         views: await repositories.deviceActions.savedViews(environmentId),
-        clipIds: await repositories.channel.clipIds(environmentId, allMediaIds),
+        clipIds: await clipIdsOf(repositories, environmentId, page.lines.flatMap((line) => line.mediaIds)),
       };
     });
     const mateNames = new Map(mates.map((mate) => [mate.id, mate.name]));
@@ -386,17 +408,13 @@ export class UserWorldsService {
       viewsOf.set(view.providerId, device);
     }
     const byMessage = proposalsByMessage(proposals, environmentId, viewsOf);
-    const clipPath = (mediaId: string) => `/api/worlds/${environmentId}/clips/${mediaId}`;
+    const clips: ClipMedia = { ids: clipIds, path: memberClipPath(environmentId) };
     return {
-      entries: page.lines.map((message) => {
-        const clipMediaId = message.mediaIds.find((id) => clipIds.has(id));
-        return {
-          ...channelEntry(message, mateNames, memberStillPath(environmentId)),
-          clipUrl: clipMediaId ? clipPath(clipMediaId) : null,
-          proposal: byMessage.get(message.id) ?? null,
-          ...ownClientId(message, membership.userId),
-        };
-      }),
+      entries: page.lines.map((message) => ({
+        ...channelEntry(message, mateNames, stillPath, clips),
+        proposal: byMessage.get(message.id) ?? null,
+        ...ownClientId(message, membership.userId),
+      })),
       more: page.more,
     };
   }
@@ -408,6 +426,30 @@ export class UserWorldsService {
       repositories.channel.deviceCards(environmentId, deviceId, DEVICE_ACTIVITY));
     if (cards === null) throw new UserWorldsError("not_found", "Device not found.");
     return { entries: cards.map((card) => ({ id: card.id, at: card.createdAt, text: card.body })) };
+  }
+
+  /**
+   * A device's latest detections that carry a clip, newest first, each with its still, for any member of the World
+   * (Camera detections with clips, Requirement 4.3). Its own route, so a clip that can't be read leaves its Cards be.
+   */
+  async deviceClips(accessToken: string | undefined, environmentId: string, deviceId: string): Promise<DeviceClipsView> {
+    const membership = await this.#membership(accessToken, environmentId);
+    if (!DEVICE_ID.test(deviceId)) throw new UserWorldsError("not_found", "Device not found.");
+    const clips = await this.runner.run(contextFor(membership, "tenant_read"), (repositories) =>
+      repositories.channel.deviceClips(environmentId, deviceId, DEVICE_CLIPS));
+    const stillPath = memberStillPath(environmentId);
+    const clipPath = memberClipPath(environmentId);
+    return {
+      clips: clips.map((clip) => ({
+        id: clip.id,
+        observationId: clip.observationId,
+        at: clip.at,
+        summary: clip.summary,
+        pictureUrl: clip.stillId === null ? null : stillPath(clip.stillId),
+        clipUrl: clipPath(clip.id),
+        startsAfterSeconds: clip.startsAfterSeconds,
+      })),
+    };
   }
 
   // ── The signed-in member's name, portrait and pictures ─────────────────────
@@ -1291,14 +1333,19 @@ export class UserWorldsService {
     accessToken: string | undefined,
     environmentId: string,
     clipId: string,
-  ): Promise<Readonly<{ url: string; expiresInSeconds: number }>> {
-    const membership = await this.#membership(accessToken, environmentId);
-    const objectKey = await this.runner.run(contextFor(membership, "tenant_read"), (repositories) =>
-      repositories.channel.clipKey(environmentId, [clipId]));
-    if (objectKey === null || this.episodes.media === undefined) {
+  ): Promise<Readonly<{ url: string; expiresInSeconds: number; startsAfterSeconds: number | null }>> {
+    // A clip is no more public than the Channel it appears in: anyone who is not a member is refused (Requirement 4.7).
+    const membership = await this.#membership(accessToken, environmentId).catch((error: unknown) => {
+      if (error instanceof UserWorldsError && error.code === "not_found") throw new UserWorldsError("forbidden", "Only the World's members can play its clips.");
+      throw error;
+    });
+    const clip = await this.runner.run(contextFor(membership, "tenant_read"), (repositories) =>
+      repositories.channel.clip(environmentId, clipId));
+    if (clip === null || this.episodes.media === undefined) {
       throw new UserWorldsError("not_found", "That clip isn't available.");
     }
-    return { url: await this.episodes.media.signedLink(objectKey, 300), expiresInSeconds: 300 };
+    // The seconds before its first frame go with it, so the player never implies it shows the moment of detection.
+    return { url: await this.episodes.media.signedLink(clip.objectKey, 300), expiresInSeconds: 300, startsAfterSeconds: clip.startsAfterSeconds };
   }
 
   async reviewEpisode(

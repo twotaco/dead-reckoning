@@ -1,0 +1,161 @@
+import { readFileSync } from "node:fs";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { Pool } from "pg";
+
+import { PgTenantTransactionRunner, type VerifiedPrincipalContext } from "./transaction-runner.js";
+
+/**
+ * Camera detections with clips, group 2: the clips a member plays from the Channel and the device page, read in the
+ * member's own context, and migration 089's Down section. Runs only with POSTGRES_TEST_DATABASE_URL.
+ */
+const databaseUrl = process.env.POSTGRES_TEST_DATABASE_URL;
+const describeDatabase = databaseUrl ? describe : describe.skip;
+const migration = (name: string) => readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8");
+
+const ids = Object.freeze({
+  organization: "66000000-0000-4000-8000-000000000001",
+  world: "66000000-0000-4000-8000-000000000002",
+  otherWorld: "66000000-0000-4000-8000-000000000003",
+  admin: "66000000-0000-4000-8000-000000000004",
+  camera: "66000000-0000-4000-8000-000000000021",
+  otherCamera: "66000000-0000-4000-8000-000000000022",
+  still: "66000000-0000-4000-8000-000000000041",
+  clip: "66000000-0000-4000-8000-000000000042",
+  olderClip: "66000000-0000-4000-8000-000000000043",
+  pendingClip: "66000000-0000-4000-8000-000000000044",
+  otherClip: "66000000-0000-4000-8000-000000000045",
+  detection: "66000000-0000-4000-8000-000000000051",
+  older: "66000000-0000-4000-8000-000000000052",
+  otherDetection: "66000000-0000-4000-8000-000000000053",
+});
+
+const member = (world: string): VerifiedPrincipalContext => ({
+  principalId: ids.admin, principalType: "interactive_user", organizationRole: "administrator",
+  organizationId: ids.organization, environmentIds: [world], operation: "tenant_read",
+});
+
+async function removeFixture(pool: Pool): Promise<void> {
+  for (const table of ["media_object", "observation", "installed_device", "provider", "membership", "environment"]) {
+    await pool.query(`DELETE FROM app.${table} WHERE organization_id = $1`, [ids.organization]);
+  }
+  await pool.query("DELETE FROM app.app_user WHERE id = $1", [ids.admin]);
+  await pool.query("DELETE FROM app.organization WHERE id = $1", [ids.organization]);
+}
+
+async function createFixture(pool: Pool): Promise<void> {
+  await removeFixture(pool);
+  await pool.query("INSERT INTO app.organization (id, name) VALUES ($1, 'Clips Org')", [ids.organization]);
+  await pool.query("INSERT INTO app.environment (id, organization_id, name) VALUES ($1, $2, 'Clips World'), ($3, $2, 'Other Clips World')",
+    [ids.world, ids.organization, ids.otherWorld]);
+  await pool.query("INSERT INTO app.app_user (id, auth_subject) VALUES ($1, 'clips-admin')", [ids.admin]);
+  await pool.query("INSERT INTO app.membership (organization_id, user_id, role) VALUES ($1, $2, 'administrator')", [ids.organization, ids.admin]);
+  for (const [provider, world] of [[ids.camera, ids.world], [ids.otherCamera, ids.otherWorld]] as const) {
+    await pool.query("INSERT INTO app.provider (id, organization_id, environment_id, kind, display_alias) VALUES ($1, $2, $3, 'installed_device', 'Porch cam')",
+      [provider, ids.organization, world]);
+    await pool.query(`INSERT INTO app.installed_device (provider_id, organization_id, environment_id, device_model_id)
+      VALUES ($1, $2, $3, (SELECT id FROM catalog.device_model WHERE slug = 'tplink-tapo-c520ws'))`, [provider, ids.organization, world]);
+  }
+  await pool.query(`INSERT INTO app.media_object (id, organization_id, environment_id, object_key, media_kind, mime_type, status)
+    VALUES ($1, $2, $3, 'clips/world/still.jpg', 'still', 'image/jpeg', 'available')`, [ids.still, ids.organization, ids.world]);
+  for (const [id, world, provider, media, receivedAt, summary] of [
+    [ids.detection, ids.world, ids.camera, [ids.still], "2026-11-26T10:00:00Z", "Motion on the porch."],
+    [ids.older, ids.world, ids.camera, [], "2026-11-26T08:00:00Z", ""],
+    [ids.otherDetection, ids.otherWorld, ids.otherCamera, [], "2026-11-26T11:00:00Z", "Elsewhere."],
+  ] as const) {
+    await pool.query(`INSERT INTO app.observation (id, organization_id, environment_id, provider_id, provider_kind, source_identity,
+        source_time_status, observation_type, fact, media_ids, received_at, idempotency_key)
+      VALUES ($1, $2, $3, $4, 'installed_device', 'clips', 'unavailable', 'onvif.event-observation', $5::jsonb, $6::jsonb, $7, $8)`,
+    [id, ids.organization, world, provider, JSON.stringify(summary === "" ? {} : { summary }), JSON.stringify(media), receivedAt, `clips-${id}`]);
+  }
+  for (const [id, world, observation, status, offset] of [
+    [ids.clip, ids.world, ids.detection, "available", 2.25],
+    [ids.olderClip, ids.world, ids.older, "available", null],
+    [ids.pendingClip, ids.world, ids.detection, "pending", null],
+    [ids.otherClip, ids.otherWorld, ids.otherDetection, "available", 1],
+  ] as const) {
+    await pool.query(`INSERT INTO app.media_object (id, organization_id, environment_id, object_key, media_kind, mime_type, status,
+        observation_id, captured_offset_seconds)
+      VALUES ($1, $2, $3, $4, 'clip', 'video/mp4', $5, $6, $7)`, [id, ids.organization, world, `clips/${id}.mp4`, status, observation, offset]);
+  }
+}
+
+describeDatabase("clips a member plays (Camera detections with clips, group 2)", () => {
+  let pool: Pool;
+  let runner: PgTenantTransactionRunner;
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: databaseUrl, max: 3 });
+    runner = new PgTenantTransactionRunner(pool);
+    await createFixture(pool);
+  });
+  afterAll(async () => {
+    await removeFixture(pool);
+    await pool.end();
+  });
+
+  it("finds which of a line's media are available clips, in the World only", async () => {
+    const found = await runner.run(member(ids.world), (repositories) =>
+      repositories.channel.clipIds(ids.world, [ids.still, ids.clip, ids.pendingClip, ids.otherClip]));
+    expect([...found]).toEqual([ids.clip]);
+  });
+
+  it("gives a clip's key and the seconds before its first frame, and nothing for a clip that isn't available here", async () => {
+    const [clip, pending, foreign, still, notAnId] = await runner.run(member(ids.world), async (repositories) => [
+      await repositories.channel.clip(ids.world, ids.clip),
+      await repositories.channel.clip(ids.world, ids.pendingClip),
+      await repositories.channel.clip(ids.world, ids.otherClip),
+      await repositories.channel.clip(ids.world, ids.still),
+      await repositories.channel.clip(ids.world, "not-an-id"),
+    ]);
+    expect(clip).toEqual({ objectKey: `clips/${ids.clip}.mp4`, startsAfterSeconds: 2.25 });
+    expect([pending, foreign, still, notAnId]).toEqual([null, null, null, null]);
+  });
+
+  it("lists a device's clips newest first, each with its detection, its still and its delay", async () => {
+    const clips = await runner.run(member(ids.world), (repositories) => repositories.channel.deviceClips(ids.world, ids.camera, 10));
+    expect(clips).toEqual([
+      { id: ids.clip, observationId: ids.detection, at: "2026-11-26T10:00:00.000Z", summary: "Motion on the porch.", stillId: ids.still, startsAfterSeconds: 2.25 },
+      { id: ids.olderClip, observationId: ids.older, at: "2026-11-26T08:00:00.000Z", summary: "A detection.", stillId: null, startsAfterSeconds: null },
+    ]);
+    const limited = await runner.run(member(ids.world), (repositories) => repositories.channel.deviceClips(ids.world, ids.camera, 1));
+    expect(limited.map((clip) => clip.id)).toEqual([ids.clip]);
+  });
+
+  it("never lists another World's device or clip", async () => {
+    const [foreignDevice, malformed] = await runner.run(member(ids.world), async (repositories) => [
+      await repositories.channel.deviceClips(ids.world, ids.otherCamera, 10),
+      await repositories.channel.deviceClips(ids.world, "not-an-id", 10),
+    ]);
+    expect(foreignDevice).toEqual([]);
+    expect(malformed).toEqual([]);
+  });
+
+  it("migration 089's Down section restores 074's app.agent_read_events and drops app.agent_clip_keys", async () => {
+    const text = migration("1762100000089_agent_reads_see_clips.sql");
+    const down = text.slice(text.indexOf("-- Down Migration"));
+    const original = migration("1762100000074_board_voice_and_motion.sql");
+    const start = original.indexOf("CREATE OR REPLACE FUNCTION app.agent_read_events(");
+    const from074 = original.slice(start, start + original.slice(start).indexOf("\n$$;") + 4);
+    const body = (sql: string) => sql.slice(sql.indexOf("AS $$") + 5, sql.lastIndexOf("$$;")).trim();
+    const source = async (client: { query: Pool["query"] }) => String((await client.query(
+      "SELECT prosrc FROM pg_proc WHERE oid = 'app.agent_read_events(bigint, integer)'::regprocedure")).rows[0].prosrc).trim();
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      expect(await source(client)).toContain("'clipKeys'");
+      await client.query(down);
+      expect(await source(client)).toBe(body(from074));
+      expect((await client.query("SELECT to_regprocedure('app.agent_clip_keys(uuid, uuid, jsonb)') AS gone")).rows[0].gone).toBeNull();
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+    expect((await pool.query("SELECT to_regprocedure('app.agent_clip_keys(uuid, uuid, jsonb)') AS here")).rows[0].here).not.toBeNull();
+  });
+
+  it("migration 089 changes no table, policy or grant", () => {
+    const up = migration("1762100000089_agent_reads_see_clips.sql").split("-- Down Migration")[0]!;
+    expect(up).not.toMatch(/\b(CREATE|ALTER|DROP) (TABLE|POLICY)\b|\bGRANT\b/u);
+  });
+});

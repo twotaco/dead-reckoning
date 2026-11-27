@@ -44,7 +44,6 @@ function harness() {
         channel.push(stored);
         return stored;
       },
-      clipIds: async () => new Set<string>(),
     },
   } as unknown as TenantRepositories;
   const runner: TenantTransactionRunner = { run: async (_context, operation) => operation(repositories) };
