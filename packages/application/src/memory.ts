@@ -38,6 +38,10 @@ export type GroundedBelief = Belief & Readonly<{
   /** Ids of the Memories it was formed from. */
   formedFrom: readonly string[];
   retired?: Readonly<{ at: string; reason: "contradicted" | "merged"; into?: string }>;
+  /** Belief_History (Requirement 9), kept for episodes and debugging and never given to a Mate or the Director. Absent on a Belief stored before it. */
+  formedAt?: string;
+  changedAt?: string;
+  earlier?: readonly EarlierBelief[];
 }>;
 
 export type MemoryDecisionRecord = Readonly<{
@@ -127,6 +131,78 @@ export function continuityForSave(continuity: Readonly<Record<string, unknown>>,
     ...upgraded,
     memories: (upgraded.memories as unknown[]).filter((memory) => !retiredBefore(memory, cutoff)),
     beliefs: (upgraded.beliefs as unknown[]).filter((belief) => !retiredBefore(belief, cutoff)),
+  };
+}
+
+// ── Belief_History (Episodes tell the World's story, Requirement 9) ─────────
+
+/** One earlier wording and disposition of a Belief, and the time until which it held. */
+export type EarlierBelief = Readonly<{ summary: string; disposition: string; until: string }>;
+/** The earlier wordings a Belief keeps, newest first. */
+export const EARLIER_BELIEFS_KEPT = 5;
+
+const HISTORY_KEYS = ["formedAt", "changedAt", "earlier"] as const;
+
+/** A belief with its history fields taken from `from`, or with none when `from` holds none. */
+function withHistoryOf(belief: Record_, from: Record_): Record_ {
+  const copied: Record_ = { ...belief };
+  for (const key of HISTORY_KEYS) {
+    if (key in from) copied[key] = from[key];
+    else delete copied[key];
+  }
+  return copied;
+}
+
+/**
+ * Belief_History for a Mate's continuity about to be saved: when each Belief formed and last changed, and its earlier
+ * wordings. Pure. A Belief in `next` whose id `previous` lacks is new and formed at `at`. One whose wording and
+ * disposition are what `previous` held keeps the history `previous` held. One whose wording or disposition changed
+ * changed at `at`, with what it held before first among its earlier wordings, at most 5. `formedAt` is only ever copied
+ * for a held Belief, so one stored before Belief_History never gets an invented time (Requirement 9.3). History is
+ * always read from `previous`, since a reflection rebuilds the Beliefs it lists without it. Nothing else changes: the
+ * Beliefs keep their order and every other field, and no Mate or Director input reads these fields (Requirement 9.4).
+ * A Belief others were merged into (retired with `reason: "merged"` and `into` its id) takes the earliest `formedAt` of
+ * them all; it stays absent when none has one. This is done here, not in `applyConsolidation`, because the history is
+ * always taken from `previous`, which would undo it.
+ */
+export function stampBeliefs(
+  previous: Readonly<Record<string, unknown>>,
+  next: Readonly<Record<string, unknown>>,
+  at: string,
+): Record<string, unknown> {
+  if (!Array.isArray(next.beliefs)) return { ...next };
+  const held = new Map<string, Record_>();
+  for (const belief of list(previous.beliefs)) {
+    if (isRecord(belief) && typeof belief.id === "string" && !held.has(belief.id)) held.set(belief.id, belief);
+  }
+  const beliefs = next.beliefs.map((belief) => {
+    // A Belief with no id cannot be followed from save to save, so it is left as it is.
+    if (!isRecord(belief) || typeof belief.id !== "string") return belief;
+    const before = held.get(belief.id);
+    if (before === undefined) return { ...withHistoryOf(belief, {}), formedAt: at, changedAt: at };
+    if (before.summary === belief.summary && before.disposition === belief.disposition) return withHistoryOf(belief, before);
+    const earlier = [
+      { summary: before.summary, disposition: before.disposition, until: at },
+      ...list(before.earlier),
+    ].slice(0, EARLIER_BELIEFS_KEPT);
+    return { ...withHistoryOf(belief, before), changedAt: at, earlier };
+  });
+  // A Belief that Consolidation merged others into formed when the earliest of them did, if any of them has a time.
+  const absorbed = new Map<string, string[]>();
+  for (const belief of next.beliefs) {
+    if (!isRecord(belief) || typeof belief.id !== "string" || !isRecord(belief.retired)) continue;
+    const { reason, into } = belief.retired;
+    if (reason !== "merged" || typeof into !== "string" || into === belief.id) continue;
+    const formed = held.get(belief.id)?.formedAt;
+    if (typeof formed === "string") absorbed.set(into, [...(absorbed.get(into) ?? []), formed]);
+  }
+  return {
+    ...next,
+    beliefs: beliefs.map((belief) => {
+      if (!isRecord(belief) || typeof belief.id !== "string" || !absorbed.has(belief.id)) return belief;
+      const times = [...absorbed.get(belief.id)!, ...(typeof belief.formedAt === "string" ? [belief.formedAt] : [])];
+      return { ...belief, formedAt: times.sort((a, b) => Date.parse(a) - Date.parse(b))[0] };
+    }),
   };
 }
 

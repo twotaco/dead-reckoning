@@ -1,4 +1,8 @@
-import { ACTIVE_MEMORIES_MAX, FACT_HISTORY_GIVEN as MEMORY_FACT_HISTORY_GIVEN, mateSystem, mateTurnSchema, MOMENT_CAP, noteModelUsage, THINK_SYSTEM, thinkSchema } from "@dead-reckoning/application";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { ACTIVE_MEMORIES_MAX, FACT_HISTORY_GIVEN as MEMORY_FACT_HISTORY_GIVEN, mateSystem, stampBeliefs, mateTurnSchema, MOMENT_CAP, noteModelUsage, THINK_SYSTEM, thinkSchema } from "@dead-reckoning/application";
 import fc from "fast-check";
 import type {
   ChannelModel, Consolidation, ConsolidationInput, DirectorChoice, EstablishInput, Established, DirectorInput, MateThought, MateTurn, MateTurnInput, Reflection, ReflectionInput, SearchStepInput, SearchStepResult, SpeechService, SummaryInput, ThoughtInput,
@@ -3472,5 +3476,178 @@ describe("a Mate searches with its Body", () => {
       receiverMateIds: ["look-mate"],
       perception: { kind: "told", from: "director" },
     });
+  });
+});
+
+// Episodes tell the World's story, Requirement 9.4: the history kept for episodes is never given to a Mate or the Director.
+describe("Belief_History and Summary_Versions are given to no Mate and no Director", () => {
+  const NOW = Date.parse("2026-11-08T00:00:00.000Z");
+  const HISTORY = ["formedAt", "changedAt", "earlier"];
+  const belief = (id: string, summary: string, disposition: string, extra: Record<string, unknown> = {}) => ({
+    id, summary, disposition, reason: "r", citations: [{ kind: "factual_record", factualRecordId: "obs-motion" }],
+    sources: [{ kind: "sensed", observationId: "obs-motion" }], formedFrom: ["mem-a"], ...extra,
+  });
+  const memory = (id: string, createdAt: string) => ({
+    id, title: id, createdAt,
+    recollection: [{ text: `The east rail, visit ${id}`, label: "fact", citations: [] }, { text: "I am not imagining it.", label: "character_interpretation", citations: [] }],
+    sources: [{ kind: "sensed", observationId: `obs-${id}` }], importance: 3, about: ["Deck cam"], from: createdAt, to: createdAt,
+  });
+  // The same wording the default reflection gives, so a wrap-up meets a belief it already holds.
+  const rail = belief("b1", "Something uses the east rail at night.", "suspected");
+  const owner = belief("b2", "The owner visits on weekends.", "supported", { sources: [{ kind: "told_by_member", messageId: "l2" }] });
+  const light = belief("b3", "The deck light is off.", "supported", { retired: { at: "2026-11-06T00:00:00.000Z", reason: "contradicted" } });
+  const plain = {
+    beliefs: [rail, owner, light],
+    memories: [memory("mem-a", "2026-11-06T20:00:00.000Z"), memory("mem-b", "2026-11-07T01:00:00.000Z")],
+    goals: [{ summary: "See the 02:14 frame", status: "active" }],
+    relationships: [{ otherMateId: "scullery", summary: "Her questions are fair." }],
+  };
+  // The same continuity with real Belief_History: b1 formed and later reworded, b2 stored before the history began and
+  // since changed (so no formedAt), b3 formed and then retired.
+  const formed = stampBeliefs({}, { beliefs: [{ ...rail, summary: "Something was on the rail." }, light] }, "2026-11-01T00:00:00.000Z");
+  const stamped = stampBeliefs({ beliefs: [...(formed.beliefs as unknown[]), { ...owner, disposition: "suspected" }] }, { beliefs: [rail, owner, light] }, "2026-11-05T00:00:00.000Z");
+  const withHistory = { ...plain, beliefs: stamped.beliefs };
+  // Every call that reads a Mate's continuity or is the Director's. `searchStep` is given the Body's knowledge and no beliefs,
+  // and the Channel worker never calls `next`.
+  const MODEL_CALLS = ["think", "speak", "reflect", "consolidate", "summarize", "establish", "heartbeat"] as const;
+  const withoutHistory = (held: Record<string, unknown>) => Object.fromEntries(Object.entries(held).filter(([key]) => !HISTORY.includes(key)));
+
+  /** Every model call of two Perceptions, a Director's turn, a wrap-up, a Consolidation and a Heartbeat, with each Mate holding `continuity`. */
+  async function everythingGiven(continuity: Record<string, unknown>) {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    try {
+      const line = (sequence: number, senderKind: string, senderMateId: string | null, body: string, observationIds: string[] = []) => ({
+        id: `m${sequence}`, sequence, senderKind, senderMateId, senderLabel: senderMateId ?? "Owner", body, observationIds, createdAt: "2026-11-07T02:20:00.000Z",
+      });
+      const world = harness({
+        crew: crew.map((mate) => ({ ...mate, continuity })), now: () => NOW, scenario: "Dead Reckoning.",
+        summary: { summary: "Moulder suspects the deck.", throughSequence: 3 },
+        since: [line(4, "member", null, "Anything on the deck?"), line(6, "mate", "deep-focus", "02:14. Large. East rail.", ["obs-motion"]), line(7, "mate", "moulder", "An outdoor unit.")],
+      });
+      world.model.think.mockImplementation(async (input) => (input.mate.name === "Deep Focus"
+        ? { urgeStep: "new", urge: 0.8, importance: 3, reason: "my camera saw it", text: "The rail again.", cites: [] }
+        : { urgeStep: "nothing", urge: 0, importance: 1, reason: "nothing new", text: "Hm.", cites: [] }));
+      const told = { id: "l2", kind: "told" as const, source: "Owner", summary: "Anyone awake?", at: "2026-11-07T01:01:00.000Z", from: "member" as const };
+      await world.run("perceive", { perception: told, receiverMateIds: ["moulder", "deep-focus", "scullery"], momentId: "moment-1", mateLines: 0 });
+      await world.run("perceive", {
+        perception: { id: "obs-motion", kind: "sensed", source: "Deck cam", summary: "Motion on the east rail.", at: motion.at, from: "reading" },
+        receiverMateIds: ["deep-focus"], momentId: "moment-2", mateLines: 0,
+      });
+      await world.run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+      await world.run("wrap_up", {});
+      await world.run("consolidate", { mateId: "moulder" });
+      await world.run("heartbeat", {});
+      const given = Object.fromEntries(MODEL_CALLS.map((name) => [name, JSON.stringify(world.model[name].mock.calls)]));
+      return { given, model: world.model, recorded: JSON.stringify(world.turnInputs), saved: world.continuities };
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it("gives every Mate's Thought, line, reflection and Consolidation, and the Director, exactly the same with and without it", async () => {
+    // The two continuities differ only in the history fields.
+    expect((withHistory.beliefs as Record<string, unknown>[]).map((held) => Object.keys(held).filter((key) => HISTORY.includes(key)).sort()))
+      .toEqual([["changedAt", "earlier", "formedAt"], ["changedAt", "earlier"], ["changedAt", "formedAt"]]);
+    expect((withHistory.beliefs as Record<string, unknown>[]).map(withoutHistory)).toEqual(plain.beliefs);
+
+    const without = await everythingGiven(plain);
+    const withIt = await everythingGiven(withHistory);
+    // Each input was really built, with the Mate's beliefs in it, so this is no comparison of empty inputs.
+    expect(without.model.think.mock.calls.length).toBeGreaterThanOrEqual(4);
+    expect(without.model.think.mock.calls.every(([input]) => input.mate.beliefs.length === 2)).toBe(true);
+    expect(without.model.speak.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(without.model.speak.mock.calls.every(([input]) => input.mate.beliefs.length === 2)).toBe(true);
+    // Each Mate that spoke or thought reflects: all three.
+    expect(without.model.reflect.mock.calls.map(([input]) => input.mate.beliefs.map((held) => held.id))).toEqual([["b1", "b2"], ["b1", "b2"], ["b1", "b2"]]);
+    expect(without.model.consolidate.mock.calls.map(([input]) => input.beliefs.map((held) => held.id))).toEqual([["b1", "b2"]]);
+    expect(without.model.summarize).toHaveBeenCalledTimes(1);
+    expect(without.model.establish).toHaveBeenCalledTimes(1);
+    // The Director's Heartbeat.
+    expect(without.model.heartbeat).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(without.recorded)).not.toEqual([]);
+
+    for (const name of MODEL_CALLS) expect({ [name]: withIt.given[name] }).toEqual({ [name]: without.given[name] });
+    expect(withIt.recorded).toBe(without.recorded);
+    // No input names a history field at all.
+    for (const text of [...Object.values(withIt.given), withIt.recorded]) expect(text).not.toMatch(/formedAt|changedAt|"earlier"|"until"/u);
+  });
+
+  it("is kept from a reflection through the Consolidation after it, and a belief stored without times gets none", async () => {
+    // Stored before Belief_History and unchanged by the wrap-up: no invented times.
+    const without = await everythingGiven(plain);
+    const beliefsSaved = (saves: unknown[][], mateId: string) => saves.filter((args) => args[1] === mateId)
+      .map((args) => (args[2] as { beliefs: Record<string, unknown>[] }).beliefs);
+    expect(beliefsSaved(without.saved, "moulder")).toHaveLength(2);
+    for (const beliefs of beliefsSaved(without.saved, "moulder")) {
+      for (const held of beliefs) for (const key of HISTORY) expect(held).not.toHaveProperty(key);
+    }
+
+    // End to end, each save read back by the next: Moulder's reflection rewords b2, then Consolidation reads that and saves.
+    const originals = [...crew];
+    const at = new Date(NOW).toISOString();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    try {
+      crew.forEach((mate, index) => { crew[index] = { ...mate, continuity: withHistory }; });
+      const line = (sequence: number, senderMateId: string | null, body: string) => ({
+        id: `m${sequence}`, sequence, senderKind: senderMateId === null ? "member" : "mate", senderMateId, senderLabel: senderMateId ?? "Owner", body,
+        observationIds: [], createdAt: "2026-11-07T02:20:00.000Z",
+      });
+      const world = harness({
+        now: () => NOW, persistSaves: true, scenario: "Dead Reckoning.", summary: { summary: "Quiet.", throughSequence: 3 },
+        since: [line(4, null, "Anything on the deck?"), line(6, "moulder", "The owner again."), line(7, "moulder", "Most weekends, I'd say.")],
+      });
+      const reflected = world.model.reflect.getMockImplementation()!;
+      world.model.reflect.mockImplementation(async (input) => ({
+        ...await reflected(input),
+        beliefs: input.mate.name === "Moulder" ? [{ id: "b2", summary: "The owner visits most weekends.", disposition: "supported" }] : [],
+      }));
+      await world.run("wrap_up", {});
+      await world.run("consolidate", { mateId: "moulder" });
+      // Consolidation was given the reworded belief, so it read what the reflection saved.
+      expect(world.model.consolidate.mock.calls[0]![0].beliefs.find((held) => held.id === "b2")?.summary).toBe("The owner visits most weekends.");
+      const saves = beliefsSaved(world.continuities, "moulder");
+      expect(saves).toHaveLength(2);
+      expect((crew[0]!.continuity as { beliefs: unknown[] }).beliefs).toEqual(saves[1]);
+      for (const beliefs of saves) {
+        // Changed by the reflection: changed now, its earlier wordings newest first, and still no formedAt.
+        const owner = beliefs.find((held) => held.id === "b2")!;
+        expect(owner).toMatchObject({ summary: "The owner visits most weekends.", changedAt: at });
+        expect(owner).not.toHaveProperty("formedAt");
+        expect(owner.earlier).toEqual([
+          { summary: "The owner visits on weekends.", disposition: "supported", until: at },
+          { summary: "The owner visits on weekends.", disposition: "suspected", until: "2026-11-05T00:00:00.000Z" },
+        ]);
+        // Unchanged: exactly the history it held.
+        expect(beliefs.find((held) => held.id === "b1")).toMatchObject({
+          formedAt: "2026-11-01T00:00:00.000Z", changedAt: "2026-11-05T00:00:00.000Z",
+          earlier: [{ summary: "Something was on the rail.", disposition: "suspected", until: "2026-11-05T00:00:00.000Z" }],
+        });
+        expect(beliefs.find((held) => held.id === "b3")).toMatchObject({ formedAt: "2026-11-01T00:00:00.000Z", changedAt: "2026-11-01T00:00:00.000Z" });
+      }
+    } finally {
+      vi.useRealTimers();
+      originals.forEach((mate, index) => { crew[index] = mate; });
+    }
+  });
+
+  // Summary_Versions live in a table the Channel never reads (a static check: the table comes with migration 092).
+  it("reads the running summary only from app.world_summary, never from its versions", () => {
+    const root = fileURLToPath(new URL("../../../", import.meta.url));
+    const files = (folder: string): string[] => readdirSync(folder).flatMap((name) => {
+      const path = join(folder, name);
+      if (statSync(path).isDirectory()) return files(path);
+      return /\.tsx?$/u.test(name) && !/\.test\.tsx?$/u.test(name) ? [path] : [];
+    });
+    // What the Channel worker, its models and its repository read: none of them names the versions.
+    const channel = [...files(join(root, "apps/api/src")), ...files(join(root, "packages/application/src")), join(root, "packages/postgres/src/channel-repository.ts")];
+    expect(channel.filter((path) => /world_summary_version/u.test(readFileSync(path, "utf8")))).toEqual([]);
+    // The worker reads the summary through the repository's summary(), which reads app.world_summary.
+    const worker = readFileSync(join(root, "apps/api/src/channel-work.ts"), "utf8");
+    expect(worker.match(/repositories\.channel\.summary\(/gu)?.length).toBeGreaterThan(0);
+    const repository = readFileSync(join(root, "packages/postgres/src/channel-repository.ts"), "utf8");
+    const start = repository.indexOf("async summary(");
+    expect(repository.slice(start, repository.indexOf("\n  }", start))).toMatch(/FROM app\.world_summary WHERE/u);
   });
 });
