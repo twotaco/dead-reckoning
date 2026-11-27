@@ -104,17 +104,24 @@ describeDatabase("PostgreSQL World decision", () => {
     )).rejects.toThrow(/sources/u);
   });
 
-  it("sets defaults: importance 3, changes 0, first_at = established_at", async () => {
+  it("sets defaults: importance 3, changes 0, no one agreeing; an added decision's first_at is its established_at", async () => {
     await cleanup();
     const id = await insert(seed.environment, "An open question.");
     const row = (await pool.query(
-      "SELECT importance, changes, first_at = established_at AS same, agreed_by FROM app.world_decision WHERE id = $1",
+      "SELECT importance, changes, agreed_by FROM app.world_decision WHERE id = $1",
       [id],
     )).rows[0];
     expect(row.importance).toBe(3);
     expect(row.changes).toBe(0);
-    expect(row.same).toBe(true);
     expect(row.agreed_by).toEqual([]);
+    // Two column defaults read the clock twice; the repository stamps both from one reading, so they are always equal.
+    await runner.run(agent(), (repositories) => repositories.channel.addWorldDecision(seed.environment,
+      { statement: "Another open question.", status: "open", agreedBy: [], sources: [{ kind: "told_by_member", messageId: "00000000-0000-4000-8000-000000000009" }] }));
+    const added = (await pool.query(
+      "SELECT first_at = established_at AS same FROM app.world_decision WHERE environment_id = $1 AND statement = 'Another open question.'",
+      [seed.environment],
+    )).rows[0];
+    expect(added.same).toBe(true);
   });
 
   it("enforces row-level security: exactly three policies on world_decision", async () => {

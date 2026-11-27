@@ -1,7 +1,7 @@
-import { ACTIVE_MEMORIES_MAX, DECISION_HISTORY_GIVEN as MEMORY_DECISION_HISTORY_GIVEN, FACT_HISTORY_GIVEN as MEMORY_FACT_HISTORY_GIVEN, mateSystem, mateTurnSchema, MOMENT_CAP, noteModelUsage, THINK_SYSTEM, thinkSchema } from "@dead-reckoning/application";
+import { ACTIVE_MEMORIES_MAX, collectValidatorRescues, DECISION_HISTORY_GIVEN as MEMORY_DECISION_HISTORY_GIVEN, FACT_HISTORY_GIVEN as MEMORY_FACT_HISTORY_GIVEN, mateSystem, mateTurnSchema, MOMENT_CAP, noteModelUsage, THINK_SYSTEM, thinkSchema } from "@dead-reckoning/application";
 import fc from "fast-check";
 import type {
-  ChannelModel, Consolidation, ConsolidationInput, DecideInput, Decided, DirectorChoice, EstablishInput, Established, DirectorInput, MateThought, MateTurn, MateTurnInput, Reflection, ReflectionInput, SearchStepInput, SearchStepResult, SpeechService, SummaryInput, ThoughtInput,
+  ChannelModel, Consolidation, ConsolidationInput, DecideInput, Decided, DirectorChoice, EstablishInput, Established, DirectorInput, MateThought, MateTurn, MateTurnInput, Reflection, ReflectionInput, SearchStepInput, SearchStepResult, SpeechService, SummaryInput, ThoughtInput, ValidatorRescue,
 } from "@dead-reckoning/application";
 import { ROOMBA_960_BOUNDED_MOVEMENT_POLICY, resolveMovementSettings } from "@dead-reckoning/domain";
 import { DECISION_HISTORY_GIVEN, DeviceActionError, FACT_HISTORY_GIVEN, VoiceError } from "@dead-reckoning/postgres";
@@ -15,7 +15,7 @@ import type {
 import { describe, expect, it, vi } from "vitest";
 
 import { channelEntry } from "./animates-world.js";
-import { agoText, cardText, channelWorkHandlers, crewMember, deviceOutput, exploreInvitation, heardSummary, KEEP_MOVING_REQUEST, LATEST_EVENT_MINUTES, latestOf } from "./channel-work.js";
+import { agoText, cardText, channelWorkHandlers, crewMember, deviceOutput, exploreInvitation, heardSummary, KEEP_MOVING_REQUEST, LATEST_EVENT_MINUTES, latestOf, worldClock } from "./channel-work.js";
 import { SILENT_SPEAKER_MARK } from "@dead-reckoning/application";
 
 import { measureScene } from "../scripts/scene-measures.js";
@@ -833,72 +833,224 @@ describe("the Channel's work", () => {
     expect(DECISION_HISTORY_GIVEN).toBe(MEMORY_DECISION_HISTORY_GIVEN);
   });
 
-  it("adds a decision the Exchange reached with a checked Source, and drops one with no valid source", async () => {
-    const exchange = [4, 5, 6].map((n) => ({
-      id: `m${n}`, sequence: n, senderKind: n === 4 ? "member" as const : "mate" as const,
-      senderMateId: n === 4 ? null : "moulder", senderLabel: n === 4 ? "Owner" : "Moulder", body: "Let's stay inside.",
-      observationIds: [], createdAt: "2026-11-07T02:20:00.000Z",
-    }));
-    const { run, model, addedDecisions } = harness({ since: exchange });
-    model.decide.mockResolvedValueOnce({
-      add: [
-        { statement: "Stay inside tonight.", status: "standing", agreedBy: ["Owner", "Moulder"], supersedes: "", importance: 4,
-          sources: [{ kind: "told_by_member", ids: ["m4"] }, { kind: "told_by_mate", ids: ["m5"] }] },
-        { statement: "A ghost did it.", status: "standing", agreedBy: ["Moulder"], supersedes: "", importance: 2,
-          sources: [{ kind: "concluded", ids: ["m6"] }] },
-      ],
-      withdraw: [],
+  describe("World decisions", () => {
+    const exchange = [
+      { id: "m4", sequence: 4, senderKind: "member", senderMateId: null, senderLabel: "Owner", body: "Something is on the deck again.", observationIds: [], createdAt: "2026-11-07T02:20:00.000Z" },
+      { id: "m5", sequence: 5, senderKind: "mate", senderMateId: "deep-focus", senderLabel: "Deep Focus", body: "02:14. Motion on the rail.", observationIds: ["obs-motion"], createdAt: "2026-11-07T02:21:00.000Z" },
+      { id: "m6", sequence: 6, senderKind: "mate", senderMateId: "moulder", senderLabel: "Moulder", body: "Then we stay inside tonight.", observationIds: [], createdAt: "2026-11-07T02:22:00.000Z" },
+    ];
+    const held = (id: string, statement: string, extra: Record<string, unknown> = {}) => ({
+      id, statement, status: "standing" as const, agreedBy: ["Owner", "Moulder"], sources: [], establishedAt: "2026-11-06T00:00:00.000Z",
+      importance: 3, history: [], changes: 0, firstAt: "2026-11-06T00:00:00.000Z", ...extra,
     });
-    await run("wrap_up", {});
-    expect(model.decide).toHaveBeenCalled();
-    expect(addedDecisions).toHaveLength(1);
-    expect(addedDecisions[0]).toMatchObject({ statement: "Stay inside tonight.", importance: 4 });
-  });
+    /** Runs one wrap-up and gives back the Validator_Rescues it counted for the decide call. */
+    const wrapUp = async (run: ReturnType<typeof harness>["run"]) => {
+      const rescues: ValidatorRescue[] = [];
+      await collectValidatorRescues(rescues, () => run("wrap_up", {}));
+      return rescues.filter((rescue) => rescue.call === "decide");
+    };
+    type Stored = { id: string; statement: string; status: "open" | "standing"; agreedBy: readonly string[]; sources: unknown[]; establishedAt: string; importance: number; changes: number; firstAt: string;
+      history: { statement: string; status: "open" | "standing"; establishedAt: string; retiredAt: string }[] };
+    type Added = { statement: string; status: "open" | "standing"; agreedBy: readonly string[]; sources: unknown[]; importance?: number };
+    /** A stand-in for the World's decisions that keeps them as the database does: one active per chain, the newest three earlier ones. */
+    const decisionStore = (times: () => string) => {
+      const active: Stored[] = [];
+      const retired: string[] = [];
+      let made = 0;
+      const store = {
+        worldDecisions: async () => active.map((decision) => ({ ...decision })),
+        addWorldDecision: async (_env: string, decision: Added) => {
+          const when = times();
+          made += 1;
+          active.push({ id: `decision-${made}`, ...decision, sources: decision.sources, importance: decision.importance ?? 3, establishedAt: when, changes: 0, firstAt: when, history: [] });
+          return [];
+        },
+        supersedWorldDecision: async (_env: string, supersededId: string, decision: Added) => {
+          const index = active.findIndex((decision) => decision.id === supersededId);
+          if (index < 0) return false;
+          const [old] = active.splice(index, 1);
+          retired.push(old!.id);
+          const when = times();
+          made += 1;
+          active.push({ id: `decision-${made}`, ...decision, importance: decision.importance ?? 3, establishedAt: when, changes: old!.changes + 1, firstAt: old!.firstAt,
+            history: [{ statement: old!.statement, status: old!.status, establishedAt: old!.establishedAt, retiredAt: when }, ...old!.history].slice(0, DECISION_HISTORY_GIVEN) });
+          return true;
+        },
+        retireWorldDecision: async (_env: string, id: string) => {
+          const index = active.findIndex((decision) => decision.id === id);
+          if (index < 0) return false;
+          retired.push(active.splice(index, 1)[0]!.id);
+          return true;
+        },
+      };
+      return { active, retired, store };
+    };
 
-  it("supersedes a held decision and logs when the held decision was already retired", async () => {
-    const exchange = [4, 5, 6].map((n) => ({
-      id: `m${n}`, sequence: n, senderKind: "mate" as const, senderMateId: "moulder", senderLabel: "Moulder", body: "Changed.",
-      observationIds: ["obs-motion"], createdAt: "2026-11-07T02:20:00.000Z",
-    }));
-    const { run, model, logged } = harness({
-      decisions: [{ id: "d1", statement: "Old plan.", status: "standing", agreedBy: ["Ash"], sources: [], establishedAt: "2026-11-06T00:00:00.000Z" }],
-      since: exchange,
-      extra: { channel: { supersedWorldDecision: async () => false } },
+    it("gives the decide model what was said and sensed: each line's words, speaker and time, and each reading's summary", async () => {
+      const { run, model } = harness({ since: exchange });
+      await run("wrap_up", {});
+      const input = model.decide.mock.calls[0]![0];
+      expect(input.lines).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: "m4", speaker: "Owner", kind: "member", text: "Something is on the deck again." }),
+        expect.objectContaining({ id: "m6", speaker: "Moulder", kind: "mate", text: "Then we stay inside tonight." }),
+      ]));
+      expect(input.lines.every((line) => line.at !== "")).toBe(true);
+      expect(input.exchange.readings).toEqual([expect.objectContaining({ id: "obs-motion", summary: expect.stringContaining("Motion on the east rail.") })]);
+      expect(input.exchange.readings[0]!.at).not.toBe("");
     });
-    model.decide.mockResolvedValueOnce({
-      add: [{ statement: "New plan.", status: "standing", agreedBy: ["Ash", "Moulder"], supersedes: "d1", importance: 3,
-        sources: [{ kind: "sensed", ids: ["obs-motion"] }] }],
-      withdraw: [],
-    });
-    await run("wrap_up", {});
-    expect(logged.some((l) => l.includes("d1") && l.includes("was no longer held"))).toBe(true);
-  });
 
-  it("withdraws a held decision", async () => {
-    const exchange = [4, 5, 6].map((n) => ({
-      id: `m${n}`, sequence: n, senderKind: "member" as const, senderMateId: null, senderLabel: "Owner", body: "Never mind.",
-      observationIds: [], createdAt: "2026-11-07T02:20:00.000Z",
-    }));
-    const { run, model, retiredDecisions } = harness({
-      decisions: [{ id: "d1", statement: "Old plan.", status: "standing", agreedBy: ["Ash"], sources: [], establishedAt: "2026-11-06T00:00:00.000Z" }],
-      since: exchange,
+    it("adds a decision the Exchange reached with a checked Source, and drops one with no valid source, counting one rescue", async () => {
+      const { run, model, addedDecisions } = harness({ since: exchange });
+      model.decide.mockResolvedValueOnce({
+        add: [
+          { statement: "Stay inside tonight.", status: "standing", agreedBy: ["Owner", "Moulder"], supersedes: "", importance: 4,
+            sources: [{ kind: "told_by_member", ids: ["m4"] }, { kind: "told_by_mate", ids: ["m6"] }] },
+          { statement: "A ghost did it.", status: "standing", agreedBy: ["Moulder"], supersedes: "", importance: 2,
+            sources: [{ kind: "concluded", ids: ["m6"] }] },
+        ],
+        withdraw: [],
+      });
+      const rescues = await wrapUp(run);
+      expect(addedDecisions).toHaveLength(1);
+      expect(addedDecisions[0]).toMatchObject({ statement: "Stay inside tonight.", importance: 4 });
+      expect(rescues).toHaveLength(1);
     });
-    model.decide.mockResolvedValueOnce({ add: [], withdraw: [{ id: "d1", reason: "Owner said never mind." }] });
-    await run("wrap_up", {});
-    expect(retiredDecisions).toEqual([[ENV, "d1", "Owner said never mind."]]);
-  });
 
-  it("gives every Mate turn and Thought the World's decisions", async () => {
-    const { run, model } = harness({
-      decisions: [{ id: "d1", statement: "Stay inside.", status: "standing", agreedBy: ["Ash"], sources: [], establishedAt: "2026-11-06T00:00:00.000Z",
-        importance: 4, history: [], changes: 0, firstAt: "2026-11-06T00:00:00.000Z" }],
+    it("supersedes a held decision with a valid source: the held one is retired and the new one linked to it", async () => {
+      const { active, retired, store } = decisionStore(() => "2026-11-07T03:00:00.000Z");
+      active.push({ ...held("d1", "Leave the deck light on."), history: [] });
+      const { run, model } = harness({ since: exchange, extra: { channel: store } });
+      model.decide.mockResolvedValueOnce({
+        add: [{ statement: "Keep the deck light off.", status: "standing", agreedBy: ["Owner", "Moulder"], supersedes: "d1", importance: 3, sources: [{ kind: "told_by_member", ids: ["m4"] }] }],
+        withdraw: [],
+      });
+      expect(await wrapUp(run)).toEqual([]);
+      expect(retired).toEqual(["d1"]);
+      expect(active).toEqual([expect.objectContaining({ statement: "Keep the deck light off.", changes: 1, history: [expect.objectContaining({ statement: "Leave the deck light on." })] })]);
     });
-    model.think.mockResolvedValueOnce({ urgeStep: "new", urge: 1, importance: 3, reason: "It matters.", text: "Something.", cites: [] });
-    await run("perceive", { perception: { id: "obs-motion", from: "reading", kind: "sensed", source: "Deck cam", summary: "Motion.", at: "2026-11-07T02:14:00.000Z" }, receiverMateIds: ["deep-focus"], momentId: "moment-1", mateLines: 0 });
-    const thoughtDecisions = model.think.mock.calls[0]?.[0]?.decisions;
-    expect(thoughtDecisions).toEqual([expect.objectContaining({ text: "Stay inside.", status: "standing" })]);
-    const speakDecisions = model.speak.mock.calls[0]?.[0]?.decisions;
-    expect(speakDecisions).toEqual(thoughtDecisions);
+
+    it("changes nothing for a supersede with no valid source, or naming a decision the World does not hold, and counts a rescue for each", async () => {
+      const { active, retired, store } = decisionStore(() => "2026-11-07T03:00:00.000Z");
+      active.push({ ...held("d1", "Leave the deck light on."), history: [] });
+      const { run, model } = harness({ since: exchange, extra: { channel: store } });
+      model.decide.mockResolvedValueOnce({
+        add: [
+          { statement: "Keep the deck light off.", status: "standing", agreedBy: ["Owner"], supersedes: "d1", importance: 3, sources: [{ kind: "told_by_member", ids: ["m-not-in-exchange"] }] },
+          { statement: "Lock the deck door.", status: "standing", agreedBy: ["Owner"], supersedes: "d-another-world", importance: 3, sources: [{ kind: "told_by_member", ids: ["m4"] }] },
+        ],
+        withdraw: [{ id: "d-another-world", reason: "Gone." }],
+      });
+      const rescues = await wrapUp(run);
+      expect(active).toEqual([expect.objectContaining({ id: "d1", statement: "Leave the deck light on." })]);
+      expect(retired).toEqual([]);
+      expect(rescues).toHaveLength(3);
+    });
+
+    it("logs and counts one rescue when the held decision was retired before the supersede was saved", async () => {
+      const { run, model, logged } = harness({
+        decisions: [held("d1", "Old plan.")],
+        since: exchange,
+        extra: { channel: { supersedWorldDecision: async () => false } },
+      });
+      model.decide.mockResolvedValueOnce({
+        add: [{ statement: "New plan.", status: "standing", agreedBy: ["Owner", "Moulder"], supersedes: "d1", importance: 3, sources: [{ kind: "sensed", ids: ["obs-motion"] }] }],
+        withdraw: [],
+      });
+      const rescues = await wrapUp(run);
+      expect(logged.some((line) => line.includes("d1") && line.includes("was no longer held"))).toBe(true);
+      expect(rescues).toHaveLength(1);
+    });
+
+    it("withdraws a held decision when nothing takes its place", async () => {
+      const { run, model, retiredDecisions, addedDecisions } = harness({ decisions: [held("d1", "Old plan.")], since: exchange });
+      model.decide.mockResolvedValueOnce({ add: [], withdraw: [{ id: "d1", reason: "Owner said never mind." }] });
+      await run("wrap_up", {});
+      expect(retiredDecisions).toEqual([[ENV, "d1", "Owner said never mind."]]);
+      expect(addedDecisions).toEqual([]);
+    });
+
+    it("keeps one active decision for a question raised, settled and changed 15 times, with the chain's length and its latest three", async () => {
+      let minute = 0;
+      const at = () => new Date(Date.parse("2026-11-07T00:00:00.000Z") + (minute++) * 60_000).toISOString();
+      const { active, store } = decisionStore(at);
+      const { run, model } = harness({ since: exchange, extra: { channel: store } });
+      let round = 0;
+      model.decide.mockImplementation(async (input) => {
+        const now = round++;
+        // The question is raised first; then it is settled, and the answer changes back and forth.
+        const add = now === 0
+          ? { statement: "What is making the sound on the deck?", status: "open" as const, agreedBy: [], supersedes: "" }
+          : { statement: `It is ${now % 2 === 1 ? "a cat" : "the wind"} on the deck.`, status: "standing" as const, agreedBy: ["Owner", "Moulder"], supersedes: input.decisions[0]?.id ?? "" };
+        return { add: [{ ...add, importance: 4, sources: [{ kind: "told_by_member", ids: ["m4"] }, { kind: "told_by_mate", ids: ["m6"] }] }], withdraw: [] };
+      });
+      for (let n = 0; n < 15; n += 1) expect(await wrapUp(run)).toEqual([]);
+      expect(active).toHaveLength(1);
+      expect(active[0]).toMatchObject({ status: "standing", changes: 14, firstAt: "2026-11-07T00:00:00.000Z" });
+      expect(active[0]!.history).toHaveLength(DECISION_HISTORY_GIVEN);
+
+      await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+      const given = model.speak.mock.calls[0]![0].decisions;
+      const clock = worldClock("Asia/Tokyo");
+      expect(given).toHaveLength(1);
+      expect(given[0]).toMatchObject({ text: active[0]!.statement, status: "standing", importance: 4, changes: 14, first: clock("2026-11-07T00:00:00.000Z"), since: clock(active[0]!.establishedAt) });
+      expect(given[0]!.before).toHaveLength(3);
+      expect(given[0]!.before[0]).toEqual({ text: active[0]!.history[0]!.statement, status: active[0]!.history[0]!.status, from: clock(active[0]!.history[0]!.establishedAt), until: clock(active[0]!.establishedAt) });
+    });
+
+    it("gives no Thought and no turn more than 8 decisions, and no more than 3 open ones", async () => {
+      const many = Array.from({ length: 20 }, (_, n) => held(`d${n}`, `Decision ${n}.`, {
+        // Ten open questions that matter most, so both caps bind.
+        status: n < 10 ? "open" : "standing", agreedBy: n < 10 ? [] : ["Owner"], importance: n < 10 ? 5 : 1 + (n % 4),
+        establishedAt: new Date(Date.parse("2026-11-01T00:00:00.000Z") + n * 3_600_000).toISOString(),
+      }));
+      const { run, model, turnInputs } = harness({ decisions: many });
+      model.think.mockImplementation(async () => ({ urgeStep: "new_and_matters_now", urge: 1, importance: 3, reason: "r", text: "t", cites: [] }));
+      const told = { id: "l2", kind: "told" as const, source: "Owner", summary: "Anyone awake?", at: "2026-11-07T01:01:00.000Z", from: "member" as const };
+      await run("perceive", { perception: told, receiverMateIds: ["moulder", "deep-focus", "scullery"], momentId: "moment-1", mateLines: 0 });
+      await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+      const inputs = [...model.think.mock.calls.map((call) => call[0].decisions), ...model.speak.mock.calls.map((call) => call[0].decisions)];
+      expect(inputs.length).toBeGreaterThan(1);
+      for (const decisions of inputs) {
+        expect(decisions).toHaveLength(8);
+        expect(decisions.filter((decision) => decision.status === "open")).toHaveLength(3);
+      }
+      expect(turnInputs.length).toBeGreaterThan(0);
+      for (const record of turnInputs) {
+        const listed = (record.inputsJson as { kind: string; status?: string }[]).filter((item) => item.kind === "decision");
+        expect(listed.length).toBeLessThanOrEqual(8);
+        expect(listed.filter((item) => item.status === "open").length).toBeLessThanOrEqual(3);
+      }
+    });
+
+    it("gives every Mate turn and Thought the same decisions, in the World's clock", async () => {
+      const { run, model } = harness({ decisions: [held("d1", "Stay inside.", { importance: 4 })] });
+      model.think.mockResolvedValueOnce({ urgeStep: "new", urge: 1, importance: 3, reason: "It matters.", text: "Something.", cites: [] });
+      await run("perceive", { perception: { id: "obs-motion", from: "reading", kind: "sensed", source: "Deck cam", summary: "Motion.", at: "2026-11-07T02:14:00.000Z" }, receiverMateIds: ["deep-focus"], momentId: "moment-1", mateLines: 0 });
+      await run("mate_turn", { mateId: "deep-focus", wake: "member", chain: 0 });
+      const clock = worldClock("Asia/Tokyo");
+      const thoughtDecisions = model.think.mock.calls[0]?.[0]?.decisions;
+      expect(thoughtDecisions).toEqual([{
+        text: "Stay inside.", status: "standing", agreed_by: ["Owner", "Moulder"], importance: 4,
+        since: clock("2026-11-06T00:00:00.000Z"), changes: 0, first: clock("2026-11-06T00:00:00.000Z"), before: [],
+      }]);
+      expect(model.speak.mock.calls.at(-1)?.[0]?.decisions).toEqual(thoughtDecisions);
+    });
+
+    it("lists each given decision in the turn's input record, by kind, status and words, after the facts", async () => {
+      const { run, turnInputs } = harness({
+        facts: [{ id: "f1", statement: "The deck light is on.", sources: [], establishedAt: "2026-11-06T00:00:00.000Z", importance: 3, history: [], changes: 0, firstAt: "2026-11-06T00:00:00.000Z" }],
+        decisions: [held("d1", "Stay inside tonight.", { importance: 4 }), held("d2", "What is on the deck?", { status: "open", agreedBy: [], importance: 3 })],
+      });
+      await run("mate_turn", { mateId: "moulder", wake: "member", chain: 0 });
+      const items = turnInputs[0]!.inputsJson as { kind: string }[];
+      expect(items.filter((item) => item.kind === "decision")).toEqual([
+        { kind: "decision", status: "standing", text: "Stay inside tonight." },
+        { kind: "decision", status: "open", text: "What is on the deck?" },
+      ]);
+      const lastFact = items.map((item) => item.kind).lastIndexOf("fact");
+      expect(lastFact).toBeGreaterThanOrEqual(0);
+      expect(items.findIndex((item) => item.kind === "decision")).toBeGreaterThan(lastFact);
+    });
   });
 
   describe("Consolidation", () => {

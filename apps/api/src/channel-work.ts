@@ -47,6 +47,7 @@ import {
   type MateTurnInput,
   type BodyKnowledgeEntry,
   collectModelUsage,
+  noteValidatorRescue,
   type ModelCallUsage,
   type Reflection,
   type TriggerSettings,
@@ -1313,22 +1314,37 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       if (readings.length > 0 || said.some((line) => line.senderKind === "member" || line.senderKind === "mate")) {
         try {
           const heldDecisions = await runner.run(as("character_write"), (repositories) => repositories.channel.worldDecisions(job.environmentId));
+          const decideCalls: ModelCallUsage[] = [];
           const decided = await metered(as, job.environmentId, null, () => model.decide({
             worldDescription: world.description, worldScenario: scenario,
             lines,
-            exchange: citedReadings,
+            exchange: { ...citedReadings, readings: readings.map((reading) => ({ id: reading.id, at: clock(reading.at), summary: observationSummary(reading, now()) })) },
             decisions: heldDecisions.map((d) => ({ id: d.id, statement: d.statement, status: d.status, agreedBy: d.agreedBy })),
-          }));
+          }), decideCalls);
+          // What the worker changes of the answer counts as a Validator_Rescue of the decide call (Requirement 2.2).
+          const rescued = (what: string) => noteValidatorRescue({ call: "decide", modelId: decideCalls.at(-1)?.modelId ?? "", what });
+          const held = new Set(heldDecisions.map((d) => d.id));
           const addDecisions = decided.add.flatMap((decision) => {
+            if (decision.supersedes !== "" && !held.has(decision.supersedes)) { rescued("superseded a decision the World does not hold"); return []; }
             const sources = checkDecisionSources(decision.sources, citedReadings);
-            return sources.length === 0 ? [] : [{ statement: decision.statement, status: decision.status, agreedBy: decision.agreedBy, sources, importance: decision.importance, supersedes: decision.supersedes }];
+            if (sources.length === 0) { rescued("a decision with no valid source dropped"); return []; }
+            return [{ statement: decision.statement, status: decision.status, agreedBy: decision.agreedBy, sources, importance: decision.importance, supersedes: decision.supersedes }];
+          });
+          const withdraw = decided.withdraw.flatMap((item) => {
+            if (held.has(item.id)) return [item];
+            rescued("withdrew a decision the World does not hold");
+            return [];
           });
           await runner.run(as("character_write"), async (repositories) => {
             for (const { supersedes, ...decision } of addDecisions) {
               if (!supersedes) { await repositories.channel.addWorldDecision(job.environmentId, decision); continue; }
-              if (!await repositories.channel.supersedWorldDecision(job.environmentId, supersedes, decision)) log(`the World's decision ${supersedes} was no longer held, so the new decision was not saved`);
+              // Another wrap-up may have retired the held decision since it was read: nothing changes, and it is logged.
+              if (!await repositories.channel.supersedWorldDecision(job.environmentId, supersedes, decision)) {
+                log(`the World's decision ${supersedes} was no longer held, so the new decision was not saved`);
+                rescued("superseded a decision that was no longer held");
+              }
             }
-            for (const item of decided.withdraw) await repositories.channel.retireWorldDecision(job.environmentId, item.id, item.reason);
+            for (const item of withdraw) await repositories.channel.retireWorldDecision(job.environmentId, item.id, item.reason);
           });
         } catch (error) {
           log(`the World's decisions weren't updated: ${error instanceof Error ? error.message : String(error)}`);

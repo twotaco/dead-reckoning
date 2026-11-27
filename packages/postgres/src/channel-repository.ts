@@ -531,8 +531,8 @@ export class PgChannelRepository implements ChannelRepository {
     await this.#lockDecisions(environmentId);
     const made = await this.#makeDecisionRoom(environmentId);
     await this.client.query(`
-      INSERT INTO app.world_decision (organization_id, environment_id, statement, status, agreed_by, sources, importance)
-      VALUES ($1, $2, $3, $4, $5::text[], $6::jsonb, $7)
+      INSERT INTO app.world_decision (organization_id, environment_id, statement, status, agreed_by, sources, importance, established_at, first_at)
+      SELECT $1, $2, $3, $4, $5::text[], $6::jsonb, $7, stamp.at, stamp.at FROM (SELECT clock_timestamp() AS at) AS stamp
     `, [this.context.organizationId, environmentId, decision.statement, decision.status,
       decision.agreedBy, JSON.stringify(decision.sources), decision.importance ?? 3]);
     return made;

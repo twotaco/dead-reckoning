@@ -123,6 +123,7 @@ export function shortDecide(input: DecideInput): Readonly<{ shown: unknown; real
     exchange: {
       observations: input.exchange.observations.map((item) => ({ ...item, id: ids.short("r", item.id) })),
       lines: input.exchange.lines.map((item) => ({ ...item, id: ids.short("l", item.id) })),
+      readings: input.exchange.readings.map((item) => ({ ...item, id: ids.short("r", item.id) })),
     },
     decisions: input.decisions.map((d) => ({ ...d, id: ids.short("d", d.id) })),
   };

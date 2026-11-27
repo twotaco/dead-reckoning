@@ -621,7 +621,7 @@ export type DecideInput = Readonly<{
   /** The exchange just past, oldest first. */
   lines: readonly ChannelLine[];
   /** What the Exchange holds that a decision may cite: its lines (and who spoke) and the readings its lines cited. */
-  exchange: ExchangeRecords;
+  exchange: ExchangeRecords & Readonly<{ readings: readonly Readonly<{ id: string; at: string; summary: string }>[] }>;
   decisions: readonly Readonly<{ id: string; statement: string; status: "open" | "standing"; agreedBy: readonly string[] }>[];
 }>;
 
@@ -1202,9 +1202,13 @@ export function validateDecided(raw: unknown, input: DecideInput, rescued: Rescu
     if (statement.length > 400) rescued("decision clamped to 400 characters");
     const supersedes = typeof entry.supersedes === "string" ? entry.supersedes.trim() : "";
     if (supersedes !== "" && !held.has(supersedes)) { rescued("superseded a decision it does not hold"); return []; }
-    const status = entry.status === "open" || entry.status === "standing" ? entry.status : "standing";
-    if (entry.status !== undefined && entry.status !== "open" && entry.status !== "standing") rescued("status was not open or standing, kept as standing");
-    const agreedBy = (Array.isArray(entry.agreedBy) ? entry.agreedBy : []).filter((name): name is string => typeof name === "string" && name.trim() !== "").map((name) => name.trim().slice(0, 60)).slice(0, 20);
+    // A decision with no known status is dropped: kept as standing, it would tell every Mate of an agreement nobody reached.
+    if (entry.status !== "open" && entry.status !== "standing") { rescued("a decision whose status was not open or standing dropped"); return []; }
+    const status: "open" | "standing" = entry.status;
+    const named = (Array.isArray(entry.agreedBy) ? entry.agreedBy : []).filter((name): name is string => typeof name === "string" && name.trim() !== "").map((name) => name.trim().slice(0, 60)).slice(0, 20);
+    // An open question has no one agreeing to it yet.
+    if (status === "open" && named.length > 0) rescued("an open question's agreed_by cleared");
+    const agreedBy = status === "open" ? [] : named;
     const importance = typeof entry.importance === "number" && Number.isInteger(entry.importance) && entry.importance >= 1 && entry.importance <= 5
       ? entry.importance : 3;
     if (entry.importance !== undefined && importance !== entry.importance) rescued("an importance outside 1 to 5 kept at 3");
@@ -2083,6 +2087,14 @@ export function collectValidatorRescues<T>(rescues: ValidatorRescue[], work: () 
 
 function noteRescue(call: ValidatorRescue["call"], modelId: string): RescueNote {
   return (what) => rescueScope.getStore()?.push({ call, modelId, what });
+}
+
+/**
+ * Records a rescue the worker made to a model call's output after the call returned, such as a decision dropped for
+ * having no valid source or a supersede the World refused, so an eval counts it with the validator's own.
+ */
+export function noteValidatorRescue(rescue: ValidatorRescue): void {
+  rescueScope.getStore()?.push(rescue);
 }
 
 export type BedrockChannelModelConfig = Readonly<{
