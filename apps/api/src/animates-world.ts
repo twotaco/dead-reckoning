@@ -531,6 +531,8 @@ export type TimelineEntry = Readonly<{
   genuine: boolean;
   source: string;
   summary: string;
+  /** The URL path for the clip linked to this entry's observation, or null when none. */
+  clipUrl: string | null;
   lines: readonly Readonly<{ mateName: string; text: string }>[];
 }>;
 
@@ -963,6 +965,7 @@ function toTimelineEntry(item: TimelineRecord, mateNames: ReadonlyMap<string, st
       genuine: true,
       source: item.providerAlias,
       summary: item.summary ?? `${item.observationType.replaceAll("_", " ")} from ${item.providerAlias}`,
+      clipUrl: null,
       lines: [],
     }];
   }
@@ -981,6 +984,7 @@ function toTimelineEntry(item: TimelineRecord, mateNames: ReadonlyMap<string, st
     genuine,
     source: genuine && typeof alias === "string" ? alias : "Typed in by hand",
     summary,
+    clipUrl: null,
     lines: (record?.interpretations ?? []).flatMap((interpretation) => {
       const text = interpretation.content?.[0]?.text;
       return typeof text === "string"

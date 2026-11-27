@@ -279,12 +279,19 @@ export class UserWorldsService {
 
   async getWorld(accessToken: string | undefined, environmentId: string): Promise<MemberWorldView> {
     const membership = await this.#membership(accessToken, environmentId);
-    const { snapshot, actions, proposals, me } = await this.runner.run(contextFor(membership, "tenant_read"), async (repositories) => ({
-      snapshot: await repositories.world.loadWorkspace(environmentId),
-      actions: await repositories.deviceActions.latest(environmentId),
-      proposals: await repositories.deviceActions.proposals(environmentId),
-      me: await repositories.people.own(environmentId),
-    }));
+    const { snapshot, actions, proposals, me, channelClipIds, timelineClips } = await this.runner.run(contextFor(membership, "tenant_read"), async (repositories) => {
+      const snapshot = await repositories.world.loadWorkspace(environmentId);
+      const allMediaIds = snapshot?.channel.flatMap((m) => m.mediaIds) ?? [];
+      const observationIds = (snapshot?.timeline ?? []).flatMap((t) => (t.kind === "observation" ? [t.id] : []));
+      return {
+        snapshot,
+        actions: await repositories.deviceActions.latest(environmentId),
+        proposals: await repositories.deviceActions.proposals(environmentId),
+        me: await repositories.people.own(environmentId),
+        channelClipIds: await repositories.channel.clipIds(environmentId, allMediaIds),
+        timelineClips: await repositories.channel.clipMediaForObservations(environmentId, observationIds),
+      };
+    });
     if (snapshot === null) throw new UserWorldsError("not_found", "World not found.");
     // The warning is for members who may edit the setup, and shown on every load for the rest of the local day.
     const spendWarning = membership.role === "administrator" && typeof snapshot.environment.spendAlarm === "number"
@@ -295,15 +302,25 @@ export class UserWorldsService {
     const steeringOf = new Map(world.smallWorld.devices.map((device) => [device.id, device.steering ?? null]));
     const byMessage = proposalsByMessage(proposals, environmentId, steeringOf);
     const messages = new Map(snapshot.channel.map((message) => [message.id, message]));
+    const clipPath = (mediaId: string) => `/api/worlds/${environmentId}/clips/${mediaId}`;
     return {
       ...world,
       smallWorld: {
         ...world.smallWorld,
-        channel: world.smallWorld.channel.map((entry) => ({
-          ...entry,
-          proposal: byMessage.get(entry.id) ?? null,
-          ...ownClientId(messages.get(entry.id), membership.userId),
-        })),
+        channel: world.smallWorld.channel.map((entry) => {
+          const message = messages.get(entry.id);
+          const clipMediaId = message?.mediaIds.find((id) => channelClipIds.has(id));
+          return {
+            ...entry,
+            clipUrl: clipMediaId ? clipPath(clipMediaId) : null,
+            proposal: byMessage.get(entry.id) ?? null,
+            ...ownClientId(message, membership.userId),
+          };
+        }),
+        timeline: world.smallWorld.timeline.map((entry) => {
+          const clip = timelineClips.get(entry.id);
+          return clip ? { ...entry, clipUrl: clipPath(clip.id) } : entry;
+        }),
         devices: world.smallWorld.devices.map((device) => ({ ...device, lastAction: lastActions.get(device.id) ?? null })),
       },
       world: {
@@ -349,14 +366,15 @@ export class UserWorldsService {
     membership: MemberWorld, environmentId: string,
     read: (channel: TenantRepositories["channel"]) => Promise<Readonly<{ lines: readonly ChannelMessageRecord[]; more: boolean }>>,
   ): Promise<ChannelPageView> {
-    const { page, mates, proposals, views } = await this.runner.run(contextFor(membership, "tenant_read"), async (repositories) => {
+    const { page, mates, proposals, views, clipIds } = await this.runner.run(contextFor(membership, "tenant_read"), async (repositories) => {
       const page = await read(repositories.channel);
+      const allMediaIds = page.lines.flatMap((m) => m.mediaIds);
       return {
         page,
         mates: await repositories.channel.crew(environmentId),
-        // Only the proposals made on this page's lines, and each camera's Saved_Views so a look shows where it points.
         proposals: page.lines.length === 0 ? [] : await repositories.deviceActions.proposals(environmentId, page.lines.map((line) => line.id)),
         views: await repositories.deviceActions.savedViews(environmentId),
+        clipIds: await repositories.channel.clipIds(environmentId, allMediaIds),
       };
     });
     const mateNames = new Map(mates.map((mate) => [mate.id, mate.name]));
@@ -368,12 +386,17 @@ export class UserWorldsService {
       viewsOf.set(view.providerId, device);
     }
     const byMessage = proposalsByMessage(proposals, environmentId, viewsOf);
+    const clipPath = (mediaId: string) => `/api/worlds/${environmentId}/clips/${mediaId}`;
     return {
-      entries: page.lines.map((message) => ({
-        ...channelEntry(message, mateNames, memberStillPath(environmentId)),
-        proposal: byMessage.get(message.id) ?? null,
-        ...ownClientId(message, membership.userId),
-      })),
+      entries: page.lines.map((message) => {
+        const clipMediaId = message.mediaIds.find((id) => clipIds.has(id));
+        return {
+          ...channelEntry(message, mateNames, memberStillPath(environmentId)),
+          clipUrl: clipMediaId ? clipPath(clipMediaId) : null,
+          proposal: byMessage.get(message.id) ?? null,
+          ...ownClientId(message, membership.userId),
+        };
+      }),
       more: page.more,
     };
   }

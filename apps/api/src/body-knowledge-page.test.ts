@@ -96,6 +96,7 @@ describe("the owner removes what a Mate learned (Requirement 3.6)", () => {
       world: { loadWorkspace: async () => snapshot() },
       deviceActions: { removeBodyFact, latest: async () => [], proposals: async () => [] },
       people: { own: async () => null },
+      channel: { clipIds: async () => new Set<string>(), clipMediaForObservations: async () => new Map() },
     } as unknown as TenantRepositories;
     const runner: TenantTransactionRunner = { run: async (context, operation) => { contexts.push(context); return operation(repositories); } };
     const directory = { listWorlds: async () => [member(role)] } as unknown as WorldDirectory;

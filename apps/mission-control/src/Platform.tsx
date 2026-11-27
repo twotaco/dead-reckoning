@@ -6,6 +6,7 @@ import {
   type Person,
 } from "./channel-lines.js";
 import { useChannelScroll, useLoadAtTop } from "./channel-scroll.js";
+import { ClipPlayer } from "./ClipPlayer.js";
 import { PublicEpisodes, type PublicEpisode } from "./Episodes.js";
 import { SocialCallback } from "./SocialAccounts.js";
 import { Home } from "./Home.js";
@@ -15,7 +16,7 @@ import { BrandMark } from "./ui/BrandMark.js";
 import { Dialog } from "./ui/Dialog.js";
 import { findModels, isFiltered, modelType, modelTypes, modelVerbs, NO_FINDER, toggleVerb, typeLabelOf, verbLabelOf, verbsPresent, type Finder } from "./registry-find.js";
 import { MyWorlds, SignIn, WorldPage } from "./MakerPages.js";
-import { signOut, useSession, type SessionState } from "./session.js";
+import { apiRequest, signOut, useSession, type SessionState } from "./session.js";
 import { skinStyle, useBackdrop, useSkinFonts, useStillState, type WorldTheme } from "./skin.js";
 
 export type CapabilityStatus = "available" | "unverified" | "unavailable" | "not_connected";
@@ -221,6 +222,7 @@ export type WorldView = Readonly<{
       genuine: boolean;
       source: string;
       summary: string;
+      clipUrl?: string | null;
       lines: readonly Readonly<{ mateName: string; text: string }>[];
     }>[];
     episodes: readonly PublicEpisode[];
@@ -553,6 +555,8 @@ export type ChannelEntry = Readonly<{
   showedPicture: boolean;
   /** The picture it showed, when it showed one: a Mate's, or one a member showed. */
   pictureUrl?: string | null;
+  /** The URL path for the first available clip in this entry's mediaIds, or null when none; absent from an older server. */
+  clipUrl?: string | null;
   /** Its place in the Channel, for reading the lines before it; absent from an older server. */
   sequence?: number;
   /** The member who sent it; null for anyone else, absent from an older server. */
@@ -871,6 +875,7 @@ function SpeakerLine({ entry, continued, face, timeZone, decide, onAction }: Rea
             <figcaption className="wt-caption">What {entry.speaker} saw</figcaption>
           </figure>
         ) : entry.showedPicture && <p className="muted">Showed the channel a picture.</p>}
+        {entry.clipUrl != null && <ClipPlayer link={() => apiRequest<{ url: string }>(entry.clipUrl!)} />}
         {entry.proposal?.state === "waiting_for_approval" && <ProposalBox proposal={entry.proposal} speaker={entry.speaker} decide={decide} />}
         {chip !== null && <ActionChip action={chip} onOpen={(button) => onAction?.(entry, button)} />}
       </div>
@@ -896,6 +901,7 @@ function OwnLine({ entry, continued, face, pending, timeZone, onRetry, onDiscard
         {entry.text !== "" && <p className="channel-text">{entry.text}</p>}
         {pending?.pictureUrl ? <PendingPicture url={pending.pictureUrl} speaker={entry.speaker} />
           : entry.pictureUrl ? <MemberPicture url={entry.pictureUrl} speaker={entry.speaker} /> : null}
+        {entry.clipUrl != null && <ClipPlayer link={() => apiRequest<{ url: string }>(entry.clipUrl!)} />}
       </div>
       <p className={`wt-own-meta${pending === undefined ? " is-time" : pending.state === "sending" ? " wt-sending" : ""}`}>
         {pending === undefined ? (
@@ -1307,6 +1313,7 @@ export function EarlierTurns({ world }: Readonly<{ world: WorldView }>) {
             {!entry.genuine && <span className="timeline-typed"> · typed, not from a device</span>}
           </p>
           <p className="timeline-summary">{entry.summary}</p>
+          {entry.clipUrl != null && <ClipPlayer link={() => apiRequest<{ url: string }>(entry.clipUrl!)} />}
           {entry.lines.map((line) => (
             <p className="timeline-line" key={line.mateName}><strong>{line.mateName}:</strong> {line.text}</p>
           ))}

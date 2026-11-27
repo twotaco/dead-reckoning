@@ -86,6 +86,8 @@ function world() {
         const earlier = channel.filter((item) => item.sequence < before);
         return { lines: earlier.slice(-limit), more: earlier.length > limit };
       },
+      clipIds: async () => new Set<string>(),
+      clipMediaForObservations: async () => new Map(),
     },
   } as unknown as TenantRepositories;
   const runner: TenantTransactionRunner = { run: async (_context, operation) => operation(repositories) };

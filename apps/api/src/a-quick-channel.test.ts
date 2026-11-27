@@ -45,6 +45,7 @@ function harness(lines: number) {
         channel.push(posted);
         return posted;
       },
+      clipIds: async () => new Set<string>(),
     },
   } as unknown as TenantRepositories;
   const runner: TenantTransactionRunner = { run: async (_context, operation) => operation(repositories) };

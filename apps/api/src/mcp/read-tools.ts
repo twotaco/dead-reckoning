@@ -13,6 +13,7 @@
 import type {
   AgentDenialCategory,
   AgentReadRepository,
+  ChannelRepository,
   EffectiveAgentAuthorization,
   TenantRepositories,
   WorldEventRow,
@@ -267,7 +268,7 @@ class InvalidArgumentsError extends Error {
   }
 }
 
-type Gathered = Readonly<{ worldId: string; body: Record<string, unknown>; pictureKeys: readonly string[]; isError?: boolean }>;
+type Gathered = Readonly<{ worldId: string; body: Record<string, unknown>; pictureKeys: readonly string[]; clipKeys: readonly string[]; isError?: boolean }>;
 
 const DAY_MS = 86_400_000;
 
@@ -324,6 +325,7 @@ function eventView(event: WorldEventRow): Record<string, unknown> {
 
 async function gather(
   reads: AgentReadRepository,
+  channel: ChannelRepository,
   authorization: EffectiveAgentAuthorization,
   args: ReadToolArguments,
   options: ReadToolsOptions,
@@ -336,27 +338,39 @@ async function gather(
       if (after === null) throw new InvalidArgumentsError("cursor is not a cursor for this World; leave it out to start from the beginning");
       const events = (await reads.events(after, args.limit)).map(eventView);
       const last = events.at(-1)?.seq;
+      const canSeePictures = authorization.grantedPermissions.includes("see_pictures");
+      const observationIds = canSeePictures ? events.flatMap((e) => (typeof e.observationId === "string" ? [e.observationId as string] : [])) : [];
+      const obsClips = await channel.clipMediaForObservations(worldId, observationIds);
+      const clipKeys: string[] = [];
+      const eventsWithClips = events.map((event) => {
+        const obsId = typeof event.observationId === "string" ? event.observationId as string : null;
+        const clip = obsId !== null ? obsClips.get(obsId) : undefined;
+        if (clip === undefined) return event;
+        clipKeys.push(clip.objectKey);
+        return { ...event, clipKeys: [clip.objectKey] };
+      });
       return {
         worldId,
         body: {
-          events,
+          events: eventsWithClips,
           cursor: encodeCursor(worldId, typeof last === "number" ? last : after),
           more: events.length === args.limit,
           reads: {
             channel: authorization.grantedPermissions.includes("read_channel"),
             diagnostics: authorization.grantedPermissions.includes("read_diagnostics") && authorization.ownerRole === "administrator",
-            pictures: authorization.grantedPermissions.includes("see_pictures"),
+            pictures: canSeePictures,
           },
         },
         pictureKeys: events.flatMap((event) => (Array.isArray(event.pictureKeys) ? event.pictureKeys as string[] : [])),
+        clipKeys,
       };
     }
     case READ_TURN_FACTS_TOOL_NAME: {
       const facts = await reads.turnFacts(args.entryId);
       if (facts === null) {
-        return { worldId, body: { entryId: args.entryId, error: "That is not a Mate's Channel message in this World." }, pictureKeys: [], isError: true };
+        return { worldId, body: { entryId: args.entryId, error: "That is not a Mate's Channel message in this World." }, pictureKeys: [], clipKeys: [], isError: true };
       }
-      return { worldId, body: { ...facts }, pictureKeys: [] };
+      return { worldId, body: { ...facts }, pictureKeys: [], clipKeys: [] };
     }
     case READ_HEALTH_TOOL_NAME: {
       const health = await reads.health(args.observationsPerDevice);
@@ -375,6 +389,7 @@ async function gather(
           }),
         },
         pictureKeys: [],
+        clipKeys: [],
       };
     }
     case READ_SPEND_TOOL_NAME: {
@@ -382,29 +397,31 @@ async function gather(
       const fromDate = args.fromDate ?? isoDay(new Date(Date.parse(`${toDate}T00:00:00Z`) - 29 * DAY_MS));
       const span = (Date.parse(`${toDate}T00:00:00Z`) - Date.parse(`${fromDate}T00:00:00Z`)) / DAY_MS;
       if (span < 0 || span > 366) throw new InvalidArgumentsError("toDate must be on or after fromDate, and at most 366 days after it");
-      return { worldId, body: { fromDate, toDate, timeZone: "UTC", days: await reads.spend(fromDate, toDate) }, pictureKeys: [] };
+      return { worldId, body: { fromDate, toDate, timeZone: "UTC", days: await reads.spend(fromDate, toDate) }, pictureKeys: [], clipKeys: [] };
     }
   }
 }
 
-/** Replaces each event's picture keys with short-lived links, or drops them. */
+/** Replaces each event's picture and clip keys with short-lived links, or drops them. */
 async function withPictureLinks(
   body: Record<string, unknown>,
   keys: readonly string[],
+  clipObjectKeys: readonly string[],
   signer: PictureSigner | undefined,
   expiresInSeconds: number,
 ): Promise<Record<string, unknown>> {
   const links = new Map<string, string>();
   if (signer !== undefined && expiresInSeconds > 0) {
-    for (const key of new Set(keys)) links.set(key, await signer.sign(key, expiresInSeconds));
+    for (const key of new Set([...keys, ...clipObjectKeys])) links.set(key, await signer.sign(key, expiresInSeconds));
   }
   if (!Array.isArray(body.events)) return body;
   return {
     ...body,
     events: body.events.map((event: Record<string, unknown>) => {
-      const { pictureKeys, ...rest } = event;
+      const { pictureKeys, clipKeys, ...rest } = event;
       const urls = (Array.isArray(pictureKeys) ? pictureKeys : []).flatMap((key) => (links.has(String(key)) ? [links.get(String(key))!] : []));
-      return urls.length > 0 ? { ...rest, pictureUrls: urls } : rest;
+      const clipUrls = (Array.isArray(clipKeys) ? clipKeys : []).flatMap((key) => (links.has(String(key)) ? [links.get(String(key))!] : []));
+      return { ...rest, ...(urls.length > 0 ? { pictureUrls: urls } : {}), ...(clipUrls.length > 0 ? { clipUrls } : {}) };
     }),
   };
 }
@@ -427,7 +444,7 @@ export class ReadTools {
           operation: READ_TOOL_OPERATION[request.args.tool],
           ...(request.signal === undefined ? {} : { signal: request.signal }),
         },
-        (repositories, authorization) => gather(repositories.agentReads, authorization, request.args, this.options, now),
+        (repositories, authorization) => gather(repositories.agentReads, repositories.channel, authorization, request.args, this.options, now),
       );
     } catch (error) {
       if (error instanceof InvalidArgumentsError) return { outcome: "invalid_params", problem: error.problem };
@@ -436,7 +453,7 @@ export class ReadTools {
     if (result.outcome !== "ok") return result;
     const gathered = result.value;
     const secondsLeft = Math.floor((result.authorization.credentialExpiresAt.getTime() - this.now().getTime()) / 1000);
-    const body = await withPictureLinks(gathered.body, gathered.pictureKeys, this.options.pictures, Math.min(PICTURE_LINK_MAX_SECONDS, secondsLeft));
+    const body = await withPictureLinks(gathered.body, gathered.pictureKeys, gathered.clipKeys, this.options.pictures, Math.min(PICTURE_LINK_MAX_SECONDS, secondsLeft));
     return {
       outcome: "ok",
       value: Object.freeze({ world: gathered.worldId, ...body, note: UNTRUSTED }),

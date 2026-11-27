@@ -225,6 +225,10 @@ export interface ChannelRepository {
   clipKey(environmentId: string, mediaIds: readonly string[]): Promise<string | null>;
   /** The object key of the first available clip linked to a detection Observation via observation_id, or null. */
   clipKeyForObservation(environmentId: string, observationId: string): Promise<string | null>;
+  /** Which of the given media IDs are available clips; for batch channel enrichment. */
+  clipIds(environmentId: string, mediaIds: readonly string[]): Promise<ReadonlySet<string>>;
+  /** For each observation that has an available clip: its media ID and object key; for batch timeline and MCP enrichment. */
+  clipMediaForObservations(environmentId: string, observationIds: readonly string[]): Promise<ReadonlyMap<string, Readonly<{ id: string; objectKey: string }>>>;
   /** The World's running summary, or null before the first one. */
   summary(environmentId: string): Promise<WorldSummary | null>;
   /**
@@ -843,6 +847,29 @@ export class PgChannelRepository implements ChannelRepository {
       LIMIT 1
     `, [this.context.organizationId, environmentId, observationId]);
     return result.rows[0] ? String(result.rows[0].object_key) : null;
+  }
+
+  async clipIds(environmentId: string, mediaIds: readonly string[]): Promise<ReadonlySet<string>> {
+    this.#assertScope(environmentId);
+    if (mediaIds.length === 0) return new Set();
+    const result = await this.client.query<Row>(`
+      SELECT id FROM app.media_object
+      WHERE organization_id = $1 AND environment_id = $2 AND id = ANY($3::uuid[])
+        AND media_kind = 'clip' AND status = 'available'
+    `, [this.context.organizationId, environmentId, [...mediaIds]]);
+    return new Set(result.rows.map((row) => String(row.id)));
+  }
+
+  async clipMediaForObservations(environmentId: string, observationIds: readonly string[]): Promise<ReadonlyMap<string, Readonly<{ id: string; objectKey: string }>>> {
+    this.#assertScope(environmentId);
+    if (observationIds.length === 0) return new Map();
+    const result = await this.client.query<Row>(`
+      SELECT DISTINCT ON (observation_id) id, observation_id, object_key FROM app.media_object
+      WHERE organization_id = $1 AND environment_id = $2 AND observation_id = ANY($3::uuid[])
+        AND media_kind = 'clip' AND status = 'available'
+      ORDER BY observation_id, captured_at DESC NULLS LAST
+    `, [this.context.organizationId, environmentId, [...observationIds]]);
+    return new Map(result.rows.map((row) => [String(row.observation_id), { id: String(row.id), objectKey: String(row.object_key) }]));
   }
 
   async #latest(environmentId: string, providerId: string): Promise<ChannelObservation[]> {
