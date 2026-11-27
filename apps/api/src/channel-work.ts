@@ -2,7 +2,9 @@ import {
   ACTIVE_MEMORIES_MAX,
   activeMemoryCount,
   applyConsolidation,
+  checkDecisionSources,
   checkFactSources,
+  givenDecisions,
   givenFacts,
   checkPeople,
   consolidationDue,
@@ -46,6 +48,7 @@ import {
   type MateTurnInput,
   type BodyKnowledgeEntry,
   collectModelUsage,
+  noteValidatorRescue,
   type ModelCallUsage,
   type Reflection,
   type TriggerSettings,
@@ -1318,6 +1321,69 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         }
       }
 
+      // What the Exchange decided for the World: agreements, open questions, and withdrawn decisions.
+      if (readings.length > 0 || said.some((line) => line.senderKind === "member" || line.senderKind === "mate")) {
+        try {
+          const heldDecisions = await runner.run(as("character_write"), (repositories) => repositories.channel.worldDecisions(job.environmentId));
+          const decideCalls: ModelCallUsage[] = [];
+          const decided = await metered(as, job.environmentId, null, () => model.decide({
+            worldDescription: world.description, worldScenario: scenario,
+            lines,
+            exchange: { ...citedReadings, readings: readings.map((reading) => ({ id: reading.id, at: clock(reading.at), summary: observationSummary(reading, now()) })) },
+            decisions: heldDecisions.map((d) => ({ id: d.id, statement: d.statement, status: d.status, agreedBy: d.agreedBy })),
+          }), decideCalls);
+          // What the worker changes of the answer counts as a Validator_Rescue of the decide call (Requirement 2.2).
+          const rescued = (what: string) => noteValidatorRescue({ call: "decide", modelId: decideCalls.at(-1)?.modelId ?? "", what });
+          const held = new Set(heldDecisions.map((d) => d.id));
+          // Only someone who spoke in the Exchange can have voiced agreement in it.
+          const speakers = new Map(lines.map((line) => [line.speaker.trim().toLowerCase(), line.speaker]));
+          const spokenBy = new Map(lines.map((line) => [line.id, line.speaker]));
+          const addDecisions = decided.add.flatMap((decision) => {
+            if (decision.supersedes !== "" && !held.has(decision.supersedes)) { rescued("superseded a decision the World does not hold"); return []; }
+            const sources = checkDecisionSources(decision.sources, citedReadings);
+            if (sources.length === 0) { rescued("a decision with no valid source dropped"); return []; }
+            const agreedBy = decision.agreedBy.filter((name) => {
+              if (speakers.has(name.trim().toLowerCase())) return true;
+              rescued("an agreed_by name that did not speak in the exchange dropped");
+              return false;
+            });
+            // A standing decision needs two distinct participants, Mates or members alike: who agreed, and who spoke in its line sources.
+            // With fewer it is kept as an open question, with its words and sources (it is given under the open cap like any other).
+            const participants = new Set([
+              ...agreedBy.map((name) => name.trim().toLowerCase()),
+              ...sources.flatMap((source) => (source.kind === "told_by_mate" || source.kind === "told_by_member" ? [spokenBy.get(source.messageId)?.trim().toLowerCase() ?? ""] : [])).filter((name) => name !== ""),
+            ]);
+            if (decision.status === "standing" && participants.size < 2) {
+              rescued("a standing decision with fewer than two participants kept as open");
+              return [{ statement: decision.statement, status: "open" as const, agreedBy: [], sources, importance: decision.importance, supersedes: decision.supersedes }];
+            }
+            return [{ statement: decision.statement, status: decision.status, agreedBy, sources, importance: decision.importance, supersedes: decision.supersedes }];
+          });
+          const withdraw = decided.withdraw.flatMap((item) => {
+            if (held.has(item.id)) return [item];
+            rescued("withdrew a decision the World does not hold");
+            return [];
+          });
+          const refused = await runner.run(as("character_write"), async (repositories) => {
+            const gone: string[] = [];
+            for (const { supersedes, ...decision } of addDecisions) {
+              if (!supersedes) { await repositories.channel.addWorldDecision(job.environmentId, decision); continue; }
+              // Another wrap-up may have retired the held decision since it was read: nothing changes, and it is logged.
+              if (!await repositories.channel.supersedWorldDecision(job.environmentId, supersedes, decision)) gone.push(supersedes);
+            }
+            for (const item of withdraw) await repositories.channel.retireWorldDecision(job.environmentId, item.id, item.reason);
+            return gone;
+          });
+          // Counted only once the change is saved: a rolled-back transaction refused nothing.
+          for (const supersedes of refused) {
+            log(`the World's decision ${supersedes} was no longer held, so the new decision was not saved`);
+            rescued("superseded a decision that was no longer held");
+          }
+        } catch (error) {
+          log(`the World's decisions weren't updated: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+
       // Every Mate that spoke, and every Mate that thought about something, reflects.
       const speakers = new Set([...said.flatMap((line) => (line.senderMateId === null ? [] : [line.senderMateId])), ...thoughts.map((thought) => thought.mateId)]);
             const exchangeFrom = said[0]?.createdAt ?? thoughts[0]!.createdAt;
@@ -1782,6 +1848,7 @@ async function loadScene(repositories: TenantRepositories, environmentId: string
   const recent = await repositories.channel.recent(environmentId, RECENT_LINES);
   const summary = await repositories.channel.summary(environmentId);
   const facts = await repositories.channel.worldFacts(environmentId);
+  const worldDecisions = await repositories.channel.worldDecisions(environmentId);
   const observation = observationId === null ? null : await repositories.channel.observation(environmentId, observationId);
   const stillKey = observation === null ? null : await repositories.channel.stillKey(environmentId, observation.mediaIds);
   const clock = worldClock(direction?.timeZone ?? "UTC");
@@ -1792,6 +1859,7 @@ async function loadScene(repositories: TenantRepositories, environmentId: string
     scenario: direction?.scenario ?? "",
     situation: summary?.summary ?? "",
     facts: givenFacts(facts, clock),
+    decisions: givenDecisions(worldDecisions, clock),
     actsOnItsOwn: direction?.actsOnItsOwn ?? false,
     crew,
     /** Times in the World's own clock, for the models; `at` stays exact for the code's own checks. */
@@ -1985,6 +2053,7 @@ function speakInput(
     scenario: scene.scenario,
     situation: scene.situation,
     facts: scene.facts,
+    decisions: scene.decisions,
     // After a Look_Again in its own open loop, its answer must carry its next move or end the loop.
     mate: mateSide(scene, mate, recalled, movement !== undefined && movement.loop !== null
       && sensed?.observationType === LOOK_AGAIN && sensed.providerId === mate.body?.providerId ? { ...movement, mustMove: true } : movement),
@@ -2054,6 +2123,7 @@ function thoughtInput(
     scenario: scene.scenario,
     situation: scene.situation,
     facts: scene.facts,
+    decisions: scene.decisions,
     mate: side,
     crew: scene.crew.filter((member) => member.id !== mate.id).map((member) => crewMember(member, scene.actions)),
     recent: scene.told.filter((line) => line.kind !== "director"),
@@ -2399,6 +2469,7 @@ function turnInputsJson(
   if (scene.situation.trim() !== "") items.push({ kind: "summary", text: scene.situation });
   // What the whole cast has established comes right after it (Requirement 6.3).
   for (const fact of scene.facts) items.push({ kind: "fact", text: fact.text });
+  for (const decision of scene.decisions) items.push({ kind: "decision", status: decision.status, text: decision.text });
   if (sensed !== null) {
     items.push({ kind: "observation", label: sensed.providerAlias, text: observationSummary(sensed) });
   }

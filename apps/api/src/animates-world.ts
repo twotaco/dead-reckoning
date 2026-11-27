@@ -378,6 +378,20 @@ export type DeviceActionView = Readonly<{
   evidence: OutcomeEvidenceView | null;
 }>;
 
+/** What the continuity endpoint returns for one Mate. */
+export type MateContinuityView = Readonly<{
+  thoughts: readonly Readonly<{ text: string; reason: string; spoke: boolean; at: string; }>[];
+  beliefs: readonly Readonly<{ summary: string; disposition: string; reason: string; }>[];
+  relationships: readonly Readonly<{ otherName: string; summary: string; reason: string; }>[];
+  people: readonly Readonly<{ name: string; learned: readonly string[]; }>[];
+  memories: readonly Readonly<{ title: string; createdAt: string; }>[];
+  embodiment: Readonly<{ label: string; status: "available" | "unavailable" | "unverified"; reason: string; }>;
+  actions: readonly Readonly<{
+    capability: string; state: DeviceActionView["state"]; outcome: DeviceActionView["outcome"];
+    summary: string; at: string;
+  }>[];
+}>;
+
 export function deviceActionView(action: DeviceActionSummary): DeviceActionView {
   const response = action.response ?? {};
   const said = typeof response.summary === "string" ? response.summary : null;
@@ -1032,7 +1046,7 @@ function projectFound(
  * A board's device is connected as it always was: its board is paired and active. A Gateway's device is connected
  * while its Gateway is online and its last Check_Round had a passing check. Decided from what is stored, with no flag.
  */
-function deviceConnected(device: WorkspaceSnapshot["devices"][number], now: Date): boolean {
+export function deviceConnected(device: WorkspaceSnapshot["devices"][number], now: Date): boolean {
   if (device.gateway === undefined || device.gateway === null) return device.status === "active";
   const online = device.gateway.lastSeenAt !== null && now.getTime() - Date.parse(device.gateway.lastSeenAt) < GATEWAY_ONLINE_MS;
   const inventory = (device.found?.inventory ?? {}) as { parts?: unknown };

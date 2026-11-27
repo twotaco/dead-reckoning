@@ -14,7 +14,7 @@ import type {
 } from "@dead-reckoning/postgres";
 
 import {
-  MATE_BRIEF_MAX, MateDraftError, SCENARIO_BRIEF_MAX, SCENARIO_MAX, type MateDraft, type MateDrafter, type ScenarioDrafter,
+  isRetired, MATE_BRIEF_MAX, MateDraftError, SCENARIO_BRIEF_MAX, SCENARIO_MAX, type MateDraft, type MateDrafter, type ScenarioDrafter,
   matePortraitPrompt, MAX_MEMBER_PORTRAIT_DESCRIPTION, memberPortraitPrompt, mentionedMates, parseWorldTheme, PortraitError, seal, signState, validateWorldTheme, verifyState, WorldThemeError,
   type PortraitPainter, type WorldTheme, type WorldThemeDesign,
 } from "@dead-reckoning/application";
@@ -22,8 +22,8 @@ import { draftPost, fitsLimit, PLATFORMS, PLATFORM_NAMES, PostError, type Platfo
 import type { ChannelMessageRecord, PostMode } from "@dead-reckoning/postgres";
 
 import {
-  CHANNEL_PAGE, channelEntry, deviceActionView, entryMedia, GATEWAY_ONLINE_MS, projectWorld, proposalView, viewPicture,
-  type ChannelPageView, type ClipMedia, type ProposalView, type WorldView,
+  CHANNEL_PAGE, channelEntry, deviceActionView, deviceConnected, entryMedia, GATEWAY_ONLINE_MS, projectWorld, proposalView, viewPicture,
+  type ChannelPageView, type ClipMedia, type MateContinuityView, type ProposalView, type WorldView,
 } from "./animates-world.js";
 import { installCommand, MAX_STILL_BYTES, newPairingCode } from "./controllers.js";
 import {
@@ -450,6 +450,103 @@ export class UserWorldsService {
         startsAfterSeconds: clip.startsAfterSeconds,
       })),
     };
+  }
+
+  /** A Mate's inner life: its thoughts, beliefs, relationships, people, memories, embodiment, and recent actions. */
+  async getMateInnerLife(accessToken: string | undefined, environmentId: string, mateId: string): Promise<MateContinuityView> {
+    const membership = await this.#membership(accessToken, environmentId);
+    return this.runner.run(contextFor(membership, "tenant_read"), async (repositories) => {
+      const [mate, crew, thoughts, actionRows, snapshot] = await Promise.all([
+        repositories.channel.mateById(environmentId, mateId),
+        repositories.channel.crew(environmentId),
+        repositories.channel.recentThoughtsFor(environmentId, mateId, 10),
+        repositories.deviceActions.recentActionsForMate(environmentId, mateId, 5),
+        repositories.world.loadWorkspace(environmentId),
+      ]);
+      if (mate === null) throw new UserWorldsError("not_found", "Mate not found.");
+
+      const continuity = mate.continuity as Record<string, unknown>;
+      const rawBeliefs = Array.isArray(continuity.beliefs) ? (continuity.beliefs as unknown[]) : [];
+      const rawRelationships = Array.isArray(continuity.relationships) ? (continuity.relationships as unknown[]) : [];
+      const rawPeople = Array.isArray(continuity.people) ? (continuity.people as unknown[]) : [];
+      const rawMemories = Array.isArray(continuity.memories) ? (continuity.memories as unknown[]) : [];
+
+      function isRec(v: unknown): v is Record<string, unknown> {
+        return typeof v === "object" && v !== null && !Array.isArray(v);
+      }
+
+      const beliefs = rawBeliefs
+        .filter((b) => isRec(b) && !isRetired(b))
+        .map((b) => {
+          const belief = b as Record<string, unknown>;
+          return {
+            summary: typeof belief.summary === "string" ? belief.summary : "",
+            disposition: typeof belief.disposition === "string" ? belief.disposition : "unresolved",
+            reason: typeof belief.reason === "string" ? belief.reason : "",
+          };
+        });
+
+      const relationships = rawRelationships
+        .filter((r) => isRec(r) && !isRetired(r))
+        .map((r) => {
+          const rel = r as Record<string, unknown>;
+          const other = crew.find((m) => m.id === rel.otherMateId);
+          return {
+            otherName: other?.name ?? "A Mate",
+            summary: typeof rel.summary === "string" ? rel.summary : "",
+            reason: typeof rel.reason === "string" ? rel.reason : "",
+          };
+        });
+
+      const people = rawPeople
+        .filter(isRec)
+        .map((p) => ({
+          name: typeof p.name === "string" ? p.name : "",
+          learned: Array.isArray(p.learned)
+            ? (p.learned as unknown[]).slice(-3).map((e) => (isRec(e) && typeof e.text === "string" ? e.text : String(e)))
+            : [],
+        }));
+
+      const memories = rawMemories
+        .filter((m) => isRec(m) && !isRetired(m))
+        .sort((a, b) => {
+          const ta = typeof (a as Record<string, unknown>).createdAt === "string" ? Date.parse((a as Record<string, unknown>).createdAt as string) : 0;
+          const tb = typeof (b as Record<string, unknown>).createdAt === "string" ? Date.parse((b as Record<string, unknown>).createdAt as string) : 0;
+          return tb - ta;
+        })
+        .slice(0, 20)
+        .map((m) => {
+          const mem = m as Record<string, unknown>;
+          return {
+            title: typeof mem.title === "string" ? mem.title : "",
+            createdAt: typeof mem.createdAt === "string" ? mem.createdAt : "",
+          };
+        });
+
+      const embodiment: MateContinuityView["embodiment"] = mate.body === null
+        ? { label: "No device", status: "unavailable", reason: "This Mate has no Body yet." }
+        : (() => {
+            const device = snapshot?.devices.find((d) => d.providerId === mate.body!.providerId);
+            if (device === undefined) {
+              return { label: mate.body!.alias, status: "unverified" as const, reason: "Device status could not be determined." };
+            }
+            const connected = deviceConnected(device, new Date());
+            if (connected) {
+              return { label: mate.body!.alias, status: "available" as const, reason: "Device is online." };
+            }
+            const reason = (device.gateway != null)
+              ? "Device is offline or not responding."
+              : "Board is not paired or active.";
+            return { label: mate.body!.alias, status: "unavailable" as const, reason };
+          })();
+
+      const actions = actionRows.map((a) => {
+        const view = deviceActionView(a);
+        return { capability: view.capability, state: view.state, outcome: view.outcome, summary: view.summary, at: view.at };
+      });
+
+      return { thoughts: thoughts.map((t) => ({ text: t.text, reason: t.reason, spoke: t.spoke, at: t.createdAt })), beliefs, relationships, people, memories, embodiment, actions };
+    });
   }
 
   // ── The signed-in member's name, portrait and pictures ─────────────────────
