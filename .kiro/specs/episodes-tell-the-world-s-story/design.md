@@ -40,11 +40,12 @@ Everything runs as the World's character agent with operation `episode_write`, i
 | Crew | `app.mate` | every Mate of the World, a paused one too: id, `display_name`, `profile` as stored (identity, traits, voice, background, sample lines, `speechVoice`), and its live Body. The Body is its capabilities that are neither hidden nor removed, with reads and queries only when turned on, each with its registry summary, read with the same registry lookup `ChannelRepository.crew` uses. The rest of that query is not needed |
 | Members | `app.member_profile` | the name each member uses in the World |
 | Channel_Lines | `app.channel_message` | in range: sender kind, Mate id or member id, label, body, `media_ids`, `observation_ids`, `request->>'picture'` |
-| Thoughts | `app.mate_thought` | in range: Mate, `perception_id`, `perception_kind`, `moment_id`, `thought`, `importance`, `spoke`, `channel_message_id` |
+| Thoughts | `app.mate_thought` | in range: Mate, `perception_id`, `perception_kind`, `moment_id`, `thought`, `importance`, `spoke`, `channel_message_id`, `cited_ids` |
 | Actions | `app.action_record` | created in range: Mate, `requested_by`, the device and capability, `purpose` (what it asked for), `channel_message_id` (the line that proposed it), `asked_in_message_id`, `approval_status`, `command_status`, `outcome`, `outcome_reason`, `blocked_reason`, `result_observation_id` |
 | Observations and media | as today | with today's filters: hidden or turned-off capabilities and `NOT_HEARD_SQL` |
-| Excluded observation ids | `app.observation` | failing either filter, and either in range or referred to by the day's Thoughts (`perception_id`), lines (`observation_ids`), actions (`result_observation_id`), Memories or Beliefs (their sources), so their Moments can be dropped. Only the ids are read |
-| World_Facts | `app.world_fact` | those holding at the end of the day (established before it ended and not retired by then), and those established during the day. `since` is `established_at`, and `before` is the statement of the fact it replaced |
+| Excluded observation ids | `app.observation` | failing either filter, and either in range or referred to by the day's Thoughts (`perception_id`, `cited_ids`), lines (`observation_ids`), actions (`result_observation_id`), Memories, Beliefs or World_Facts (their sources), or by the earlier lines below, so their Moments can be dropped. Only the ids are read, as a `UNION` of a read by time and a read by id, so each uses its index |
+| Excluded line ids | `app.channel_message` | lines of earlier days that the day's records refer to (a Thought's Perception or citation, an action's lines, a Memory's, Belief's or fact's sources) and that rest on an excluded observation: the line cites one, or a Thought that became the line was about or cited one. Only the ids are given |
+| World_Facts | `app.world_fact` | those holding at the end of the day (established before it ended and not retired by then), and those established during the day. `since` is `established_at`, `before` is the statement of the fact it replaced, and the Observation and line ids its `sources` cite are kept |
 | Memories | `app.mate.continuity` | active memories with `createdAt` in the day, plus up to 5 per Mate by importance, the newest first on a tie, created before the day ended, that bear on the day (a source cites one of the day's Observations or lines) |
 | Beliefs | `app.mate.continuity` | active beliefs, except one formed after the day, with `formedAt`, `changedAt` and `earlier` where present. A Belief changed today when `changedAt` or `formedAt` falls in the day |
 | Summary at start | `app.world_summary_version` | the latest version saved before local midnight, else `app.world_summary` |
@@ -94,7 +95,7 @@ Where the fields come from:
 - **Members.** A member who wrote but has no name in the World is named by the line's label.
 - **Memories.** `take` is empty when the Memory has none.
 - **Actions.** `mateKey` is absent for an action the owner asked for directly. `asked` is `purpose`. `outcome` is the stored outcome, or else the approval status, or `no outcome yet` when approved. `reason` is `outcome_reason`, or else `blocked_reason`.
-- **Lines.** A member's line that only showed a picture reads `<name> showed a picture`, as the Mates were told it. A line's `captureKeys` are the pictures it showed and the captures of the Observations it cites. `pictureNote` is given only to a line that is not a member's and showed a picture.
+- **Lines.** A member's line that only showed a picture reads `<name> showed a picture`, as the Mates were told it. A line's `captureKeys` are the pictures it showed and the captures of the Observations it cites. `pictureNote` is given only to a line that is not a member's and whose pictures include a still or clip of the day.
 
 **Keys.** The model sees short keys, made with `short-ids.ts` as the Channel does: `m` a Mate, `y` a member, `c` a capture, `t` a Thought, `l` a line, `a` an action, `f` a fact, `b` a Belief, `e` a Memory and `k` a Moment, numbered without padding (`c3`, `t12`). Each prefix is numbered on its own, so the Channel's keys are unchanged. They are shorter than uuids, and they leave no stored id for the model to copy. Every item keeps its stored id beside its key. The saved plan holds both (Requirement 6.5). Keys are given in a fixed order before the budget leaves anything out, so the same rows always give the same keys and trimming never renumbers them.
 
@@ -110,9 +111,11 @@ Where the fields come from:
 
 **Exclusions** (Requirements 1.4, 1.5):
 
-- A Moment is dropped whole, with its captures, Thoughts, lines and actions, when any of its Thoughts is about an excluded observation id or about a line that was dropped. So is a Moment that holds a line citing an excluded observation id. This repeats until nothing more is dropped, so a Moment told from a dropped one goes too.
+- A Moment is dropped whole, with its captures, Thoughts, lines and actions, when any of its Thoughts is about or cites an excluded observation id or a line that was dropped. So is a Moment that holds a line citing an excluded observation id, and a Moment holding an action whose result is an excluded observation. Lines of earlier days among the excluded line ids count as dropped lines. This repeats until nothing more is dropped, so a Moment told from a dropped one goes too.
+- The captures of a dropped Moment go with it: those it began with, its lines' and its actions' results. They never come back as Moments of their own. A capture that a kept Moment also holds stays there.
+- An action whose result is an excluded observation is dropped, with its Moment.
 - A line that cites an excluded observation id is dropped, and so is an action whose proposing line was dropped.
-- A Memory or Belief whose sources cite an excluded observation id, or a line that was dropped, is left out.
+- A World_Fact, Memory or Belief whose sources cite an excluded observation id, or a line that was dropped, is left out.
 - A member's line keeps its words and loses its `media_ids`.
 - Assembly writes nothing and changes nothing it is given. Media is fetched only after the budget, for the captures kept and the earlier episodes' covers.
 
@@ -238,7 +241,7 @@ CREATE TABLE app.world_summary_version (
 CREATE INDEX world_summary_version_at_idx ON app.world_summary_version (organization_id, environment_id, saved_at DESC);
 ```
 
-- **Who writes.** A `SECURITY DEFINER` trigger, `AFTER INSERT OR UPDATE` on `app.world_summary`, appends the new row. The runtime role gets `SELECT` only: no insert, update or delete. The read policy is the summary's: environment scope.
+- **Who writes.** A `SECURITY DEFINER` trigger function on `app.world_summary` appends the new row: `AFTER INSERT` always, and `AFTER UPDATE` only `WHEN` the summary or `through_sequence` changed, so an update that only moves `thoughts_through` adds no version. The runtime role gets `SELECT` only: no insert, update or delete. The read policy is the summary's: environment scope. As with `app.pending_work`, the function inserts as the migration owner, which must bypass row security, since the table forces it and has no insert policy.
 - **Clearing.** An `AFTER DELETE` trigger on `app.world_summary` deletes that World's versions, so clearing the summary clears its history (Requirement 9.6).
 - **Isolation.** The table joins `world-isolation-manifest.ts`.
 - **No backfill.** History begins at the migration.
@@ -262,8 +265,9 @@ Every Mate input maps beliefs field by field: `recalled.beliefs.map(({ summary, 
 ## Migration `1762100000092_episodes_tell_the_world_s_story.sql`
 
 1. `CREATE POLICY mate_thought_select_episode ON app.mate_thought FOR SELECT TO dead_reckoning_runtime USING (app.current_principal_type() = 'background_agent' AND app.principal_has_environment_scope(organization_id, environment_id) AND app.operation_is('episode_write'));` This is the same as the existing policy with only the operation changed (Requirement 1.8).
-2. `app.world_summary_version`, its grants, RLS, read policy and the two triggers.
-3. Down: drop all of the above.
+2. `app.world_summary_version`, its grants, RLS, read policy, the two append triggers (insert, and update when the summary or its position changed) and the delete trigger.
+3. Indexes on `(organization_id, environment_id, created_at)` for `app.mate_thought`, `app.channel_message` and `app.action_record`, which the day's reads use (checked with `EXPLAIN` on 60,000 rows).
+4. Down: drop all of the above.
 
 The migration grants no write to the runtime role and weakens no policy. The migration test checks that the old policy is unchanged, and that a member principal still reads no Thoughts.
 
