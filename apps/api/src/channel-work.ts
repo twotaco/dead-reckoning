@@ -1374,7 +1374,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           },
           held,
         }));
-        const reflectedAt = new Date().toISOString();
+        const reflectedAt = new Date(now()).toISOString();
         // When each belief formed and changed is kept beside it, for episodes; no Mate or Director is given it.
         const continuity = stampBeliefs(mate.continuity, grownContinuity(mate.continuity, reflection, gathered.crew, {
           organizationId: job.organizationId, environmentId: job.environmentId, cited: [...new Set([...told, ...mine])].slice(0, 5), at: reflectedAt,

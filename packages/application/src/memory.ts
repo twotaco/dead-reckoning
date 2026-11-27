@@ -161,6 +161,9 @@ function withHistoryOf(belief: Record_, from: Record_): Record_ {
  * for a held Belief, so one stored before Belief_History never gets an invented time (Requirement 9.3). History is
  * always read from `previous`, since a reflection rebuilds the Beliefs it lists without it. Nothing else changes: the
  * Beliefs keep their order and every other field, and no Mate or Director input reads these fields (Requirement 9.4).
+ * A Belief others were merged into (retired with `reason: "merged"` and `into` its id) takes the earliest `formedAt` of
+ * them all; it stays absent when none has one. This is done here, not in `applyConsolidation`, because the history is
+ * always taken from `previous`, which would undo it.
  */
 export function stampBeliefs(
   previous: Readonly<Record<string, unknown>>,
@@ -184,7 +187,23 @@ export function stampBeliefs(
     ].slice(0, EARLIER_BELIEFS_KEPT);
     return { ...withHistoryOf(belief, before), changedAt: at, earlier };
   });
-  return { ...next, beliefs };
+  // A Belief that Consolidation merged others into formed when the earliest of them did, if any of them has a time.
+  const absorbed = new Map<string, string[]>();
+  for (const belief of next.beliefs) {
+    if (!isRecord(belief) || typeof belief.id !== "string" || !isRecord(belief.retired)) continue;
+    const { reason, into } = belief.retired;
+    if (reason !== "merged" || typeof into !== "string" || into === belief.id) continue;
+    const formed = held.get(belief.id)?.formedAt;
+    if (typeof formed === "string") absorbed.set(into, [...(absorbed.get(into) ?? []), formed]);
+  }
+  return {
+    ...next,
+    beliefs: beliefs.map((belief) => {
+      if (!isRecord(belief) || typeof belief.id !== "string" || !absorbed.has(belief.id)) return belief;
+      const times = [...absorbed.get(belief.id)!, ...(typeof belief.formedAt === "string" ? [belief.formedAt] : [])];
+      return { ...belief, formedAt: times.sort((a, b) => Date.parse(a) - Date.parse(b))[0] };
+    }),
+  };
 }
 
 // ── Memory_Decision (task 3) ────────────────────────────────────────────────

@@ -1,7 +1,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
-import { EARLIER_BELIEFS_KEPT, stampBeliefs } from "./memory.js";
+import { applyConsolidation, EARLIER_BELIEFS_KEPT, stampBeliefs } from "./memory.js";
 
 type Stored = Record<string, unknown>;
 
@@ -97,6 +97,28 @@ describe("Belief_History", () => {
     const retired = stampBeliefs(formed, { beliefs: [{ id: "b1", summary: "S", disposition: "supported", retired: { at: "2026-11-27T02:00:00.000Z", reason: "merged" } }] }, "2026-11-27T02:00:00.000Z");
     expect(beliefsOf(retired)[0]).toMatchObject({ formedAt: "2026-11-27T01:00:00.000Z", changedAt: "2026-11-27T01:00:00.000Z" });
     expect(beliefsOf(retired)[0]).not.toHaveProperty("earlier");
+  });
+
+  it("gives a belief Consolidation merged another into the earlier of their formedAt times, and none when neither has one", () => {
+    const merge = { beliefs: [], mergeBeliefs: [{ keep: "keep", retire: ["gone"] }], merge: [], lower: [], contradicted: [] };
+    const context = { at: "2026-11-27T00:00:00.000Z", newId: () => "new", organizationId: "o", environmentId: "e" };
+    const held = (id: string, formedAt?: string) => ({
+      id, summary: `Belief ${id}.`, disposition: "supported", reason: "r", citations: [], sources: [], formedFrom: [],
+      ...(formedAt === undefined ? {} : { formedAt, changedAt: formedAt }),
+    });
+    const merged = (keep?: string, gone?: string) => {
+      const previous = { memories: [], beliefs: [held("keep", keep), held("gone", gone)] };
+      const saved = stampBeliefs(previous, applyConsolidation(previous, merge, context).continuity, context.at);
+      return beliefsOf(saved).find((item) => item.id === "keep")!;
+    };
+    expect(merged("2026-11-10T00:00:00.000Z", "2026-11-02T00:00:00.000Z")).toMatchObject({ formedAt: "2026-11-02T00:00:00.000Z", changedAt: "2026-11-10T00:00:00.000Z" });
+    expect(merged("2026-11-02T00:00:00.000Z", "2026-11-10T00:00:00.000Z").formedAt).toBe("2026-11-02T00:00:00.000Z");
+    expect(merged(undefined, "2026-11-02T00:00:00.000Z").formedAt).toBe("2026-11-02T00:00:00.000Z");
+    expect(merged()).not.toHaveProperty("formedAt");
+    // Only the history changes: the merge's own result, without it, is untouched.
+    const previous = { memories: [], beliefs: [held("keep", "2026-11-10T00:00:00.000Z"), held("gone", "2026-11-02T00:00:00.000Z")] };
+    const applied = applyConsolidation(previous, merge, context).continuity;
+    expect(beliefsOf(stampBeliefs(previous, applied, context.at)).map(strip)).toEqual(beliefsOf(applied).map(strip));
   });
 
   it("leaves a belief with no id, and a continuity with no beliefs, as they are", () => {

@@ -3495,7 +3495,7 @@ describe("Belief_History and Summary_Versions are given to no Mate and no Direct
   // The same wording the default reflection gives, so a wrap-up meets a belief it already holds.
   const rail = belief("b1", "Something uses the east rail at night.", "suspected");
   const owner = belief("b2", "The owner visits on weekends.", "supported", { sources: [{ kind: "told_by_member", messageId: "l2" }] });
-  const light = belief("b3", "The deck light is off.", "supported", { retired: { at: "2026-11-06T00:00:00.000Z", reason: "merged", into: "b2" } });
+  const light = belief("b3", "The deck light is off.", "supported", { retired: { at: "2026-11-06T00:00:00.000Z", reason: "contradicted" } });
   const plain = {
     beliefs: [rail, owner, light],
     memories: [memory("mem-a", "2026-11-06T20:00:00.000Z"), memory("mem-b", "2026-11-07T01:00:00.000Z")],
@@ -3573,22 +3573,62 @@ describe("Belief_History and Summary_Versions are given to no Mate and no Direct
     for (const text of [...Object.values(withIt.given), withIt.recorded]) expect(text).not.toMatch(/formedAt|changedAt|"earlier"|"until"/u);
   });
 
-  it("is kept by the saves after a reflection and after a Consolidation, and a belief stored without times gets none", async () => {
+  it("is kept from a reflection through the Consolidation after it, and a belief stored without times gets none", async () => {
+    // Stored before Belief_History and unchanged by the wrap-up: no invented times.
     const without = await everythingGiven(plain);
-    const withIt = await everythingGiven(withHistory);
     const beliefsSaved = (saves: unknown[][], mateId: string) => saves.filter((args) => args[1] === mateId)
       .map((args) => (args[2] as { beliefs: Record<string, unknown>[] }).beliefs);
-    // Moulder is saved by its reflection and then by its Consolidation.
-    expect(beliefsSaved(withIt.saved, "moulder")).toHaveLength(2);
-    for (const beliefs of beliefsSaved(withIt.saved, "moulder")) {
-      expect(beliefs.find((held) => held.id === "b1")).toMatchObject({ formedAt: "2026-11-01T00:00:00.000Z", changedAt: "2026-11-05T00:00:00.000Z" });
-      expect(beliefs.find((held) => held.id === "b2")).not.toHaveProperty("formedAt");
-      expect(beliefs.find((held) => held.id === "b2")?.earlier).toEqual([{ summary: "The owner visits on weekends.", disposition: "suspected", until: "2026-11-05T00:00:00.000Z" }]);
-    }
-    // Stored before Belief_History and unchanged by the wrap-up: no invented times.
     expect(beliefsSaved(without.saved, "moulder")).toHaveLength(2);
     for (const beliefs of beliefsSaved(without.saved, "moulder")) {
       for (const held of beliefs) for (const key of HISTORY) expect(held).not.toHaveProperty(key);
+    }
+
+    // End to end, each save read back by the next: Moulder's reflection rewords b2, then Consolidation reads that and saves.
+    const originals = [...crew];
+    const at = new Date(NOW).toISOString();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    try {
+      crew.forEach((mate, index) => { crew[index] = { ...mate, continuity: withHistory }; });
+      const line = (sequence: number, senderMateId: string | null, body: string) => ({
+        id: `m${sequence}`, sequence, senderKind: senderMateId === null ? "member" : "mate", senderMateId, senderLabel: senderMateId ?? "Owner", body,
+        observationIds: [], createdAt: "2026-11-07T02:20:00.000Z",
+      });
+      const world = harness({
+        now: () => NOW, persistSaves: true, scenario: "Dead Reckoning.", summary: { summary: "Quiet.", throughSequence: 3 },
+        since: [line(4, null, "Anything on the deck?"), line(6, "moulder", "The owner again."), line(7, "moulder", "Most weekends, I'd say.")],
+      });
+      const reflected = world.model.reflect.getMockImplementation()!;
+      world.model.reflect.mockImplementation(async (input) => ({
+        ...await reflected(input),
+        beliefs: input.mate.name === "Moulder" ? [{ id: "b2", summary: "The owner visits most weekends.", disposition: "supported" }] : [],
+      }));
+      await world.run("wrap_up", {});
+      await world.run("consolidate", { mateId: "moulder" });
+      // Consolidation was given the reworded belief, so it read what the reflection saved.
+      expect(world.model.consolidate.mock.calls[0]![0].beliefs.find((held) => held.id === "b2")?.summary).toBe("The owner visits most weekends.");
+      const saves = beliefsSaved(world.continuities, "moulder");
+      expect(saves).toHaveLength(2);
+      expect((crew[0]!.continuity as { beliefs: unknown[] }).beliefs).toEqual(saves[1]);
+      for (const beliefs of saves) {
+        // Changed by the reflection: changed now, its earlier wordings newest first, and still no formedAt.
+        const owner = beliefs.find((held) => held.id === "b2")!;
+        expect(owner).toMatchObject({ summary: "The owner visits most weekends.", changedAt: at });
+        expect(owner).not.toHaveProperty("formedAt");
+        expect(owner.earlier).toEqual([
+          { summary: "The owner visits on weekends.", disposition: "supported", until: at },
+          { summary: "The owner visits on weekends.", disposition: "suspected", until: "2026-11-05T00:00:00.000Z" },
+        ]);
+        // Unchanged: exactly the history it held.
+        expect(beliefs.find((held) => held.id === "b1")).toMatchObject({
+          formedAt: "2026-11-01T00:00:00.000Z", changedAt: "2026-11-05T00:00:00.000Z",
+          earlier: [{ summary: "Something was on the rail.", disposition: "suspected", until: "2026-11-05T00:00:00.000Z" }],
+        });
+        expect(beliefs.find((held) => held.id === "b3")).toMatchObject({ formedAt: "2026-11-01T00:00:00.000Z", changedAt: "2026-11-01T00:00:00.000Z" });
+      }
+    } finally {
+      vi.useRealTimers();
+      originals.forEach((mate, index) => { crew[index] = mate; });
     }
   });
 
