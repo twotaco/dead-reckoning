@@ -58,7 +58,7 @@ Rules that hold for every group:
 
 - [ ] 4. Close the story in the docs
   - [x] 4.1 Set the story's line in `docs/epics/mates-and-the-channel.md` to link to `.kiro/specs/a-world-keeps-its-decisions/` and show status in progress.
-  - [ ] 4.2 Run `git fetch origin` and `git merge origin/main`, resolve any conflicts, and re-run the checks.
+  - [x] 4.2 Run `git fetch origin` and `git merge origin/main`, resolve any conflicts, and re-run the checks.
   - [ ] 4.3 Before the pull request, list every table, column, function, file, setting, endpoint and command the change adds or relies on, each marked existing (with its file) or new (with the task that creates it). Put the list in the pull request description.
   - [ ] 4.4 Open the pull request for groups 1 to 3. The pull request description ends with: Built with Kiro Crew, started from Epic Board · Story: A World keeps its decisions · <harness>, <model>. Checks for this group were skipped because only Markdown changed. If code changed, include the check results.
 
