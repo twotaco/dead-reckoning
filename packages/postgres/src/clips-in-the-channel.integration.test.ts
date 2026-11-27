@@ -7,7 +7,7 @@ import { PgTenantTransactionRunner, type VerifiedPrincipalContext } from "./tran
 
 /**
  * Camera detections with clips, group 2: the clips a member plays from the Channel and the device page, read in the
- * member's own context, and migration 089's Down section. Runs only with POSTGRES_TEST_DATABASE_URL.
+ * member's own context, and migration 093's Down section. Runs only with POSTGRES_TEST_DATABASE_URL.
  */
 const databaseUrl = process.env.POSTGRES_TEST_DATABASE_URL;
 const describeDatabase = databaseUrl ? describe : describe.skip;
@@ -36,7 +36,7 @@ const member = (world: string): VerifiedPrincipalContext => ({
 });
 
 async function removeFixture(pool: Pool): Promise<void> {
-  for (const table of ["media_object", "observation", "installed_device", "provider", "membership", "environment"]) {
+  for (const table of ["media_object", "observation", "provider_capability", "installed_device", "provider", "membership", "environment"]) {
     await pool.query(`DELETE FROM app.${table} WHERE organization_id = $1`, [ids.organization]);
   }
   await pool.query("DELETE FROM app.app_user WHERE id = $1", [ids.admin]);
@@ -131,8 +131,22 @@ describeDatabase("clips a member plays (Camera detections with clips, group 2)",
     expect(malformed).toEqual([]);
   });
 
-  it("migration 089's Down section restores 074's app.agent_read_events and drops app.agent_clip_keys", async () => {
-    const text = migration("1762100000089_agent_reads_see_clips.sql");
+  it("lists no clip from a sense the owner hid or switched off", async () => {
+    await pool.query(`INSERT INTO app.provider_capability (organization_id, environment_id, provider_id, name, kind, hidden_by_owner)
+      VALUES ($1, $2, $3, 'onvif.event-observation', 'read', true)`, [ids.organization, ids.world, ids.camera]);
+    try {
+      expect(await runner.run(member(ids.world), (repositories) => repositories.channel.deviceClips(ids.world, ids.camera, 10))).toEqual([]);
+      await pool.query("UPDATE app.provider_capability SET hidden_by_owner = false, owner_enabled = false WHERE provider_id = $1", [ids.camera]);
+      expect(await runner.run(member(ids.world), (repositories) => repositories.channel.deviceClips(ids.world, ids.camera, 10))).toEqual([]);
+      await pool.query("UPDATE app.provider_capability SET owner_enabled = true WHERE provider_id = $1", [ids.camera]);
+      expect(await runner.run(member(ids.world), (repositories) => repositories.channel.deviceClips(ids.world, ids.camera, 10))).toHaveLength(2);
+    } finally {
+      await pool.query("DELETE FROM app.provider_capability WHERE provider_id = $1", [ids.camera]);
+    }
+  });
+
+  it("migration 093's Down section restores 074's app.agent_read_events and drops app.agent_clip_keys", async () => {
+    const text = migration("1762100000093_agent_reads_see_clips.sql");
     const down = text.slice(text.indexOf("-- Down Migration"));
     const original = migration("1762100000074_board_voice_and_motion.sql");
     const start = original.indexOf("CREATE OR REPLACE FUNCTION app.agent_read_events(");
@@ -154,8 +168,58 @@ describeDatabase("clips a member plays (Camera detections with clips, group 2)",
     expect((await pool.query("SELECT to_regprocedure('app.agent_clip_keys(uuid, uuid, jsonb)') AS here")).rows[0].here).not.toBeNull();
   });
 
-  it("migration 089 changes no table, policy or grant", () => {
-    const up = migration("1762100000089_agent_reads_see_clips.sql").split("-- Down Migration")[0]!;
+  it("migration 093 changes no table, policy or grant", () => {
+    const up = migration("1762100000093_agent_reads_see_clips.sql").split("-- Down Migration")[0]!;
     expect(up).not.toMatch(/\b(CREATE|ALTER|DROP) (TABLE|POLICY)\b|\bGRANT\b/u);
+  });
+});
+
+/** The seed World's character agent, as the Channel's work runs a Mate's turn. */
+const seed = Object.freeze({
+  organization: "70adca9e-1562-4f58-bc85-d810278f33c1",
+  environment: "f6f357b8-490c-437a-83ea-f0fb88a421de",
+  agent: "d504c891-d4d7-43ba-b30e-8fd9540f134b",
+  camera: "66000000-0000-4000-8000-000000000071",
+  detection: "66000000-0000-4000-8000-000000000072",
+  clip: "66000000-0000-4000-8000-000000000073",
+});
+
+describeDatabase("a Mate's own clips, read as the character agent (Camera detections with clips, Requirement 5.4)", () => {
+  let pool: Pool;
+  let runner: PgTenantTransactionRunner;
+  const asAgent: VerifiedPrincipalContext = {
+    principalId: seed.agent, principalType: "background_agent", organizationId: seed.organization,
+    environmentIds: [seed.environment], operation: "character_write",
+  };
+  const remove = async () => {
+    await pool.query("DELETE FROM app.media_object WHERE id = $1", [seed.clip]);
+    await pool.query("DELETE FROM app.observation WHERE id = $1", [seed.detection]);
+    await pool.query("DELETE FROM app.installed_device WHERE provider_id = $1", [seed.camera]);
+    await pool.query("DELETE FROM app.provider WHERE id = $1", [seed.camera]);
+  };
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: databaseUrl, max: 2 });
+    runner = new PgTenantTransactionRunner(pool);
+    await remove();
+    await pool.query("INSERT INTO app.provider (id, organization_id, environment_id, kind, display_alias) VALUES ($1, $2, $3, 'installed_device', 'Clips test cam')",
+      [seed.camera, seed.organization, seed.environment]);
+    await pool.query(`INSERT INTO app.installed_device (provider_id, organization_id, environment_id, device_model_id)
+      VALUES ($1, $2, $3, (SELECT id FROM catalog.device_model WHERE slug = 'tplink-tapo-c520ws'))`, [seed.camera, seed.organization, seed.environment]);
+    await pool.query(`INSERT INTO app.observation (id, organization_id, environment_id, provider_id, provider_kind, source_identity,
+        source_time_status, observation_type, fact, idempotency_key)
+      VALUES ($1, $2, $3, $4, 'installed_device', 'clips', 'unavailable', 'onvif.event-observation', '{"summary":"Motion."}'::jsonb, $5)`,
+    [seed.detection, seed.organization, seed.environment, seed.camera, `clips-${seed.detection}`]);
+    await pool.query(`INSERT INTO app.media_object (id, organization_id, environment_id, object_key, media_kind, mime_type, status, observation_id)
+      VALUES ($1, $2, $3, 'clips/seed.mp4', 'clip', 'video/mp4', 'available', $4)`, [seed.clip, seed.organization, seed.environment, seed.detection]);
+  });
+  afterAll(async () => {
+    await remove();
+    await pool.end();
+  });
+
+  it("reads its Body's clips under the character agent's own context, as every Mate turn does", async () => {
+    const clips = await runner.run(asAgent, (repositories) => repositories.channel.deviceClips(seed.environment, seed.camera, 3));
+    expect(clips.map((clip) => [clip.id, clip.observationId, clip.summary])).toEqual([[seed.clip, seed.detection, "Motion."]]);
   });
 });

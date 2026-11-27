@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { BedrockChannelModel, mateTurnSchema, validateMateTurn, type MateTurnInput, type OwnClip } from "./channel.js";
+import { BedrockChannelModel, MATE_SYSTEM_CLIPS, mateTurnSchema, validateMateTurn, withClips as withClipsNote, type MateTurnInput, type OwnClip } from "./channel.js";
 
 /** Camera detections with clips, Requirement 5: a Mate may show one of its own Body's clips, never watch one. */
 const base: MateTurnInput = {
@@ -70,5 +70,14 @@ describe("a Mate shows one of its own clips (Camera detections with clips, Requi
     expect(data.clips).toEqual([clip]);
     expect(content.some((block) => block.video !== undefined)).toBe(false);
     expect(content.some((block) => block.image !== undefined)).toBe(false);
+  });
+});
+
+describe("the clips note (Camera detections with clips, Requirement 5.3)", () => {
+  it("is added to the system prompt only for a Mate offered clips, and says it cannot watch them", () => {
+    expect(withClipsNote("SYSTEM", {})).toBe("SYSTEM");
+    expect(withClipsNote("SYSTEM", { clips: [] })).toBe("SYSTEM");
+    expect(withClipsNote("SYSTEM", { clips: [clip] })).toBe(`SYSTEM\n${MATE_SYSTEM_CLIPS}`);
+    expect(MATE_SYSTEM_CLIPS).toContain("you cannot watch them");
   });
 });

@@ -3961,42 +3961,145 @@ class TestClipRecorderSettings(unittest.TestCase):
 
 
 class TestClipsOnlyFromACameraThatAnswers(PtzCase):
-    """Camera detections with clips, Requirement 8.2: no clip from a camera that isn't reachable or whose still check hasn't passed."""
+    """Camera detections with clips, Requirements 1.1 and 8.2: a clip starts the moment a detection fires, before its still
+    and its Observation, only from a camera whose still check has passed, and is linked to the Observation once sent."""
 
     MESSAGE = {"topic": "tns1:RuleEngine/CellMotionDetector/Motion", "source": {}, "data": {"IsMotion": "true"}}
 
-    def run_detection(self, driver):
-        sent = []
+    def run_detection(self, driver, send=True):
+        order = []
+        self.sent_later = []
 
         def report(feature, summary, picture=None, details=None, value=None, source_time=None, key=None, answers_action=None, on_sent=None):
+            order.append("reported")
             self.reports.append({"feature": feature, "summary": summary, "picture": picture, "details": details or {}})
-            if on_sent is not None:
+            if on_sent is not None and send:
                 on_sent("obs-1")
-        driver._report = report
-        driver._clip_recorder.detection = lambda obs_id: sent.append(obs_id)
-        driver._on_detection_start("IsMotion", self.MESSAGE)
-        return sent
+            elif on_sent is not None:
+                self.sent_later.append(on_sent)
+        take_still = driver._take_still
 
-    def test_a_clip_starts_once_the_still_check_has_passed_and_the_detection_has_its_picture(self):
+        def still():
+            order.append("still")
+            return take_still()
+        driver._report = report
+        driver._take_still = still
+        linked = {"obs_id": None, "sent_after": None}
+        started = []
+        driver._clip_recorder.detection = lambda obs_id, detected_at=None: (order.append("clip"), started.append(detected_at), linked)[2]
+        driver._on_detection_start("IsMotion", self.MESSAGE)
+        return order, started, linked
+
+    def test_a_clip_starts_before_the_still_and_is_linked_once_the_observation_is_sent(self):
         driver = self.driver()
         driver.check()
-        self.assertEqual(self.run_detection(driver), ["obs-1"])
+        before = time.time()
+        order, started, linked = self.run_detection(driver)
+        self.assertEqual(order, ["clip", "still", "reported"])
+        self.assertGreaterEqual(started[0], before)
+        self.assertEqual(linked["obs_id"], "obs-1")
+        self.assertGreaterEqual(linked["sent_after"], 0.0)
         driver.stop()
 
     def test_no_clip_before_the_still_check_has_passed(self):
         driver = self.driver()
-        self.assertEqual(self.run_detection(driver), [])
+        order, started, _ = self.run_detection(driver)
+        self.assertEqual(started, [])
+        self.assertNotIn("clip", order)
         self.assertEqual(len(self.of("motion")), 1)
         driver.stop()
 
-    def test_no_clip_when_the_camera_gave_no_picture_for_the_detection(self):
+    def test_an_observation_sent_late_from_the_outbox_still_gets_its_clip_and_says_how_late(self):
         driver = self.driver()
         driver.check()
-        driver._take_still = lambda: (None, "The camera didn't answer.")
-        self.assertEqual(self.run_detection(driver), [])
-        # The detection is still reported, with its words.
-        self.assertIn("The picture didn't come.", self.of("motion")[0]["summary"])
+        _, _, linked = self.run_detection(driver, send=False)
+        self.assertIsNone(linked["obs_id"])
+        with unittest.mock.patch("time.time", return_value=time.time() + 120):
+            self.sent_later[0]("obs-late")
+        self.assertEqual(linked["obs_id"], "obs-late")
+        self.assertGreaterEqual(linked["sent_after"], 119)
         driver.stop()
+
+
+class TestClipTiming(unittest.TestCase):
+    """Camera detections with clips, Requirements 1.9 and 2.1: a clip is dated from its detection, waits for its
+    Observation, and keeps the first Observation of a recording."""
+
+    def setUp(self):
+        self.uploads = []
+
+        def fake_upload(server, token, device_id, obs_id, mp4_path, captured_offset_seconds=0.0, sent_after_seconds=None):
+            self.uploads.append({"obs_id": obs_id, "offset": captured_offset_seconds, "sent_after": sent_after_seconds})
+            return "media-1"
+        for patcher in (unittest.mock.patch.object(gw, "upload_clip_for_device", fake_upload),
+                        unittest.mock.patch("time.sleep", lambda seconds: None)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.recorder = gw.ClipRecorder("dev-1", "stream2", 10, 10, 200, "1.2.3.4", "u", "p", 554, "https://x", "t", lambda: False)
+        self.recorder._stop_event.set()
+
+    def clip_file(self):
+        fd, path = tempfile.mkstemp(suffix=".mp4")
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(b"mp4")
+        return path
+
+    def test_the_delay_runs_from_the_detection_to_the_first_frame_and_the_send_delay_goes_with_it(self):
+        linked = {"obs_id": "obs-1", "sent_after": 1.5}
+        self.recorder._finish(self.clip_file(), None, 1000.0, 1003.25, linked=linked)
+        self.assertEqual(self.uploads, [{"obs_id": "obs-1", "offset": 3.25, "sent_after": 1.5}])
+
+    def test_a_clip_waits_for_its_observation_rather_than_upload_without_it(self):
+        linked = {"obs_id": None, "sent_after": None}
+        calls = []
+
+        def sleep(seconds):
+            calls.append(seconds)
+            if len(calls) == 2:
+                self.recorder.link(linked, "obs-late", 42.0)
+        with unittest.mock.patch("time.sleep", sleep):
+            self.recorder._finish(self.clip_file(), None, 1000.0, 1002.0, linked=linked)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.uploads, [{"obs_id": "obs-late", "offset": 2.0, "sent_after": 42.0}])
+
+    def test_a_recording_keeps_the_first_observation_sent(self):
+        linked = {"obs_id": None, "sent_after": None}
+        self.recorder.link(linked, "obs-1", 0.5)
+        self.recorder.link(linked, "obs-2", 0.7)
+        self.assertEqual(linked, {"obs_id": "obs-1", "sent_after": 0.5})
+        self.recorder.link(None, "obs-3")
+
+    def test_the_first_frame_is_the_first_tick_the_file_has_anything_in_it(self):
+        recorder = self.recorder
+        path = self.clip_file()
+
+        class Proc:
+            stdin = None
+
+            def wait(self, timeout=None):
+                return 0
+        finished = []
+        recorder._finish = lambda *args, **kwargs: finished.append((args, kwargs))
+        with recorder._lock:
+            recorder._ffmpeg_proc = Proc()
+            recorder._temp_path = path
+            recorder._linked = {"obs_id": "obs-1", "sent_after": 0.2}
+            recorder._detection_wall_time = 1000.0
+            recorder._ffmpeg_wall_start = 1000.1
+            recorder._first_frame_wall = None
+            recorder._end_at = time.monotonic() - 1
+        stop = recorder._stop_event
+        stop.clear()
+        ticks = iter([False, True])
+        recorder._stop_event = types.SimpleNamespace(is_set=lambda: next(ticks), wait=lambda seconds: None)
+        with unittest.mock.patch("time.time", return_value=1002.5), \
+             unittest.mock.patch("threading.Thread", lambda target, args, kwargs, daemon: types.SimpleNamespace(start=lambda: target(*args, **kwargs))):
+            recorder._watchdog_loop()
+        recorder._stop_event = stop
+        stop.set()
+        (args, kwargs), = finished
+        self.assertEqual(args[2:], (1000.0, 1002.5))
+        self.assertEqual(kwargs, {"linked": {"obs_id": "obs-1", "sent_after": 0.2}})
 
 
 class TestSettingsCommandStreamPath(unittest.TestCase):

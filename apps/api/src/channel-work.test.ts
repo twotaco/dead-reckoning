@@ -3509,6 +3509,21 @@ describe("a Mate shows one of its own clips (Camera detections with clips, Requi
     expect(posted.at(-1)).toMatchObject({ body: "Here it is.", mediaIds: ["media-1", "clip-1"] });
   });
 
+  it("tells each Mate's Thought about its own clips, so a request to see one can be answered, and its line may show one", async () => {
+    const { run, model, posted } = harness({ now: () => NOW, clips: [recent] });
+    model.think.mockImplementation(async () => ({ urgeStep: "new_and_matters_now", urge: 1, importance: 3, reason: "r", text: "t", cites: [] }));
+    model.speak.mockImplementationOnce(async () => ({ say: "Here.", addressMateIds: [], showImage: false, picture: null, clip: "clip-1", propose: null }));
+    const asked = { id: "l2", kind: "told" as const, source: "Owner", summary: "Can I see what the deck saw?", at: "2026-11-07T02:20:00.000Z", from: "member" as const };
+    await run("perceive", { perception: asked, receiverMateIds: ["moulder", "deep-focus"], momentId: "moment-1", mateLines: 0 });
+    const byMate = new Map(model.think.mock.calls.map((call) => [call[0].mate.id ?? call[0].mate.name, call[0]]));
+    expect([...byMate.values()].find((input) => input.clips !== undefined)?.clips).toEqual([
+      { id: "clip-1", of: "obs-motion", at: expect.any(String), summary: "Motion on the east rail." },
+    ]);
+    expect(model.think.mock.calls.filter((call) => call[0].clips !== undefined)).toHaveLength(1);
+    const spoke = model.speak.mock.calls.at(-1)?.[0];
+    if (spoke?.clips !== undefined) expect(posted.at(-1)).toMatchObject({ mediaIds: ["clip-1"] });
+  });
+
   it("posts a clip alone when it shows no picture", async () => {
     const { run, model, posted } = harness({ now: () => NOW, clips: [recent] });
     model.speak.mockImplementationOnce(async () => ({ say: "The clip.", addressMateIds: [], showImage: false, picture: null, clip: "clip-1", propose: null }));

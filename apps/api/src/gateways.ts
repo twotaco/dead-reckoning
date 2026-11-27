@@ -167,10 +167,21 @@ export class GatewayService {
     return this.controllers.addStillFor(scope, jpeg);
   }
 
-  async addClip(token: string | undefined, deviceId: string, observationId: string | undefined, capturedOffsetSeconds: number | undefined, mp4: Uint8Array): Promise<string> {
+  /**
+   * A clip from a camera's detection. `capturedOffsetSeconds`: from the detection to the clip's first frame, shown with
+   * it. `sentAfterSeconds`: from the detection to when Animates had its Observation, so the clip is dated by Animates'
+   * own clock as the Observation's arrival less that, plus the offset (Requirement 1.9).
+   */
+  async addClip(
+    token: string | undefined, deviceId: string, observationId: string | undefined, capturedOffsetSeconds: number | undefined, mp4: Uint8Array,
+    sentAfterSeconds?: number,
+  ): Promise<string> {
     const { scope } = await this.#device(token, deviceId, "media_upload");
-    const offset = capturedOffsetSeconds !== undefined && Number.isFinite(capturedOffsetSeconds) && capturedOffsetSeconds >= 0
-      && capturedOffsetSeconds <= 3_600 ? capturedOffsetSeconds : undefined;
+    const seconds = (value: number | undefined, most: number) =>
+      value !== undefined && Number.isFinite(value) && value >= 0 && value <= most ? value : undefined;
+    const offset = seconds(capturedOffsetSeconds, 3_600);
+    // The outbox keeps an Observation for up to six hours.
+    const sentAfter = seconds(sentAfterSeconds, 6 * 3_600);
     let capturedAt: Date | undefined;
     if (observationId !== undefined) {
       if (!UUID.test(observationId)) throw new ControllerError("invalid_input", "That isn't an observation id.");
@@ -181,8 +192,11 @@ export class GatewayService {
       const row = result.rows[0];
       // Only the device's own Observation in its own World (Requirement 2.3).
       if (row === undefined) throw new ControllerError("forbidden", "That observation doesn't belong to this device.");
-      // Its first frame: when ffmpeg started, the detection's time plus the delay the Gateway measured (Requirement 1.9).
-      if (row.received_at !== undefined) capturedAt = new Date(new Date(row.received_at).getTime() + Math.round((offset ?? 0) * 1000));
+      // Its first frame by Animates' clock: the detection (its Observation's arrival less the time it took to arrive)
+      // plus the delay the Gateway measured.
+      if (row.received_at !== undefined) {
+        capturedAt = new Date(new Date(row.received_at).getTime() + Math.round(((offset ?? 0) - (sentAfter ?? 0)) * 1000));
+      }
     }
     return this.controllers.addClipFor(scope, mp4, observationId?.toLowerCase(), offset, capturedAt);
   }

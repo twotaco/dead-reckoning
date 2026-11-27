@@ -696,9 +696,12 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         };
         const movements = new Map<string, Awaited<ReturnType<typeof movementFor>>>();
         const lastSaid = new Map<string, string | null>();
+        // Camera detections with clips: each Mate's own Body's recent clips, for its Thought and its line alike.
+        const clips = new Map<string, readonly OwnClip[]>();
         for (const mate of receivers) {
           movements.set(mate.id, await movementFor(repositories, job.environmentId, mate));
           lastSaid.set(mate.id, await repositories.channel.lastSaidBy(job.environmentId, mate.id));
+          clips.set(mate.id, await ownClips(repositories, job.environmentId, mate, base));
         }
         // A member's line: whom it names (and, for readings they were not told, where their previous line stands).
         const member = perception.from === "member" ? await repositories.channel.memberMessageContext(job.environmentId, perception.id) : null;
@@ -742,7 +745,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
           && (said.mediaIds as readonly string[] | undefined ?? []).length > 0;
         const shownKey = showsPicture ? await repositories.channel.stillKey(job.environmentId, said.mediaIds) : null;
         const shownBy = shownKey === null ? null : said!.senderLabel;
-        return { ...loaded, receivers, movements, lastSaid, member, own, shownKey, shownBy };
+        return { ...loaded, receivers, movements, lastSaid, clips, member, own, shownKey, shownBy };
       });
       steps.mark("scene");
       // Someone already spoke for this Perception (a retry): no one speaks twice from one Perception.
@@ -769,6 +772,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             movement: scene.movements.get(mate.id), lastSaid: scene.lastSaid.get(mate.id) ?? null,
             spokenTo: spokenToIds.includes(mate.id),
             unreported: ownReadings(scene, mate),
+            clips: scene.clips.get(mate.id) ?? [],
           })));
           return { mate, thought, failed: false };
         } catch (error) {
@@ -842,7 +846,7 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
       let turn: MateTurn;
       // The readings of its own Body it was given beyond what it just sensed: a line may cite these and nothing else.
       const unreported = ownReadings(scene, mate);
-      const clips = await runner.run(as("character_write"), (repositories) => ownClips(repositories, job.environmentId, mate, scene));
+      const clips = scene.clips.get(mate.id) ?? [];
       try {
         turn = await metered(as, job.environmentId, mate.id, () => model.speak(speakInput(scene, mate, recalled, scene.movements.get(mate.id), sensed, image, {
           unreported, wake, clips, thought: { urgeStep: thought.urgeStep ?? stepOf(thought.urge), urge: thought.urge, importance: thought.importance as MateThought["importance"], reason: thought.reason, text: thought.text, cites: thought.cites },
@@ -2040,6 +2044,8 @@ function thoughtInput(
     movement: Awaited<ReturnType<typeof movementFor>>; lastSaid: string | null; spokenTo?: boolean; unreported?: readonly OwnReading[];
     /** Who showed the Channel the picture given as `image`, when someone did. */
     shownBy?: string;
+    /** Its own Body's recent clips, which its line may show. */
+    clips?: readonly OwnClip[];
   }>,
 ): ThoughtInput {
   const side = mateSide(scene, mate, recalled, more.movement);
@@ -2064,6 +2070,7 @@ function thoughtInput(
     lastSaid: more.lastSaid,
     ...(more.spokenTo === true ? { spokenTo: true } : {}),
     ...(more.unreported === undefined || more.unreported.length === 0 ? {} : { unreported: more.unreported }),
+    ...(more.clips === undefined || more.clips.length === 0 ? {} : { clips: more.clips }),
   };
 }
 

@@ -904,6 +904,10 @@ export class PgChannelRepository implements ChannelRepository {
         ON o.organization_id = c.organization_id AND o.environment_id = c.environment_id AND o.id = c.observation_id
       WHERE c.organization_id = $1 AND c.environment_id = $2 AND o.provider_id = $3
         AND c.media_kind = 'clip' AND c.status = 'available'
+        -- Never from a sense the owner hid or switched off, as for its readings.
+        AND NOT EXISTS (SELECT 1 FROM app.provider_capability AS h
+          WHERE h.provider_id = o.provider_id AND h.name = o.observation_type
+            AND (h.hidden_by_owner OR (NOT h.owner_enabled AND h.kind IN ('read', 'query'))) AND h.removed_at IS NULL)
       ORDER BY o.received_at DESC, c.id LIMIT $4
     `, [this.context.organizationId, environmentId, providerId, Math.max(1, Math.min(limit, 50))]);
     return result.rows.map((row) => {

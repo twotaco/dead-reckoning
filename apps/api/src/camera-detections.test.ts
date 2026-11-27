@@ -75,6 +75,17 @@ describe("GatewayService.addClip", () => {
     expect((call[4] as Date).toISOString()).toBe("2026-11-26T10:00:02.500Z");
   });
 
+  it("dates it by Animates' clock: the Observation's arrival less the time it took to arrive, plus the delay", async () => {
+    const { gateways, controllers } = gatewayHarness();
+    // Detected, sent 1.5 s later (the still and the request), and the first frame came 3.25 s after the detection.
+    await gateways.addClip(TOKEN, DEVICE, OBS_ID, 3.25, new Uint8Array(200), 1.5);
+    expect((vi.mocked(controllers.addClipFor!).mock.calls[0]![4] as Date).toISOString()).toBe("2026-11-26T10:00:01.750Z");
+    // A send delay that is not a number of seconds within the outbox's six hours is left out.
+    const late = gatewayHarness();
+    await late.gateways.addClip(TOKEN, DEVICE, OBS_ID, 2, new Uint8Array(200), 7 * 3_600);
+    expect((vi.mocked(late.controllers.addClipFor!).mock.calls[0]![4] as Date).toISOString()).toBe("2026-11-26T10:00:02.000Z");
+  });
+
   it("drops a delay that is not a number of seconds from 0 to an hour", async () => {
     for (const offset of [Number.NaN, -1, 7_200]) {
       const { gateways, controllers } = gatewayHarness();

@@ -277,7 +277,10 @@ def upload_still_for_device(server: str, token: str, device_id: str, jpeg: bytes
         raise _answered_with(server, error.code, f"Animates answered {error.code} to the picture.") from None
 
 
-def upload_clip_for_device(server: str, token: str, device_id: str, obs_id: str | None, mp4_path: str, captured_offset_seconds: float = 0.0) -> str:
+def upload_clip_for_device(server: str, token: str, device_id: str, obs_id: str | None, mp4_path: str, captured_offset_seconds: float = 0.0,
+                           sent_after_seconds: float | None = None) -> str:
+    """Uploads a clip. captured_offset_seconds: from the detection to the clip's first frame. sent_after_seconds: from the
+    detection to when Animates had its Observation, so Animates can date the clip by its own clock."""
     with open(mp4_path, "rb") as f:
         mp4 = f.read()
     route = f"/api/gateway/devices/{device_id}/clips"
@@ -285,6 +288,8 @@ def upload_clip_for_device(server: str, token: str, device_id: str, obs_id: str 
         route += f"?observationId={urllib.parse.quote(obs_id)}&capturedOffsetSeconds={captured_offset_seconds}"
     else:
         route += f"?capturedOffsetSeconds={captured_offset_seconds}"
+    if sent_after_seconds is not None:
+        route += f"&sentAfterSeconds={round(max(0.0, sent_after_seconds), 2)}"
     request = urllib.request.Request(server.rstrip("/") + route, data=mp4, method="POST")
     request.add_header("user-agent", f"animates-gateway/{VERSION}")
     request.add_header("content-type", "video/mp4")
@@ -715,6 +720,9 @@ class ClipRecorder:
         self._detection_wall_time: float = 0.0
         self._ffmpeg_wall_start: float = 0.0
         self._obs_id: str | None = None
+        # The open recording's link to its detection Observation, filled in when the Observation is sent.
+        self._linked: dict | None = None
+        self._first_frame_wall: float | None = None
         self._temp_path: str | None = None
         self._bytes_today: int = 0
         self._today: str = ""
@@ -723,28 +731,42 @@ class ClipRecorder:
         os.makedirs(_CLIP_TEMP_DIR, exist_ok=True)
         threading.Thread(target=self._watchdog_loop, daemon=True).start()
 
-    def detection(self, obs_id: str | None) -> None:
-        """Called when a motion observation is confirmed (obs_id from the server).
-        Starts a clip recording, or extends the current one if already running."""
+    def detection(self, obs_id: str | None, detected_at: float | None = None) -> dict | None:
+        """Called the moment a detection fires (detected_at, wall time), before its still is taken and its Observation
+        sent, so the clip starts as soon as it can. Starts a clip recording, or extends the current one if already
+        running. Returns the recording's link, for link() once the Observation is sent; None when no clip records."""
         if self._budget_bytes == 0:
-            return
+            return None
         if self._is_steering():
-            return
+            return None
         with self._lock:
             today = time.strftime("%Y-%m-%d")
             if today != self._today:
                 self._today = today
                 self._bytes_today = 0
             if self._bytes_today >= self._budget_bytes:
-                return
+                return None
             now = time.monotonic()
             if self._ffmpeg_proc is None:
-                self._detection_wall_time = time.time()
+                self._detection_wall_time = detected_at if detected_at is not None else time.time()
                 self._start_recording(now, obs_id)
             else:
                 # Extend the clip, capped at 5× clip_seconds from start.
                 cap = self._start_at + 5 * self._clip_seconds
                 self._end_at = min(now + self._clip_seconds, cap)
+                if obs_id and self._linked is not None and self._linked["obs_id"] is None:
+                    self._linked["obs_id"] = obs_id
+            return self._linked if self._ffmpeg_proc is not None else None
+
+    def link(self, linked: dict | None, obs_id: str | None, sent_after_seconds: float | None = None) -> None:
+        """The detection's Observation was sent: the clip it started (or extended) belongs to it, unless an earlier one
+        of the same recording was sent first."""
+        if linked is None or not obs_id:
+            return
+        with self._lock:
+            if linked["obs_id"] is None:
+                linked["obs_id"] = obs_id
+                linked["sent_after"] = sent_after_seconds
 
     def stop(self) -> None:
         """Shut down the recorder; called when the driver stops."""
@@ -798,8 +820,10 @@ class ClipRecorder:
             return
         self._ffmpeg_proc = proc
         self._ffmpeg_wall_start = time.time()
+        self._first_frame_wall = None
         self._temp_path = path
         self._obs_id = obs_id
+        self._linked = {"obs_id": obs_id, "sent_after": None}
         self._start_at = now
         self._end_at = now + self._clip_seconds
 
@@ -809,16 +833,25 @@ class ClipRecorder:
             with self._lock:
                 if self._ffmpeg_proc is None:
                     continue
+                # Its first frame: the first tick the file has anything in it (within a second), after ffmpeg connected.
+                if self._first_frame_wall is None and self._temp_path is not None:
+                    try:
+                        if os.path.getsize(self._temp_path) > 0:
+                            self._first_frame_wall = time.time()
+                    except OSError:
+                        pass
                 if time.monotonic() < self._end_at:
                     continue
                 proc = self._ffmpeg_proc
                 path = self._temp_path
                 obs_id = self._obs_id
+                linked = self._linked
                 detection_wall_time = self._detection_wall_time
-                ffmpeg_wall_start = self._ffmpeg_wall_start
+                ffmpeg_wall_start = self._first_frame_wall if self._first_frame_wall is not None else self._ffmpeg_wall_start
                 self._ffmpeg_proc = None
                 self._temp_path = None
                 self._obs_id = None
+                self._linked = None
             # Stop ffmpeg outside the lock.
             try:
                 if proc.stdin:
@@ -834,11 +867,14 @@ class ClipRecorder:
                 pass
             if path is not None:
                 threading.Thread(
-                    target=self._finish, args=(path, obs_id, detection_wall_time, ffmpeg_wall_start), daemon=True
+                    target=self._finish, args=(path, obs_id, detection_wall_time, ffmpeg_wall_start), kwargs={"linked": linked},
+                    daemon=True,
                 ).start()
 
-    def _finish(self, temp_path: str, obs_id: str | None, detection_wall_time: float, ffmpeg_wall_start: float) -> None:
-        """Upload the clip, retrying for up to 6 hours, then clean up."""
+    def _finish(self, temp_path: str, obs_id: str | None, detection_wall_time: float, ffmpeg_wall_start: float,
+                linked: dict | None = None) -> None:
+        """Upload the clip, retrying for up to 6 hours, then clean up. With linked, it waits within those 6 hours for its
+        detection's Observation to be sent, so a clip is never uploaded without the Observation it belongs to."""
         try:
             size = os.path.getsize(temp_path)
         except OSError:
@@ -854,8 +890,20 @@ class ClipRecorder:
         deadline = time.monotonic() + 6 * 3600
         delay = 5
         while time.monotonic() < deadline:
+            with self._lock:
+                current = linked["obs_id"] if linked is not None else obs_id
+                sent_after = linked.get("sent_after") if linked is not None else None
+            if linked is not None and current is None:
+                # Its Observation is still in the outbox: wait for it as for Animates.
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                time.sleep(min(delay, remaining))
+                delay = min(delay * 2, 300)
+                continue
             try:
-                upload_clip_for_device(self._server, self._token, self._device_id, obs_id, temp_path, captured_offset_seconds)
+                upload_clip_for_device(self._server, self._token, self._device_id, current, temp_path, captured_offset_seconds,
+                                       **({} if sent_after is None else {"sent_after_seconds": sent_after}))
                 with self._lock:
                     self._bytes_today += size
                 break
@@ -1202,17 +1250,19 @@ class RtspOnvifDriver:
         if self._clock() < self._quiet_until:
             # The camera's own turn sets off its motion detection: kept in the event log (record_event), not reported.
             return
-        self._last_motion_at = time.time()
+        detected_at = time.time()
+        self._last_motion_at = detected_at
+        # The clip starts at once, before the still is taken and the Observation sent (Requirement 1.1), and only from a
+        # camera whose still check has passed (Requirement 8.2). It is linked to the Observation once that is sent.
+        linked = self._clip_recorder.detection(None, detected_at) if self._check_status.get("still", (False, ""))[0] else None
         position = self._still_details()
         jpeg, _ = self._take_still()
         summary = detection_summary(message, name)
         if jpeg is None:
             summary += " The picture didn't come."
         details = {"detection": name, "topic": message["topic"], "source": message["source"], "data": message["data"], **position}
-        # A clip only from a camera that answers: its still check has passed and it gave this detection's picture.
-        still_ok = self._check_status.get("still", (False, ""))[0] and jpeg is not None
         self._report("motion", summary, jpeg, details,
-                     on_sent=lambda obs_id: self._clip_recorder.detection(obs_id) if still_ok else None)
+                     on_sent=lambda obs_id: self._clip_recorder.link(linked, obs_id, time.time() - detected_at))
 
     # ------------------------------------------------------------------ routine stills
 

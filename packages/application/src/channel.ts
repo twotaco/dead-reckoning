@@ -387,6 +387,8 @@ export type ThoughtInput = Readonly<{
    * the member has not been told, oldest first. Nothing says whether the line asks for them; the Mate decides.
    */
   unreported?: readonly OwnReading[];
+  /** Camera detections with clips: its own device's recent clips, which its line may show (never their frames). */
+  clips?: readonly OwnClip[];
 }>;
 
 /** A Mate's short private reaction to one Perception, kept whether or not it speaks. */
@@ -1439,6 +1441,17 @@ const SEARCH_SCHEMA_BASE = {
 
 const CLIP_DESCRIPTION = "The id of one of your clips (clips: short videos your own device recorded with a detection, which you cannot watch; you know only what the detection reported) to show the channel with your line, or an empty string for none. Show one only when it helps, such as when someone asks to see what happened.";
 
+/**
+ * Camera detections with clips: told only to a Mate whose own device recorded clips lately. It cannot watch them, and
+ * they are the only recordings it has; its line may show one (the turn's clip).
+ */
+export const MATE_SYSTEM_CLIPS = `Clips: clips lists short videos your own device recorded with recent detections, each by id with the detection it belongs to (of) and what that detection reported. They are the only recordings you have, and you cannot watch them: you know only what each detection reported. When you speak you may show one in the channel (clip), such as when someone asks to see what happened.`;
+
+/** A system prompt with the clips note added when this Mate was offered clips. */
+export function withClips(system: string, input: Readonly<{ clips?: readonly OwnClip[] }>): string {
+  return (input.clips ?? []).length > 0 ? `${system}\n${MATE_SYSTEM_CLIPS}` : system;
+}
+
 export function mateTurnSchema(input: MateTurnInput): object {
   const base = MATE_TURN_SCHEMA_BASE;
   const propose = base.properties.propose;
@@ -1987,7 +2000,7 @@ export class BedrockChannelModel implements ChannelModel {
     if (image !== undefined) content.push({ image: { format: "jpeg", source: { bytes: image } } });
     content.push({ text: THINK_CLOSING });
     // Room for up to two Body_Facts as well, when they are offered.
-    const raw = await this.#call(this.#config.mateModelId, THINK_SYSTEM, content, "mate_thought", thinkSchema(input), thoughtMayLearn(input) ? 1_000 : 600);
+    const raw = await this.#call(this.#config.mateModelId, withClips(THINK_SYSTEM, input), content, "mate_thought", thinkSchema(input), thoughtMayLearn(input) ? 1_000 : 600);
     return validateThought(raw, input, noteRescue("think", this.#config.mateModelId));
   }
 
@@ -2006,7 +2019,7 @@ export class BedrockChannelModel implements ChannelModel {
     else if (shown?.image !== undefined) content.push({ image: { format: "jpeg", source: { bytes: shown.image } } });
     content.push({ text: TURN_CLOSING });
     let ended: { stopReason: string | null; text: string } = { stopReason: null, text: "" };
-    const raw = await this.#call(this.#config.mateModelId, mateSystem(input.mate), content, "mate_turn", mateTurnSchema(input), 1_000, (answer) => { ended = answer; });
+    const raw = await this.#call(this.#config.mateModelId, withClips(mateSystem(input.mate), input), content, "mate_turn", mateTurnSchema(input), 1_000, (answer) => { ended = answer; });
     const turn = validateMateTurn(raw, input, noteRescue("mate_turn", this.#config.mateModelId));
     return isSilent(turn) ? { ...turn, silence: { stopReason: ended.stopReason, answer: loggableAnswer(ended.text) } } : turn;
   }
