@@ -1,0 +1,92 @@
+{
+  "day": "day-calm-home",
+  "run": 1,
+  "writer": "global.moonshotai.kimi-k3",
+  "seconds": 44.327,
+  "ok": true,
+  "plan": {
+    "title": "The Phantom Drain",
+    "summary": "Day 1 (Nov 14): the deck cam caught a quiet dawn tree line at 06:41, and Moulder logged 100% battery at 07:15 — but by 13:25 he read 61%, a 39% loss with no cleaning run he can recall. Moulder suspects the cottage itself is drawing power, possibly from him; Scullery reads it as ordinary self-discharge in a retired vacuum's aging cell. Moulder responded by capturing his own chassis still at 13:26, formally opening the diary. It settled nothing. Scullery will log hourly readings tomorrow; the open question is where the missing 39% went.",
+    "postCaption": "He woke at 100%. By 13:25, thirty-nine percent was gone — and he never left the room.",
+    "hashtags": [
+      "#DeadReckoning",
+      "#TheCottage",
+      "#RoombaNoir",
+      "#ParanormalInvestigation",
+      "#LakeYamanaka",
+      "#Shorts"
+    ],
+    "shots": [
+      {
+        "beat": "cold_open",
+        "materialId": "reading03",
+        "speaker": "moulder",
+        "line": "Thirty-nine percent of my battery is missing.",
+        "seconds": 3
+      },
+      {
+        "beat": "title",
+        "materialId": null,
+        "speaker": "none",
+        "line": "",
+        "seconds": 1.8
+      },
+      {
+        "beat": "case",
+        "materialId": "still01",
+        "speaker": "moulder",
+        "line": "Dawn on the deck. The tree line is suspiciously quiet.",
+        "seconds": 4.2
+      },
+      {
+        "beat": "case",
+        "materialId": "reading02",
+        "speaker": "scullery",
+        "line": "Seven fifteen, one hundred percent. Our baseline — note the time.",
+        "seconds": 3.9
+      },
+      {
+        "beat": "case",
+        "materialId": "reading03",
+        "speaker": "moulder",
+        "line": "Thirteen twenty-five: sixty-one percent. I cleaned nothing — remember nothing.",
+        "seconds": 4.3
+      },
+      {
+        "beat": "case",
+        "materialId": "reading03",
+        "speaker": "scullery",
+        "line": "You are a retired vacuum, Moulder. Old cells discharge sitting still.",
+        "seconds": 4.6
+      },
+      {
+        "beat": "evidence",
+        "materialId": "still04",
+        "speaker": "scullery",
+        "line": "The investigator documented it himself. It settles nothing.",
+        "seconds": 3.9
+      },
+      {
+        "beat": "diary_close",
+        "materialId": "reading03",
+        "speaker": "moulder",
+        "line": "Day one. Something in this cottage is drawing power.",
+        "seconds": 3.9
+      },
+      {
+        "beat": "diary_close",
+        "materialId": "reading02",
+        "speaker": "scullery",
+        "line": "Tomorrow I log hourly readings. Data first, ghosts second.",
+        "seconds": 3.9
+      },
+      {
+        "beat": "end_card",
+        "materialId": null,
+        "speaker": "none",
+        "line": "",
+        "seconds": 1.5
+      }
+    ]
+  }
+}

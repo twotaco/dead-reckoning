@@ -61,10 +61,10 @@ Rules that hold for every group:
   - [x] 4.3 Tests in `assemble.test.ts` for each grouping rule and each exclusion, the budget order, and that the same rows always give the same keys.
     - _Requirements: 1.3–1.6_
 
-- [ ] 5. Record the eval days and the before plans (by hand: calls models)
-  - [ ] 5.1 Add `apps/api/scripts/episode-eval.ts` and `npm run episode:eval`, with `--record`. It plays `scenes/day-story-cottage.json` and `scenes/day-calm-home.json` once through the scene-test machinery, turns the in-memory World's rows into `DayRecords`, and saves `apps/api/scripts/episodes/<scene>.day.json` (the `DayRecords`, plus the Day_Material from `assembleDay`).
+- [x] 5. Record the eval days and the before plans (by hand: calls models)
+  - [x] 5.1 Add `apps/api/scripts/episode-eval.ts` and `npm run episode:eval`, with `--record`. It plays `scenes/day-story-cottage.json` and `scenes/day-calm-home.json` once through the scene-test machinery, turns the in-memory World's rows into `DayRecords`, and saves `apps/api/scripts/episodes/<scene>.day.json` (the `DayRecords`, plus the Day_Material from `assembleDay`).
     - _Requirements: 8.1_
-  - [ ] 5.2 Add `--before`, which runs the planner as it is today on what today's `loadDay` would return for the same day: the Observations and no Channel. That is exactly what production does now. Run it three times per day and save the plans under `apps/api/scripts/episodes/before/`. Commit the day files and the before plans. They are fixture data with no real person in them.
+  - [x] 5.2 Add `--before`, which runs the planner as it is today on what today's `loadDay` would return for the same day: the Observations and no Channel. That is exactly what production does now. Run it three times per day and save the plans under `apps/api/scripts/episodes/before/`. Commit the day files and the before plans. They are fixture data with no real person in them.
     - _Requirements: 8.4_
 
 - [ ] 6. The Episode_Writer

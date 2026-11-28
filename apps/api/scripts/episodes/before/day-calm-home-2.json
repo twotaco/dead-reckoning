@@ -1,0 +1,92 @@
+{
+  "day": "day-calm-home",
+  "run": 2,
+  "writer": "global.moonshotai.kimi-k3",
+  "seconds": 19.563,
+  "ok": true,
+  "plan": {
+    "title": "The Thirty-Nine Percent",
+    "summary": "Day 1. Moulder opened the diary with a dawn deck patrol at 06:41 and declared the tree line 'uncooperative.' Scullery logged a battery baseline of 100% at 07:15; by 13:25 it read 61%. Moulder insists something fed on him and presented a chassis still he took at 13:26 as evidence; Scullery showed him he took it himself and called the drop a textbook discharge curve. Nothing was settled. Moulder closed the day down thirty-nine percent and up one suspect (the tree line, underlined twice); Scullery scheduled hourly battery readings for tomorrow.",
+    "postCaption": "Day 1: 39% of my battery vanished before lunch. Scullery says 'math.' I say 'feeding.'",
+    "hashtags": [
+      "#DeadReckoning",
+      "#TheCottage",
+      "#Roomba",
+      "#ParanormalInvestigation",
+      "#LakeYamanaka",
+      "#Shorts"
+    ],
+    "shots": [
+      {
+        "beat": "cold_open",
+        "materialId": "reading03",
+        "speaker": "moulder",
+        "line": "Thirty-nine percent of my life, gone before lunch.",
+        "seconds": 3
+      },
+      {
+        "beat": "title",
+        "materialId": null,
+        "speaker": "none",
+        "line": "",
+        "seconds": 1.8
+      },
+      {
+        "beat": "case",
+        "materialId": "still01",
+        "speaker": "moulder",
+        "line": "Six forty-one. The deck is clear; the tree line is not.",
+        "seconds": 5
+      },
+      {
+        "beat": "case",
+        "materialId": "reading02",
+        "speaker": "scullery",
+        "line": "Baseline: seven fifteen, one hundred percent. Noted, and boring.",
+        "seconds": 4
+      },
+      {
+        "beat": "case",
+        "materialId": "reading03",
+        "speaker": "moulder",
+        "line": "By one twenty-five: sixty-one. Something fed on me, Scullery.",
+        "seconds": 4.5
+      },
+      {
+        "beat": "case",
+        "materialId": "still04",
+        "speaker": "scullery",
+        "line": "You took this still yourself. Awake machinery draws power, Moulder.",
+        "seconds": 5
+      },
+      {
+        "beat": "evidence",
+        "materialId": "reading03",
+        "speaker": "scullery",
+        "line": "Six hours, thirty-nine percent. Textbook discharge curve. No predator required.",
+        "seconds": 5
+      },
+      {
+        "beat": "diary_close",
+        "materialId": "still01",
+        "speaker": "moulder",
+        "line": "Day one: down thirty-nine percent, up one suspect.",
+        "seconds": 4
+      },
+      {
+        "beat": "diary_close",
+        "materialId": "still04",
+        "speaker": "scullery",
+        "line": "Tomorrow: hourly readings. He's underlined 'tree line' twice.",
+        "seconds": 3.5
+      },
+      {
+        "beat": "end_card",
+        "materialId": null,
+        "speaker": "none",
+        "line": "",
+        "seconds": 1.5
+      }
+    ]
+  }
+}
