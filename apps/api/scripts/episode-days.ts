@@ -3,6 +3,8 @@
  * word-only day scenes their pictures and stated readings, and how an in-memory World's rows become the DayRecords
  * `loadDay` reads. Pure, so it is tested without a model (src/episode-days.test.ts).
  */
+import { existsSync } from "node:fs";
+
 import { citedIds, dayContinuity, type DayRecords } from "@dead-reckoning/postgres";
 import type { DayMaterial } from "@dead-reckoning/episodes";
 
@@ -20,7 +22,8 @@ const SCENES = "apps/api/scripts/scenes";
 export const OVERLAY: Readonly<{
   readings: Readonly<Record<string, Record<string, unknown>>>;
   pictures: readonly Readonly<{ at: string; device: string; capability: string; summary: string; image: string;
-    /** On the report of that time itself, as a detection carries its still; otherwise its own step. */ onReport: boolean }>[];
+    /** On the report of that time itself, as a detection carries its still; otherwise its own step. */ onReport: boolean;
+    /** Used only when its file is there: a generated test still the owner may add, so a day looks like production. */ optional?: true }>[];
 }> = {
   readings: {
     "2026-11-14T07:15:00+09:00": { facts: [{ name: "battery", value: 100, unit: "%" }] },
@@ -31,6 +34,13 @@ export const OVERLAY: Readonly<{
       summary: "", image: `${SCENES}/pictures/deer-1447.jpg`, onReport: true },
     { at: "2026-11-14T13:25:00+09:00", device: "Moulder's chassis", capability: "pi.camera.frame-observation",
       summary: "Capture a still from the camera.", image: `${SCENES}/pictures/sunroom-run.jpg`, onReport: false },
+    // In production every Deck cam detection carries a still. These are used only once their files are added.
+    ...([
+      ["2026-11-14T08:05:00+09:00", "owner-deck-0805.jpg"], ["2026-11-14T11:20:00+09:00", "delivery-1120.jpg"],
+      ["2026-11-14T16:30:00+09:00", "crow-1630.jpg"], ["2026-11-14T20:05:00+09:00", "owner-home-2005.jpg"],
+      ["2026-11-14T22:30:00+09:00", "night-animal-2230.jpg"],
+    ] as const).map(([at, file]) => ({ at, device: "Deck cam", capability: "onvif.event-observation", summary: "",
+      image: `${SCENES}/pictures/${file}`, onReport: true, optional: true as const })),
   ],
 };
 
@@ -43,22 +53,32 @@ export const BROKEN_DAY: readonly RegExp[] = [
   /with no Thought after/u,
 ];
 
-/** What the overlay adds that the scenes' words do not say, for each day file's `$comment`. */
-export const OVERLAY_NOTE = "Its OVERLAY adds the battery readings the 07:15 and 13:25 reports already state, and two fixture pictures "
-  + "deer-1447.jpg on the Deck cam's 06:40 detection, as a detection carries its still, and sunroom-run.jpg as its own step from "
-  + "Moulder's chassis camera at 13:25. "
-  + "A picture shows more than the report's words: deer-1447.jpg has 2026-11-19 14:47 burned into it, not the scene's 06:40 on "
-  + "14 November, and sunroom-run.jpg shows a room with a couch and a rhino-shaped stool that no report names.";
+/** The overlay's pictures whose files are there: every required one, and each optional one only once it is added. */
+export function overlayPictures(exists: (path: string) => boolean = existsSync): typeof OVERLAY.pictures {
+  return OVERLAY.pictures.filter((picture) => picture.optional !== true || exists(picture.image));
+}
 
-export function withOverlay(scene: Scene): Scene {
+/** What the overlay adds that the scenes' words do not say, for each day file's `$comment`. */
+export function overlayNote(exists: (path: string) => boolean = existsSync): string {
+  const extra = overlayPictures(exists).filter((picture) => picture.optional === true);
+  return "Its OVERLAY adds the battery readings the 07:15 and 13:25 reports already state, and fixture pictures: deer-1447.jpg on the "
+    + "Deck cam's 06:40 detection, as a detection carries its still, and sunroom-run.jpg as its own step from Moulder's chassis camera "
+    + `at 13:25${extra.length === 0 ? "" : `, and generated test stills on the Deck cam's detections: ${extra.map((picture) =>
+      `${picture.image.split("/").at(-1)} at ${picture.at.slice(11, 16)}`).join(", ")}`}. `
+    + "A picture shows more than the report's words: deer-1447.jpg has 2026-11-19 14:47 burned into it, not the scene's 06:40 on "
+    + "14 November, and sunroom-run.jpg shows a room with a couch and a rhino-shaped stool that no report names.";
+}
+
+export function withOverlay(scene: Scene, exists: (path: string) => boolean = existsSync): Scene {
+  const pictured = overlayPictures(exists);
   const steps = scene.steps.flatMap((step): Step[] => {
     const reading = OVERLAY.readings[step.at];
-    const onReport = OVERLAY.pictures.find((picture) => picture.onReport && picture.at === step.at && picture.device === step.sense?.device
+    const onReport = pictured.find((picture) => picture.onReport && picture.at === step.at && picture.device === step.sense?.device
       && picture.capability === step.sense?.capability);
     const own = step.sense === undefined || (reading === undefined && onReport === undefined) ? step : { ...step, sense: {
       ...step.sense, ...(reading === undefined ? {} : { reported: { ...step.sense.reported, ...reading } }),
       ...(onReport === undefined ? {} : { image: onReport.image }) } };
-    const pictures = OVERLAY.pictures.filter((picture) => !picture.onReport && picture.at === step.at && step.sense !== undefined).map((picture): Step => ({
+    const pictures = pictured.filter((picture) => !picture.onReport && picture.at === step.at && step.sense !== undefined).map((picture): Step => ({
       title: `${step.title.slice(0, 5)} ${picture.device}: a still (Episode_Eval overlay)`, at: picture.at,
       sense: { device: picture.device, capability: picture.capability, summary: picture.summary, image: picture.image },
     }));

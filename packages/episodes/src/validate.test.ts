@@ -148,6 +148,13 @@ describe("validateEpisodePlan (Requirement 7.1)", () => {
     expect(problemsOf({ ...plan, story: { ...plan.story, moments: four } }).join()).toMatch(/at most 3/u);
   });
 
+  it("rejects a Day_Story whose chosen Moments hold no capture when the day has one", () => {
+    const plan = fixturePlan();
+    const bare = { ...plan.story, moments: [{ momentKey: "k3", why: "The card.", cites: ["l4"] }] };
+    expect(validateDayStory(bare, material).join()).toMatch(/None of the chosen Moments has a capture to show; choose at least one of k1, k2/u);
+    expect(validateDayStory({ ...bare, moments: [...bare.moments, plan.story.moments[0]!] }, material)).toEqual([]);
+  });
+
   it("passes a Day_Story that says the day has no throughline, citing nothing", () => {
     const story = { throughline: "", noThroughline: true, moments: [], centre: [], changed: [], open: [], tone: "account" as const };
     expect(validateDayStory(story, material)).toEqual([]);

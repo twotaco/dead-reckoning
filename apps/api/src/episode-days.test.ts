@@ -14,7 +14,7 @@ describe("the Episode_Eval's recorded days (Requirement 8.1)", () => {
     for (const day of DAYS) {
       const before = readFileSync(`apps/api/scripts/scenes/${day}.json`, "utf8");
       const scene = sceneOf(day);
-      const overlaid = withOverlay(scene);
+      const overlaid = withOverlay(scene, () => false);
       // Each reading goes on a report whose words already state it, and changes nothing else.
       for (const [at, reported] of Object.entries(OVERLAY.readings)) {
         const step = overlaid.steps.find((item) => item.at === at && item.sense?.reported !== undefined)!;
@@ -26,7 +26,7 @@ describe("the Episode_Eval's recorded days (Requirement 8.1)", () => {
       // still, which robot telemetry cannot carry, is its own step from the chassis camera at 13:25.
       const pictured = overlaid.steps.filter((step) => step.sense?.image !== undefined);
       expect(pictured.map((step) => [step.at, step.sense!.device, step.sense!.capability, step.sense!.image])).toEqual(
-        OVERLAY.pictures.map((picture) => [picture.at, picture.device, picture.capability, picture.image]));
+        OVERLAY.pictures.filter((picture) => picture.optional !== true).map((picture) => [picture.at, picture.device, picture.capability, picture.image]));
       const detection = pictured[0]!;
       expect(detection.sense!.summary).toBe(scene.steps.find((step) => step.at === detection.at)!.sense!.summary);
       const own = pictured[1]!;
@@ -34,6 +34,16 @@ describe("the Episode_Eval's recorded days (Requirement 8.1)", () => {
       expect(capability.summary).toBe(own.sense!.summary);
       expect(own.sense!.capability).toMatch(/camera|frame/u);
       expect(overlaid.steps).toHaveLength(scene.steps.length + OVERLAY.pictures.filter((picture) => !picture.onReport).length);
+      // Once the generated stills are added, each goes on the Deck cam's own detection of that time, and nothing else changes.
+      const withStills = withOverlay(scene, () => true);
+      const optional = OVERLAY.pictures.filter((picture) => picture.optional === true);
+      expect(optional.map((picture) => picture.at.slice(11, 16))).toEqual(["08:05", "11:20", "16:30", "20:05", "22:30"]);
+      for (const picture of optional) {
+        const step = withStills.steps.find((item) => item.at === picture.at && item.sense?.capability === "onvif.event-observation")!;
+        expect(step.sense).toMatchObject({ device: "Deck cam", image: picture.image });
+        expect(step.sense!.summary).toBe(scene.steps.find((item) => item.at === picture.at)!.sense!.summary);
+      }
+      expect(withStills.steps).toHaveLength(overlaid.steps.length);
       expect(readFileSync(`apps/api/scripts/scenes/${day}.json`, "utf8")).toBe(before);
     }
   });

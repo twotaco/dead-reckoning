@@ -27,7 +27,7 @@ import { join } from "node:path";
 import { assembleDay, assembleLegacyDay, generateLegacyEpisodePlan } from "@dead-reckoning/episodes";
 import type { DayRecords } from "@dead-reckoning/postgres";
 
-import { BROKEN_DAY, dayRecords, describeMaterial, OVERLAY, OVERLAY_NOTE, withOverlay } from "./episode-days.js";
+import { BROKEN_DAY, dayRecords, describeMaterial, OVERLAY, overlayNote, overlayPictures, withOverlay } from "./episode-days.js";
 import { play, type Scene } from "./scene-play.js";
 
 const SCENES = "apps/api/scripts/scenes";
@@ -65,9 +65,9 @@ if (flags.has("--record")) {
     const material = assembled.material;
     writeFileSync(join(OUT, `${day}.day.json`), `${JSON.stringify({
       $comment: `${day} played once through the real Channel (${models.mate} for the Mates, ${models.director} for the Director) by `
-        + `episode-eval.ts --record. ${OVERLAY_NOTE} \`records\` is what loadDay would read for the day; \`material\` is assembleDay's `
+        + `episode-eval.ts --record. ${overlayNote()} \`records\` is what loadDay would read for the day; \`material\` is assembleDay's `
         + "Day_Material. Thoughts saved at the same moment are in the order the scene saved them. No real person's words or pictures.",
-      day, playedWith: models, overlay: OVERLAY, assembled: assembled.kind, ...(assembled.kind === "insufficient" ? { reason: assembled.reason } : {}),
+      day, playedWith: models, overlay: { readings: OVERLAY.readings, pictures: overlayPictures() }, assembled: assembled.kind, ...(assembled.kind === "insufficient" ? { reason: assembled.reason } : {}),
       records, material,
     }, null, 2)}\n`);
     process.stdout.write(`${day}: ${describeMaterial(material)} → ${join(OUT, `${day}.day.json`)}\n`);

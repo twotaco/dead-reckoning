@@ -143,6 +143,7 @@ The instructions are generic. They name no World or character, and everything sp
 - **What it is.** "You make the daily episode of a World of devices with characters: a 20 to 60 second vertical video of what really happened there today, told in its characters' own words."
 - **How to tell it.** "Read `world.description` and `world.scenario`. They say what this World is for and how its days feel. When they ask for a story, tell today as the next chapter of that story, in their tone. When they ask for a place to be watched or reported on, make it a plain, warm account of what happened and what matters, with no mystery or stakes. Otherwise do as they ask. Never give the day conflict, mystery or stakes that the material doesn't show." (Requirement 2.3 to 2.5)
 - **What makes it worth watching.** "The story is already in the material. Find what someone wanted or asked for, where they disagreed, where a thought someone kept to themself differs from what they said, what someone misread and whether anyone set them straight, what an action found, and what changed. Choose, order and set real moments side by side. Never invent an event, visitor, reading, action, outcome, conversation, motive or feeling." (Requirement 3.2, 3.6)
+- **People.** "Refer to a member only by the name the World uses for them. Never guess anyone's gender: when a pronoun is needed for a member, use they." Both calls get it, with the rest of the instructions.
 - **Familiar things.** "What earlier episodes, facts and beliefs show has happened before is familiar. Treat it as a return, not a first meeting." (Requirement 3.5)
 - **Stored ids.** The writer is sent no stored id: id fields are dropped by name, and any uuid left in free text is replaced with `[id]` in one pass over the JSON.
 - **Grounding.** The section of the Channel's `HONESTY` passage that says pictures carry the speaker's interpretation applies here too: a `pictureNote` is what the speaker said the picture shows, not a record of it.
@@ -160,7 +161,7 @@ Output schema:
   "open": [{ "text": "…", "cites": ["…"] }], "tone": "story | account | other" }
 ```
 
-`moments` holds at most 3 items. The `momentKey` and `centre` enums are built from this day's keys, so the model can only pick keys that exist. `tone` is the writer's own reading of the configuration, recorded for the owner. No code branches on it (Requirement 2.4).
+`moments` holds at most 3 items. When the day has any capture, at least one chosen Moment must hold one, since every shot shows a capture of the chosen Moments; a story that chooses only Moments with nothing to show is asked again. The `momentKey` and `centre` enums are built from this day's keys, so the model can only pick keys that exist. `tone` is the writer's own reading of the configuration, recorded for the owner. No code branches on it (Requirement 2.4).
 
 ### Call 2: script
 

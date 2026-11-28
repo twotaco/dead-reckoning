@@ -168,6 +168,11 @@ export function validateDayStory(story: DayStory, material: DayMaterial): string
     if (story.throughline.trim() === "") problems.push("The Day_Story needs a throughline, or noThroughline.");
     if (story.moments.length === 0) problems.push("The throughline needs one to three Moments that carry it.");
   }
+  // Every shot but the cards shows a capture of the chosen Moments, so a day with anything to show chooses one that has it.
+  const pictured = new Set(material.moments.filter((moment) => moment.captures.length > 0).map((moment) => moment.key));
+  if (pictured.size > 0 && story.moments.length > 0 && !story.moments.some((moment) => pictured.has(moment.momentKey))) {
+    problems.push(`None of the chosen Moments has a capture to show; choose at least one of ${[...pictured].join(", ")}.`);
+  }
   if (story.moments.length > MAX_STORY_MOMENTS) problems.push(`The Day_Story names ${story.moments.length} Moments; name at most ${MAX_STORY_MOMENTS}.`);
   story.moments.forEach((moment, index) => {
     if (keys.get(moment.momentKey)?.kind !== "moment") problems.push(`Story moment ${index + 1}: ${moment.momentKey} is not a Moment of the day.`);

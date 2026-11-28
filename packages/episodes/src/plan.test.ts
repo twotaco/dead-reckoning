@@ -127,6 +127,10 @@ describe("writeEpisodePlan (Requirements 3.1, 7.2)", () => {
     expect(enumOf(open, "properties", "captureKey").enum).toEqual(["", "c1", "c2", "c3", "c9"]);
   });
 
+  it("tells the writer never to guess a member's gender", () => {
+    expect(EPISODE_INSTRUCTIONS).toMatch(/Never guess anyone's gender: when a pronoun is needed for a member, use they\./u);
+  });
+
   it("names no World, Mate, device or premise of any workspace in its instructions", () => {
     // Read the real Worlds at test time: their names, Mates and devices, and the proper nouns of their descriptions and Scenarios.
     const platform = new Set(["Mate", "Mates", "Director", "World", "Worlds", "Channel", "Scenario", "Body", "Animates"]);
