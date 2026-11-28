@@ -220,7 +220,8 @@ The checks are pure, with the same rules for every World (Requirement 7.3), and 
 ## Voice and render
 
 - **Voice.** `voice = speechVoiceFor(profile.speechVoice, speechVoicesFor("generative"))` from `packages/application/src/speech.ts`. A Mate with no voice, or a voice that lacks the generative engine, gets `DEFAULT_SPEECH_VOICE`. That is the only voice named in code (Requirements 2.2, 5.2).
-- **Name.** The Mate's name comes from the Crew, upper-cased, in the accent colour, as today.
+- **Name.** The Mate's name comes from the Crew, upper-cased, in the accent colour, 60 pt on a dark backing so it reads over any picture.
+- **Safe area.** The name and caption end above 80% of the height, anchored there and growing upward. A caption that would need more than four lines steps its font down from 72 to 64, 56 and then 50 pt.
 - **Thought.** The label reads `NAME · THINKING` in grey (`0xB8BEC6`), and the caption box is drawn at half opacity. It is voiced in the Mate's own voice, as a thought would be in a voice-over.
 - **Member text.** The label is the member's name in white. The text is the caption with no audio. The shot lasts `1.2 + words / 3` seconds, between 2 and 5.
 - **Series.** `material.world.name` appears on the title and end cards. `EXPERIENCE_SERIES` is deleted.

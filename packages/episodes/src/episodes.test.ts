@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 
 import { fixtureMaterial, fixturePlan } from "./day.fixture.js";
 import { produceEpisode, storedPlan } from "./produce.js";
-import { memberTextSeconds, speakerName, wrap } from "./render.js";
+import { captionLayout, memberTextSeconds, SAFE_BOTTOM, speakerName, wrap } from "./render.js";
 import { runRenderOnly } from "./render-only.js";
 import type { DayMaterial } from "./types.js";
 import { mateVoice } from "./voice.js";
@@ -75,6 +75,25 @@ describe("no World is named in the episode code (Requirement 2.2)", () => {
       const text = readFileSync(file, "utf8");
       for (const name of named) expect(text, `${file} names ${name}`).not.toContain(name);
     }
+  });
+});
+
+describe("the caption's safe area", () => {
+  it("ends every name and caption above the bottom fifth, stepping the font down for a long line", () => {
+    const short = captionLayout("A deer, right by the gate.");
+    expect(short.size).toBe(72);
+    expect(short.bottom).toBeLessThanOrEqual(SAFE_BOTTOM);
+    const long = captionLayout("one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twentyone twentytwo twentythree twentyfour");
+    expect(long.size).toBeLessThan(72);
+    expect(long.size).toBeGreaterThanOrEqual(50);
+    expect(long.bottom).toBeLessThanOrEqual(SAFE_BOTTOM);
+    expect(SAFE_BOTTOM).toBe(1536);
+    // The name sits above its caption, and the block grows upward from the same line.
+    expect(long.labelY).toBeLessThan(long.captionY);
+    expect(long.top).toBeLessThan(short.top);
+    expect(long.bottom).toBe(short.bottom);
+    // The render anchors the caption's bottom by drawtext's own measure of the text.
+    expect(long.captionYExpression).toBe(`${SAFE_BOTTOM - Math.round(long.size * 0.35)}-text_h`);
   });
 });
 

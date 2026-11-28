@@ -107,11 +107,13 @@ export async function renderEpisode(
       const named = (speakerName(material, shot.speaker) ?? shot.speaker).toUpperCase();
       const thought = shot.kind === "thought";
       const label = await text("speaker", thought ? `${named} · THINKING` : named);
-      const caption = await text("caption", wrap(shot.line, 22));
+      const layout = captionLayout(shot.line);
+      const caption = await text("caption", layout.text);
       const color = thought ? THOUGHT_GREY : shot.kind === "member_text" ? "white" : ACCENT;
-      // The speaker's name, large and on a dark backing so it reads over any picture.
-      layers.push(`${base}${drawText(label, fontCard, 60, color, "(w-text_w)/2", "1262", LABEL_BOX)}[named]`);
-      layers.push(`[named]${drawText(caption, fontCaption, 72, "white", "(w-text_w)/2", "1360", thought ? THOUGHT_BOX : CAPTION_BOX, "C")}[captioned]`);
+      // The speaker's name, large and on a dark backing so it reads over any picture, sits just above its caption; the
+      // whole block ends above the safe line and grows upward.
+      layers.push(`${base}${drawText(label, fontCard, LABEL_SIZE, color, "(w-text_w)/2", String(layout.labelY), LABEL_BOX)}[named]`);
+      layers.push(`[named]${drawText(caption, fontCaption, layout.size, "white", "(w-text_w)/2", layout.captionYExpression, thought ? THOUGHT_BOX : CAPTION_BOX, "C")}[captioned]`);
       base = "[captioned]";
     }
     layers.push(`${base}format=yuv420p[v]`);
@@ -244,6 +246,39 @@ function drawText(
   if (align) options.push(`text_align=${align}`);
   if (box) options.push("box=1", `boxcolor=${box}`, `boxborderw=${Math.round(size * 0.35)}`);
   return `drawtext=${options.join(":")}`;
+}
+
+/** The line the speaker's name and caption end above: the bottom fifth of the frame stays clear (the platforms' own controls). */
+export const SAFE_BOTTOM = Math.round(HEIGHT * 0.8);
+const LABEL_SIZE = 60;
+const CAPTION_SIZES = [72, 64, 56, 50] as const;
+const CAPTION_CHARS_AT_72 = 22;
+const CAPTION_MAX_LINES = 4;
+const GAP = 18;
+/** The height drawtext gives one line of the caption font (its ascent and descent), as a share of the font size: measured for Anton. */
+const CAPTION_LINE_HEIGHT = 1.36;
+
+/**
+ * Where a caption and its speaker's name go: the caption at the largest size that fits in four lines (72, then 64, 56,
+ * down to 50, which stays readable), wrapped to the frame, its box's bottom on SAFE_BOTTOM, and the name's box just above.
+ * Heights follow drawtext: each line is CAPTION_LINE_HEIGHT of the font size, with line_spacing (0.18 of it) between lines
+ * and a box border (0.35 of it) all round. The render anchors the caption by drawtext's own text_h (`captionYExpression`), so
+ * its bottom is on the line whatever the font measures; the estimate places the name just above.
+ */
+export function captionLayout(line: string): Readonly<{
+  size: number; text: string; lines: number; captionY: number; captionYExpression: string; labelY: number; top: number; bottom: number;
+}> {
+  const at = (size: number) => wrap(line, Math.round((CAPTION_CHARS_AT_72 * 72) / size));
+  const size = CAPTION_SIZES.find((candidate) => at(candidate).split("\n").length <= CAPTION_MAX_LINES) ?? CAPTION_SIZES.at(-1)!;
+  const text = at(size);
+  const lines = text.split("\n").length;
+  const border = Math.round(size * 0.35);
+  const height = lines * Math.round(size * CAPTION_LINE_HEIGHT) + (lines - 1) * Math.round(size * 0.18);
+  const captionY = SAFE_BOTTOM - border - height;
+  const captionYExpression = `${SAFE_BOTTOM - border}-text_h`;
+  const labelBorder = Math.round(LABEL_SIZE * 0.35);
+  const labelY = captionY - border - GAP - labelBorder - LABEL_SIZE;
+  return { size, text, lines, captionY, captionYExpression, labelY, top: labelY - labelBorder, bottom: captionY + height + border };
 }
 
 /** Greedy word wrap for captions. */
