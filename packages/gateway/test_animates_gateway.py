@@ -540,7 +540,7 @@ class TestCapabilityMapping(unittest.TestCase):
             "id": "dev-1",
             "name": "Test Camera",
             "model": "test-cam",
-            "protocol": {"slug": "rtsp-onvif", "version": 1},
+            "protocol": {"slug": "rtsp-onvif", "version": 2},
             "features": {
                 "still": "cap.frame-observation",
                 "motion": "cap.event-observation",
@@ -631,7 +631,7 @@ class TestLoginCommand(unittest.TestCase):
             "id": "device-login",
             "name": "My Camera",
             "model": "test-cam",
-            "protocol": {"slug": "rtsp-onvif", "version": 1},
+            "protocol": {"slug": "rtsp-onvif", "version": 2},
             "features": {},
             "connectionFields": {
                 "address": {"label": "Camera address", "required": True},
@@ -2153,7 +2153,7 @@ class TestTapoFailures(TapoCase):
         device = _tapo_device()
         self.assertIn(("tapo-local", 1), gw.DRIVERS)
         self.assertIn("tapo-local@1", gw._speaks_param())
-        camera = {"id": "cam", "name": "Cam", "protocol": {"slug": "rtsp-onvif", "version": 1}, "features": {}}
+        camera = {"id": "cam", "name": "Cam", "protocol": {"slug": "rtsp-onvif", "version": 2}, "features": {}}
         started = []
 
         class Probe:
@@ -2172,7 +2172,7 @@ class TestTapoFailures(TapoCase):
         running, in_use = {}, {}
         # The Python is said to be 3.9 whatever this one is, and the Tapo driver's own thread is not started,
         # so nothing here depends on the Python the tests run on or on a thread's timing.
-        with unittest.mock.patch.dict(gw.DRIVERS, {("rtsp-onvif", 1): Probe}), \
+        with unittest.mock.patch.dict(gw.DRIVERS, {("rtsp-onvif", 2): Probe}), \
                 unittest.mock.patch.object(gw, "python_version", lambda: (3, 9, 25)), \
                 unittest.mock.patch.object(gw.TapoLocalDriver, "start", lambda self: None), \
                 unittest.mock.patch.object(gw, "post_checks", lambda config, dev, driver, cls: posted.append((dev["id"], driver))), \
@@ -2187,7 +2187,7 @@ class TestTapoFailures(TapoCase):
         self.assertTrue(all(not ok and "Python 3.11 or later" in text for ok, text in checks.values()))
 
     def test_a_gateway_with_no_tapo_device_never_imports_the_library(self):
-        camera = {"id": "cam", "name": "Cam", "protocol": {"slug": "rtsp-onvif", "version": 1}, "features": {}}
+        camera = {"id": "cam", "name": "Cam", "protocol": {"slug": "rtsp-onvif", "version": 2}, "features": {}}
         with unittest.mock.patch.object(gw, "_import_kasa") as imported, \
                 unittest.mock.patch.object(gw, "post_checks", lambda *a, **k: None):
             gw.sync_drivers({"server": "s", "token": "t"}, [camera], unittest.mock.MagicMock(), running={}, in_use={})
@@ -2569,7 +2569,7 @@ class TestTapoLogin(TapoCase):
         self.assertEqual(gw.load_login("t2"), {"email": "owner@example.test", "password": "hunter2-tapo", "address": "192.168.7.99"})
 
     def test_a_camera_login_asks_what_it_asked_and_never_offers_a_tapo_account(self):
-        camera = [{"id": "c1", "name": "Cam", "protocol": {"slug": "rtsp-onvif", "version": 1},
+        camera = [{"id": "c1", "name": "Cam", "protocol": {"slug": "rtsp-onvif", "version": 2},
                    "connectionFields": {"host": {"label": "Address"}}}]
         prompts = self.run_login("Cam", camera + self.DEVICES, ["10.0.0.5"])
         self.assertEqual(len(prompts), 1)

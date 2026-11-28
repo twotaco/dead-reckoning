@@ -46,7 +46,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = "0.5.8"
+VERSION = "0.5.9"
 DEVICE_LOOP_SECONDS = 300
 # How often the gateway looks for a changed login between passes, so rerunning
 # `login` (say, after a camera moves to a new address) reconnects it in seconds.
@@ -1005,7 +1005,7 @@ class RtspOnvifDriver:
     """Speaks RTSP (stills via ffmpeg), ONVIF events (motion via SOAP 1.2) and, for a camera that turns, ONVIF PTZ."""
 
     protocol = "rtsp-onvif"
-    version = 1
+    version = 2
     checkable_features = frozenset({"still", "motion", "position", "pan-tilt", "free-pan-tilt", "take-picture"})
     #: Programs this driver needs on the computer, and what for.
     needs = {"ffmpeg": "to take pictures from cameras"}
