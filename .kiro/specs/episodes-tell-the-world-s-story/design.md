@@ -16,7 +16,7 @@ Nothing the Mates or the Director are given changes. The Channel worker gains on
 | Piece | Today | After |
 |---|---|---|
 | `packages/postgres/src/episode-repository.ts` `loadDay` | Observations, media, `character_turn`, Mate names, last 3 episodes | Adds Channel_Lines, Thoughts, actions, World_Facts, Memories and Beliefs of the day, the Crew's profiles and voices, members' names, the World's description and Scenario, the Summary_Version at the start of the day, and earlier episodes' Open_Questions and covers. Drops `character_turn`. |
-| `packages/episodes/src/assemble.ts` | Flat items from Observations and old turns | `assembleDay(DayRecords, { dayNumber, fetchMedia, budget? })`: Day_Material grouped by Moment, with exclusions and a budget. Also exports `withinBudget`, `shownMaterial`, `readingsOf` and `DAY_MATERIAL_BUDGET` |
+| `packages/episodes/src/assemble.ts` | Flat items from Observations and old turns | `assembleDay(DayRecords, { dayNumber, fetchMedia, budget? })`: Day_Material grouped by Moment, with exclusions and a budget that keeps Moments before Memories and Beliefs. Also exports `withinBudget`, `shownMaterial`, `readingsOf` and `DAY_MATERIAL_BUDGET` |
 | `packages/episodes/src/legacy-assemble.ts`, `legacy-types.ts` | — | The old assembler (`assembleLegacyDay`, Observations only) and the old material, plan and shot types, kept for the current planner and the Episode_Eval's `--before` run until groups 6 and 7 delete them |
 | `packages/application/src/short-ids.ts` | Prefixes `m b l r p f` | Adds the `ShortIdPrefix` union with `c t a y e k`, and `ShortIds` is exported from the package. The Channel's keys are unchanged |
 | `packages/episodes/src/plan.ts` | One call, a hard-coded premise and two characters, and no retry on unreadable JSON | Story call and script call, World-driven instructions, schemas built per World, a retry on every failure |
@@ -69,7 +69,7 @@ type DayMaterial = {
   beliefs: { key: string; storedId: string; mateKey: string; summary: string; disposition: string; changedToday: boolean; before?: string }[];
   memories: { key: string; storedId: string; mateKey: string; account: string; take: string; keptToday: boolean }[];
   moments: Moment[];
-  leftOut: { moments: number; reason: string } | null;
+  leftOut: { moments: number; memories: number; beliefs: number; reason: string } | null;
 };
 type CrewProfile = { identity: string; traits: string[]; voice: string; background: string; sampleLines: string[] };
 type Capture = {
@@ -121,14 +121,16 @@ Where the fields come from:
 - A member's line keeps its words and loses its `media_ids`.
 - Assembly writes nothing and changes nothing it is given. Media is fetched only after the budget, for the captures kept and the earlier episodes' covers.
 
-**Budget** (Requirement 1.6). The Day_Material sent to the model is capped at 60,000 characters of JSON. Past the cap, Moments are ranked and kept whole, in this order:
+**Budget** (Requirement 1.6). The Day_Material sent to the model is capped at 100,000 characters of JSON (`DAY_MATERIAL_BUDGET`). Past the cap, Moments come first: they are ranked and kept whole, in this order:
 
 1. having an action;
 2. having a still or clip;
 3. the highest Thought `importance`;
 4. the most lines.
 
-The size is the JSON the model is sent: the Day_Material without media paths, with the `leftOut` note counted at its longest. Assembly keeps Moments from the top of the ranking, the earlier first on a tie, until the next would not fit. It keeps them in time order and sets `leftOut`.
+The size is the JSON the model is sent: the Day_Material without media paths, with the `leftOut` note counted at its longest. Assembly keeps Moments from the top of the ranking, the earlier first on a tie, until the next would not fit. Only then do Memories and Beliefs fill the room left, each while it fits: first those that belong with a kept Moment (one that a kept Moment's Thoughts cite, or whose sources cite a line or capture the Moment holds), then those kept or changed that day, then the newest. A Memory or Belief never pushes out a Moment. Assembly keeps everything in its order and sets `leftOut` with how many Moments, Memories and Beliefs it left out.
+
+The recorded story day of the Episode_Eval is about 86,000 characters with all 17 of its Moments, which the earlier 60,000 cap cut to 7.
 
 **Too little to show.** The existing rule stands (21.7): with fewer than 2 still, clip or reading captures, the day is skipped.
 

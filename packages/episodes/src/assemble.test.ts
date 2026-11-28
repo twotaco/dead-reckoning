@@ -405,7 +405,9 @@ describe("assembleDay: the budget (Requirement 1.6)", () => {
     // Whatever the budget, what is kept is the top of the ranking, k4, k3, k2, k1, in time order, and fits.
     const ranking = ["k4", "k3", "k2", "k1"];
     const counts = new Set<number>();
-    for (let budget = 500; budget < 4_000; budget += 25) {
+    // From the smallest budget the day's other parts and the note fit in.
+    const smallest = JSON.stringify(withinBudget(material, 0)).length;
+    for (let budget = smallest; budget < smallest + 3_500; budget += 25) {
       const kept = withinBudget(material, budget);
       const keys = kept.moments.map((item) => item.key);
       expect(keys).toEqual(ranking.slice(0, keys.length).sort());
@@ -416,6 +418,36 @@ describe("assembleDay: the budget (Requirement 1.6)", () => {
       counts.add(keys.length);
     }
     expect([...counts].sort()).toEqual([0, 1, 2, 3, 4]);
+  });
+});
+
+describe("assembleDay: Moments before Memories and Beliefs in the budget", () => {
+  const many = (count: number, extra: (index: number) => Partial<DayRecords["memories"][number]> = () => ({})) =>
+    Array.from({ length: count }, (_, index) => ({
+      id: `mem-big-${index}`, mateId: WATCHER, title: "Big", account: "x".repeat(2_000), take: null, importance: 3,
+      createdAt: at("08:00"), keptToday: true, observationIds: [], lineIds: [], ...extra(index),
+    }));
+
+  it("keeps every Moment of a day whose Memories alone are over the budget, and fills what is left with Memories", async () => {
+    const full = ready(await assemble());
+    const budget = JSON.stringify(full).length + 6_000;
+    const records = day({ memories: [...day().memories, ...many(20)] });
+    const material = ready(await assemble(records, budget));
+    expect(material.moments.map((moment) => moment.key)).toEqual(full.moments.map((moment) => moment.key));
+    expect(material.memories.length).toBeGreaterThan(0);
+    const unbudgeted = ready(await assemble(records, 1e9)).memories.length;
+    expect(material.leftOut).toMatchObject({ moments: 0, memories: unbudgeted - material.memories.length, beliefs: 0 });
+    expect(JSON.stringify(material).length).toBeLessThanOrEqual(budget);
+  });
+
+  it("keeps first the Memories that belong with a kept Moment", async () => {
+    const full = ready(await assemble());
+    const budget = JSON.stringify(full).length + 2_500;
+    // One big Memory cites the deer line; the others, kept the same day, cite nothing of the day.
+    const records = day({ memories: [...many(3), ...many(1, () => ({ id: "mem-of-deer", createdAt: at("07:00"), lineIds: ["line-deer"] }))] });
+    const material = ready(await assemble(records, budget));
+    expect(material.memories.map((memory) => memory.storedId)).toEqual(["mem-of-deer"]);
+    expect(material.moments).toHaveLength(full.moments.length);
   });
 });
 

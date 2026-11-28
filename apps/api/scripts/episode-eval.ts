@@ -3,12 +3,16 @@
  *
  *   npm run episode:eval -- --record [--day NAME] [--mate MODEL] [--director MODEL]
  *   npm run episode:eval -- --before [--day NAME] [--writer MODEL] [--runs N]
+ *   npm run episode:eval -- --reassemble [--day NAME]
  *
  * --record plays each day's scene (apps/api/scripts/scenes/day-story-cottage.json, a Story_World, and day-calm-home.json, a
  * Watching_World) once through the scene-test machinery, the real Channel worker against an in-memory World. It turns that
  * World's rows into the DayRecords `loadDay` would read, assembles them, and saves both as
  * apps/api/scripts/episodes/<day>.day.json. The scenes' reports are words only, so the same OVERLAY gives both days the
  * fixture pictures and the readings their words already state; the scene files themselves are left as they are.
+ *
+ * --reassemble makes each recorded day's Day_Material again from its saved DayRecords, with no model call, after a change
+ * to assembleDay.
  *
  * --before plans each recorded day the way production did before this story (task 5.2): what `loadDay` read then, the
  * Observations and nothing from the Channel, through the old assembler and the old planner, `runs` times (3 by default).
@@ -68,6 +72,18 @@ if (flags.has("--record")) {
     }, null, 2)}\n`);
     process.stdout.write(`${day}: ${describeMaterial(material)} → ${join(OUT, `${day}.day.json`)}\n`);
   }
+} else if (flags.has("--reassemble")) {
+  // The recorded DayRecords stand; only the Day_Material is made again from them, as assembleDay now makes it. No model is asked.
+  for (const day of days) {
+    const file = join(OUT, `${day}.day.json`);
+    const saved = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown> & { records: DayRecords };
+    const assembled = await assembleDay(saved.records, { dayNumber: 1, fetchMedia: async (media) => media.objectKey });
+    const rest = Object.fromEntries(Object.entries(saved).filter(([key]) => key !== "reason"));
+    writeFileSync(file, `${JSON.stringify({
+      ...rest, assembled: assembled.kind, ...(assembled.kind === "insufficient" ? { reason: assembled.reason } : {}), material: assembled.material,
+    }, null, 2)}\n`);
+    process.stdout.write(`${day}: ${describeMaterial(assembled.material)} → ${file}\n`);
+  }
 } else if (flags.has("--before")) {
   const writer = value("writer") ?? TODAYS_WRITER;
   const runs = Number(value("runs") ?? 3);
@@ -100,6 +116,6 @@ if (flags.has("--record")) {
     }
   }
 } else {
-  process.stderr.write("Usage: npm run episode:eval -- --record | --before  [--day NAME] (see the file's header)\n");
+  process.stderr.write("Usage: npm run episode:eval -- --record | --reassemble | --before  [--day NAME] (see the file's header)\n");
   process.exit(2);
 }

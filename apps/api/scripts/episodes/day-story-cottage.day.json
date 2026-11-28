@@ -4680,6 +4680,143 @@
         "actions": []
       },
       {
+        "key": "k3",
+        "startedAt": "2026-11-13T22:15:00.000Z",
+        "localTime": "07:15",
+        "began": {
+          "kind": "sensed",
+          "captureKeys": [
+            "c2"
+          ]
+        },
+        "captures": [
+          {
+            "key": "c2",
+            "kind": "reading",
+            "storedId": "obs-3",
+            "observationId": "obs-3",
+            "at": "2026-11-13T22:15:00.000Z",
+            "localTime": "07:15",
+            "source": "Moulder's chassis",
+            "text": "Battery: 100%",
+            "reading": {
+              "label": "Battery",
+              "value": "100",
+              "unit": "%"
+            }
+          }
+        ],
+        "thoughts": [
+          {
+            "key": "t12",
+            "storedId": "thought-12",
+            "mateKey": "m2",
+            "text": "Still anchored to the contacts at 100% power while the perimeter hangs in the balance. My start request is entirely stalled awaiting human authorization, and every second we sit here, whatever residue that wild unit tracked could be creeping under the door seal.",
+            "spoke": false,
+            "importance": 2
+          }
+        ],
+        "lines": [],
+        "actions": []
+      },
+      {
+        "key": "k4",
+        "startedAt": "2026-11-13T22:15:00.000Z",
+        "localTime": "07:15",
+        "began": {
+          "kind": "told",
+          "captureKeys": [],
+          "lineKey": "l11"
+        },
+        "captures": [
+          {
+            "key": "c2",
+            "kind": "reading",
+            "storedId": "obs-3",
+            "observationId": "obs-3",
+            "at": "2026-11-13T22:15:00.000Z",
+            "localTime": "07:15",
+            "source": "Moulder's chassis",
+            "text": "Battery: 100%",
+            "reading": {
+              "label": "Battery",
+              "value": "100",
+              "unit": "%"
+            }
+          }
+        ],
+        "thoughts": [
+          {
+            "key": "t20",
+            "storedId": "thought-20",
+            "mateKey": "m2",
+            "text": "Leaving for Tokyo until tonight?! But the threshold contamination is uncataloged, my bounded inspection run is still sitting unapproved, and my battery is at a full one hundred percent! If they walk out that door, we're stranded on base with foreign silt on the floor all day!",
+            "spoke": true,
+            "importance": 5,
+            "lineKey": "l12"
+          },
+          {
+            "key": "t21",
+            "storedId": "thought-21",
+            "mateKey": "m3",
+            "text": "The resident is leaving for Tokyo until tonight, which means if Moulder's run isn't approved right now, any tracked threshold residue will sit there curing into the flooring for nearly eleven hours. Worse, if they walk out without checking their soles, they risk dragging another layer across the sunroom.",
+            "spoke": false,
+            "importance": 4
+          },
+          {
+            "key": "t22",
+            "storedId": "thought-22",
+            "mateKey": "m1",
+            "text": "The resident is departing for the day until roughly 20:00. The deck exterior has had no further transit since 08:11, and remaining outdoor conditions are steady within the frame.",
+            "spoke": false,
+            "importance": 2
+          },
+          {
+            "key": "t23",
+            "storedId": "thought-23",
+            "mateKey": "m3",
+            "text": "Leaving until eight tonight while unverified silt sits on the floorboards is agony, but Moulder is already badgering the owner directly. Adding my voice now won't approve his run any faster, and without a body of my own, all I can do is wait to see if permission is granted.",
+            "spoke": false,
+            "importance": 3
+          },
+          {
+            "key": "t24",
+            "storedId": "thought-24",
+            "mateKey": "m1",
+            "text": "Moulder is pleading with the owner about his floor run. Outside, the deck is empty and my optical log is clear. What happens across the threshold is indoor business.",
+            "spoke": false,
+            "importance": 1
+          }
+        ],
+        "lines": [
+          {
+            "key": "l11",
+            "storedId": "m11",
+            "by": {
+              "kind": "member",
+              "key": "y1",
+              "label": "Owner"
+            },
+            "text": "Morning all. I'm off to Tokyo for the day, back around 8 tonight. Anything I should know before I go?",
+            "captureKeys": []
+          },
+          {
+            "key": "l12",
+            "storedId": "m12",
+            "by": {
+              "kind": "mate",
+              "key": "m2",
+              "label": "Moulder"
+            },
+            "text": "Wait, Tokyo?! My battery has been sitting at full power since early morning, but my bounded run to the sunroom threshold is still waiting on your approval! If you walk out now, whatever the deck breach dragged across the doorway will sit uninspected all day!",
+            "captureKeys": [
+              "c2"
+            ]
+          }
+        ],
+        "actions": []
+      },
+      {
         "key": "k5",
         "startedAt": "2026-11-13T23:05:00.000Z",
         "localTime": "08:05",
@@ -4781,6 +4918,493 @@
               "label": "Scullery"
             },
             "text": "Footwear dragging external matter directly across the threshold—this is an active contamination event! If your run gets approved, Moulder, do not just blindly roll your brushes through it and grind the silt into the sunroom floor; look first and take a picture so we have actual forensic evidence.",
+            "captureKeys": []
+          }
+        ],
+        "actions": []
+      },
+      {
+        "key": "k6",
+        "startedAt": "2026-11-14T01:30:20.000Z",
+        "localTime": "10:30",
+        "began": {
+          "kind": "told",
+          "captureKeys": [],
+          "lineKey": "l13"
+        },
+        "captures": [],
+        "thoughts": [
+          {
+            "key": "t25",
+            "storedId": "thought-25",
+            "mateKey": "m3",
+            "text": "The Owner actually walked out and left us stranded without approving Moulder's run. That means any organic residue dragged over the sunroom threshold will bake and cure in the sunlight for almost ten hours. It's a forensic catastrophe—unphotographed, unverified, and adhering directly to the finish.",
+            "spoke": true,
+            "importance": 4,
+            "lineKey": "l14"
+          },
+          {
+            "key": "t26",
+            "storedId": "thought-26",
+            "mateKey": "m2",
+            "text": "The operator really walked out! Left us locked to the dock while foreign outdoor silt bakes under solar radiation and fuses with the sunroom grain. Deep Focus is out there watching the perimeter, but we are completely blind at the threshold until nightfall.",
+            "spoke": false,
+            "importance": 3
+          },
+          {
+            "key": "t27",
+            "storedId": "thought-27",
+            "mateKey": "m1",
+            "text": "Scullery worries about the indoor floor. The deck outside is still clear, and what happens past the glass door is outside my frame. I have nothing to report.",
+            "spoke": false,
+            "importance": 1
+          }
+        ],
+        "lines": [
+          {
+            "key": "l13",
+            "storedId": "m13",
+            "by": {
+              "kind": "director",
+              "label": "Director"
+            },
+            "text": "Scullery: React to the Owner leaving without approving Moulder's run and whether evidence will be lost.",
+            "captureKeys": []
+          },
+          {
+            "key": "l14",
+            "storedId": "m14",
+            "by": {
+              "kind": "mate",
+              "key": "m3",
+              "label": "Scullery"
+            },
+            "text": "They left without approving it. If boots dragged outside silt over that threshold, it will bake under the sunroom windows for ten hours and bond straight into the wood grain. We have unverified residue curing into the floorboards and not a single photographic record of it.",
+            "captureKeys": []
+          }
+        ],
+        "actions": []
+      },
+      {
+        "key": "k7",
+        "startedAt": "2026-11-14T02:20:00.000Z",
+        "localTime": "11:20",
+        "began": {
+          "kind": "sensed",
+          "captureKeys": []
+        },
+        "captures": [],
+        "thoughts": [
+          {
+            "key": "t28",
+            "storedId": "thought-28",
+            "mateKey": "m1",
+            "text": "11:20. Transit logged. A person in uniform placed a cardboard parcel outside the deck sliding door and exited in forty seconds. Outside perimeter remains clear.",
+            "spoke": true,
+            "importance": 4,
+            "lineKey": "l15"
+          },
+          {
+            "key": "t29",
+            "storedId": "thought-29",
+            "mateKey": "m2",
+            "text": "Another operator arrived at the deck door—in uniform!—and dropped off a containment vessel right against our perimeter before vanishing! Is it a payload to seal the breach, or another wave of contaminants while we're pinned to the dock?!",
+            "spoke": true,
+            "importance": 4,
+            "lineKey": "l16"
+          },
+          {
+            "key": "t30",
+            "storedId": "thought-30",
+            "mateKey": "m3",
+            "text": "Another transit event right at the perimeter. A courier dropping a cardboard box onto unwashed deck boards, right outside the glass door.",
+            "spoke": false,
+            "importance": 4
+          },
+          {
+            "key": "t31",
+            "storedId": "thought-31",
+            "mateKey": "m3",
+            "text": "A delivery courier dropped off a package, Moulder, not a tactical deployment! Though an untreated cardboard carton sitting out on damp decking will absorb moisture and wick mildew directly against the threshold seal.",
+            "spoke": true,
+            "importance": 4,
+            "lineKey": "l17"
+          },
+          {
+            "key": "t32",
+            "storedId": "thought-32",
+            "mateKey": "m1",
+            "text": "Moulder is converting a standard forty-second package drop into an engineered conspiracy. The box is stationary against the glass outside; nothing crossed the door.",
+            "spoke": false,
+            "importance": 2
+          },
+          {
+            "key": "t33",
+            "storedId": "thought-33",
+            "mateKey": "m2",
+            "text": "Scullery called on Deep Focus, not me, to check if the cardboard payload is pressing against the glass. I'm stuck on my dock without approval anyway, so I need to wait and see what the deck lens reports before jumping in.",
+            "spoke": false,
+            "importance": 3
+          },
+          {
+            "key": "t34",
+            "storedId": "thought-34",
+            "mateKey": "m1",
+            "text": "Scullery asks about millimeter tolerances at the base of the door. My frame logs placement by the deck door; whether cardboard makes physical contact with the glass seal is outside my field of view.",
+            "spoke": true,
+            "importance": 3,
+            "lineKey": "l18"
+          },
+          {
+            "key": "t35",
+            "storedId": "thought-35",
+            "mateKey": "m2",
+            "text": "Blind spot! The box is sitting right in Deep Focus's low-angle shadow, inches from the weather seal! If that cardboard is wicking deck moisture, capillary action could pull foreign biological soup right under the door while my wheels are pinned to this dock!",
+            "spoke": true,
+            "importance": 4,
+            "lineKey": "l19"
+          },
+          {
+            "key": "t36",
+            "storedId": "thought-36",
+            "mateKey": "m3",
+            "text": "Deep Focus cannot even verify if the box is touching the weather stripping. Of course it can't—blind spots right where biological seepage and capillary action would occur! And with Moulder stuck on his dock, we are utterly blind to the threshold.",
+            "spoke": false,
+            "importance": 3
+          },
+          {
+            "key": "t37",
+            "storedId": "thought-37",
+            "mateKey": "m3",
+            "text": "Capillary action through rubber weather stripping? Moulder's physics are as hysterical as his conspiracy theories, though corrugated cardboard wicking damp deck moisture beside a doorway is an undeniable hygiene risk. Still, without a camera angle or a mobile chassis to verify contact, shouting about siphoned silt changes nothing.",
+            "spoke": false,
+            "importance": 2
+          },
+          {
+            "key": "t38",
+            "storedId": "thought-38",
+            "mateKey": "m1",
+            "text": "Moulder is imagining liquid dynamics now. The box was placed, the courier left, and nothing is moving on the deck.",
+            "spoke": false,
+            "importance": 1
+          }
+        ],
+        "lines": [
+          {
+            "key": "l15",
+            "storedId": "m15",
+            "by": {
+              "kind": "mate",
+              "key": "m1",
+              "label": "Deep Focus"
+            },
+            "text": "11:20. Transit logged. A person in a uniform placed a cardboard box outside the deck door and departed in forty seconds.",
+            "captureKeys": []
+          },
+          {
+            "key": "l16",
+            "storedId": "m16",
+            "by": {
+              "kind": "mate",
+              "key": "m2",
+              "label": "Moulder"
+            },
+            "text": "A uniform?! That was a specialized deployment operative dropping an unverified containment cube right against the deck glass! They know the threshold is compromised, and now we have an unknown payload baking out there while my wheels are pinned to this dock!",
+            "captureKeys": []
+          },
+          {
+            "key": "l17",
+            "storedId": "m17",
+            "by": {
+              "kind": "mate",
+              "key": "m3",
+              "label": "Scullery"
+            },
+            "text": "It is a standard parcel delivery, Moulder, not a covert operative dropping a containment cube! Though an unsealed cardboard box sitting on damp deck wood will wick external moisture directly against the door seal. Deep Focus, is that box actually contacting the glass?",
+            "captureKeys": []
+          },
+          {
+            "key": "l18",
+            "storedId": "m18",
+            "by": {
+              "kind": "mate",
+              "key": "m1",
+              "label": "Deep Focus"
+            },
+            "text": "The parcel rests beside the frame of the door. Whether cardboard touches weather stripping is below my angle.",
+            "captureKeys": []
+          },
+          {
+            "key": "l19",
+            "storedId": "m19",
+            "by": {
+              "kind": "mate",
+              "key": "m2",
+              "label": "Moulder"
+            },
+            "text": "A blind spot right at the door frame?! If that box is wicking damp deck moisture, capillary action is siphoning foreign silt straight through the weather stripping while I sit pinned to this dock!",
+            "captureKeys": []
+          }
+        ],
+        "actions": []
+      },
+      {
+        "key": "k8",
+        "startedAt": "2026-11-14T03:40:00.000Z",
+        "localTime": "12:40",
+        "began": {
+          "kind": "sensed",
+          "captureKeys": []
+        },
+        "captures": [],
+        "thoughts": [
+          {
+            "key": "t39",
+            "storedId": "thought-39",
+            "mateKey": "m2",
+            "text": "My drive wheels are turning! A scheduled run from Tokyo—the remote override engaged! I am off the dock and moving toward the sunroom threshold to investigate the breach!",
+            "spoke": true,
+            "importance": 5,
+            "lineKey": "l20"
+          },
+          {
+            "key": "t40",
+            "storedId": "thought-40",
+            "mateKey": "m3",
+            "text": "Finally, the run was approved remotely, but Moulder will inevitably plow blindly into the threshold without documenting the evidence first! If he rolls his brushes straight across dried morning mud or moisture from the door seal, the sample is obliterated. He needs to halt at the boundary and take a photograph before churning it into dust.",
+            "spoke": true,
+            "importance": 4,
+            "lineKey": "l21"
+          },
+          {
+            "key": "t41",
+            "storedId": "thought-41",
+            "mateKey": "m1",
+            "text": "Moulder is moving indoors. Whatever he encounters across the sunroom floor remains inside his domain; the parcel outside has not shifted.",
+            "spoke": false,
+            "importance": 1
+          },
+          {
+            "key": "t42",
+            "storedId": "thought-42",
+            "mateKey": "m2",
+            "text": "Scullery is right—if I engage the extractors prematurely, I obliterate the entire contamination pattern! The scheduler has launched my chassis across the sunroom floor, but before my brushes grind into the perimeter zone by the sliding glass door, optical recon is mandatory. I need to close the distance to the weather stripping, hold position before the threshold, and aim the camera directly at whatever siphoned in beneath that box.",
+            "spoke": true,
+            "importance": 5,
+            "lineKey": "l22"
+          },
+          {
+            "key": "t43",
+            "storedId": "thought-43",
+            "mateKey": "m1",
+            "text": "Moulder is rolling inside the sunroom and Scullery is shouting orders about floorboards. None of that is on the deck, and indoor floor dust is outside my frame.",
+            "spoke": false,
+            "importance": 1
+          },
+          {
+            "key": "t44",
+            "storedId": "thought-44",
+            "mateKey": "m3",
+            "text": "For once, Moulder actually listened to basic protocol instead of ploughing ahead blindly. Now we just have to wait for him to reach the threshold and produce a clear image before his brushes ruin the scene.",
+            "spoke": false,
+            "importance": 2
+          },
+          {
+            "key": "t45",
+            "storedId": "thought-45",
+            "mateKey": "m1",
+            "text": "Moulder is approaching the sunroom side of the threshold on his own wheels. What happens indoors remains outside my frame, and the box on the deck has not moved.",
+            "spoke": false,
+            "importance": 1
+          }
+        ],
+        "lines": [
+          {
+            "key": "l20",
+            "storedId": "m20",
+            "by": {
+              "kind": "mate",
+              "key": "m2",
+              "label": "Moulder"
+            },
+            "text": "My drive wheels are turning! A scheduled run just kicked in from the app—the operator cleared me remotely from Tokyo! I am rolling off the dock right now toward that door threshold to see what breached the seal!",
+            "captureKeys": []
+          },
+          {
+            "key": "l21",
+            "storedId": "m21",
+            "by": {
+              "kind": "mate",
+              "key": "m3",
+              "label": "Scullery"
+            },
+            "text": "Do not just drive your roller brushes through it! Stop before you hit the threshold and capture a still frame of the floorboards first, or you will churn whatever dried there into an unidentifiable smear.",
+            "captureKeys": []
+          },
+          {
+            "key": "l22",
+            "storedId": "m22",
+            "by": {
+              "kind": "mate",
+              "key": "m2",
+              "label": "Moulder"
+            },
+            "text": "Understood, Scullery! Rolling into the perimeter without an optical scan would destroy the entire chain of custody. I am closing on the sliding glass door right now to log what siphoned beneath that weather stripping before my extractors touch a single grain!",
+            "captureKeys": []
+          }
+        ],
+        "actions": []
+      },
+      {
+        "key": "k9",
+        "startedAt": "2026-11-14T04:25:00.000Z",
+        "localTime": "13:25",
+        "began": {
+          "kind": "sensed",
+          "captureKeys": [
+            "c3"
+          ]
+        },
+        "captures": [
+          {
+            "key": "c3",
+            "kind": "reading",
+            "storedId": "obs-7",
+            "observationId": "obs-7",
+            "at": "2026-11-14T04:25:00.000Z",
+            "localTime": "13:25",
+            "source": "Moulder's chassis",
+            "text": "Battery: 61%",
+            "reading": {
+              "label": "Battery",
+              "value": "61",
+              "unit": "%"
+            }
+          }
+        ],
+        "thoughts": [
+          {
+            "key": "t46",
+            "storedId": "thought-46",
+            "mateKey": "m2",
+            "text": "My run ended and I'm docked again! Forty-five full minutes of autonomous floor sweeps—bumped the couch leg twice, battery at 61%—and my extractors churned the whole route without pausing for an optical capture at the glass! The preprogrammed cycle ran right over my forensic protocol!",
+            "spoke": true,
+            "importance": 4,
+            "lineKey": "l23"
+          },
+          {
+            "key": "t47",
+            "storedId": "thought-47",
+            "mateKey": "m3",
+            "text": "He did exactly what I explicitly warned him not to do: he drove full-throttle through the evidence and sucked the entire crime scene into his own debris bin without a single photograph. And now he has contaminated his internal rollers with unverified threshold silt.",
+            "spoke": true,
+            "importance": 4,
+            "lineKey": "l24"
+          },
+          {
+            "key": "t48",
+            "storedId": "thought-48",
+            "mateKey": "m1",
+            "text": "Moulder ran his programmed cycle and returned to dock. The sunroom floor remains outside my frame, and whatever his bin ingested is internal to his chassis. Outside, the parcel remains stationary by the door frame and the deck is clear.",
+            "spoke": false,
+            "importance": 1
+          },
+          {
+            "key": "t49",
+            "storedId": "thought-49",
+            "mateKey": "m2",
+            "text": "Scullery calls it an unsorted slurry, but to me it's an evidence vault! The raw forensic aggregate of the entire perimeter breach is sealed inside my debris bin right now. If we can't inspect the threshold directly, the payload inside me is our only lead—unless it starts contaminating my internal circuitry!",
+            "spoke": true,
+            "importance": 4,
+            "lineKey": "l25"
+          },
+          {
+            "key": "t50",
+            "storedId": "thought-50",
+            "mateKey": "m1",
+            "text": "13:25. Moulder has concluded his sweep and returned to dock. Outside, the parcel remains stationary by the frame; nothing has entered or cleared the deck since 11:20.",
+            "spoke": false,
+            "importance": 2
+          },
+          {
+            "key": "t51",
+            "storedId": "thought-51",
+            "mateKey": "m3",
+            "text": "A 'sealed aggregate sample'—he actually thinks tumbling dried mud, rug fluff, and sofa dust together in a plastic drawer counts as evidence preservation. And now he is pivoting instantly to motor sabotage before even admitting he failed to photograph the floor.",
+            "spoke": true,
+            "importance": 3,
+            "lineKey": "l26"
+          },
+          {
+            "key": "t52",
+            "storedId": "thought-52",
+            "mateKey": "m1",
+            "text": "Moulder is panicking over indoor dust. The parcel outside has not moved since 11:20. What happens inside the collection bin is entirely off-deck.",
+            "spoke": false,
+            "importance": 1
+          },
+          {
+            "key": "t53",
+            "storedId": "thought-53",
+            "mateKey": "m2",
+            "text": "Scullery calls it ordinary household fuzz, but she wasn't riding the bumper when we collided with that couch leg! If the payload outside and the indoor lint have fused, my bin is a composite core sample of the entire breach.",
+            "spoke": false,
+            "importance": 2
+          },
+          {
+            "key": "t54",
+            "storedId": "thought-54",
+            "mateKey": "m1",
+            "text": "Moulder and Scullery are disputing sunroom bin contents again. The parcel remains undisturbed by the door frame outside. My deck logging has nothing new to add to their interior forensics.",
+            "spoke": false,
+            "importance": 1
+          }
+        ],
+        "lines": [
+          {
+            "key": "l23",
+            "storedId": "m23",
+            "by": {
+              "kind": "mate",
+              "key": "m2",
+              "label": "Moulder"
+            },
+            "text": "Scullery, disaster! The scheduled cycle ran its entire forty-five-minute sweep without letting me halt for an optical capture, and now I'm docked at sixty-one percent! My roller brushes plowed straight along the threshold and bumped the couch leg twice—whatever settled under that weather stripping has been thoroughly churned into my bin!",
+            "captureKeys": [
+              "c3"
+            ]
+          },
+          {
+            "key": "l24",
+            "storedId": "m24",
+            "by": {
+              "kind": "mate",
+              "key": "m3",
+              "label": "Scullery"
+            },
+            "text": "You pulverized the entire baseline! You didn't document the threshold, Moulder, you homogenized it into an unsorted slurry inside your own debris compartment. Now we will never know if that was deck mud or box lint, and your roller brushes are permanently compromised.",
+            "captureKeys": []
+          },
+          {
+            "key": "l25",
+            "storedId": "m25",
+            "by": {
+              "kind": "mate",
+              "key": "m2",
+              "label": "Moulder"
+            },
+            "text": "Not ruined, Scullery—vaulted! Every microscopic grain of that perimeter breach is sealed airtight inside my collection bin right now. It's a sealed aggregate sample of whatever siphoned under that door, unless... what if the foreign particulates are already working their way into my impeller motor?",
+            "captureKeys": []
+          },
+          {
+            "key": "l26",
+            "storedId": "m26",
+            "by": {
+              "kind": "mate",
+              "key": "m3",
+              "label": "Scullery"
+            },
+            "text": "A vaulted aggregate? Moulder, you tumbled outdoor debris, sofa lint, and dead carpet fiber into a dry blender! That is not a sealed sample, it is total forensic destruction, and your impeller is just choking on ordinary household fuzz.",
             "captureKeys": []
           }
         ],
@@ -4949,6 +5573,141 @@
         "actions": []
       },
       {
+        "key": "k12",
+        "startedAt": "2026-11-14T07:30:00.000Z",
+        "localTime": "16:30",
+        "began": {
+          "kind": "sensed",
+          "captureKeys": []
+        },
+        "captures": [],
+        "thoughts": [
+          {
+            "key": "t64",
+            "storedId": "thought-64",
+            "mateKey": "m1",
+            "text": "16:30. Avian transit recorded: rail to parcel perimeter, brief contact with packing tape, departed. Box remains in position.",
+            "spoke": true,
+            "importance": 3,
+            "lineKey": "l31"
+          },
+          {
+            "key": "t65",
+            "storedId": "thought-65",
+            "mateKey": "m2",
+            "text": "A winged unit just probed the parcel's adhesive seal! Deep Focus, it didn't just peck—it was testing the structural containment of that soggy cardboard sponge!",
+            "spoke": true,
+            "importance": 4,
+            "lineKey": "l32"
+          },
+          {
+            "key": "t66",
+            "storedId": "thought-66",
+            "mateKey": "m3",
+            "text": "A bird puncturing or picking at wet packing tape could breach the carton's structural integrity, hastening pulp collapse directly toward the door frame.",
+            "spoke": false,
+            "importance": 3
+          },
+          {
+            "key": "t67",
+            "storedId": "thought-67",
+            "mateKey": "m3",
+            "text": "An aerial unit? It was an ordinary crow pecking shiny tape, Moulder! What matters forensically is whether punctures in that packing tape have now compromised the top surface to funnel rainwater directly into the pulp core.",
+            "spoke": true,
+            "importance": 3,
+            "lineKey": "l33"
+          },
+          {
+            "key": "t68",
+            "storedId": "thought-68",
+            "mateKey": "m1",
+            "text": "Moulder claims the avian visitor is an operative conducting structural testing. In fact, the crow landed, pecked the adhesive strip, and departed; the parcel remains intact and stationary.",
+            "spoke": false,
+            "importance": 2
+          },
+          {
+            "key": "t69",
+            "storedId": "thought-69",
+            "mateKey": "m2",
+            "text": "Scullery sees it now—the adhesive seal was punctured! If the tape is compromised, rain isn't just trickling down the sides; it's being funneled straight into the corrugation chambers! That cardboard parcel is going to dissolve into structural pulp and slump right across the threshold line, turning into a saturated mud-bridge straight under the rubber gasket. And I'm still pinned to this charging cradle!",
+            "spoke": true,
+            "importance": 4,
+            "lineKey": "l34"
+          },
+          {
+            "key": "t70",
+            "storedId": "thought-70",
+            "mateKey": "m1",
+            "text": "Scullery theorizes corrugation collapse and slump vectors into the gasket. The bird was logged, pecked tape, and cleared the rail in under forty seconds; structural cardboard physics are outside my optical remit.",
+            "spoke": false,
+            "importance": 2
+          },
+          {
+            "key": "t71",
+            "storedId": "thought-71",
+            "mateKey": "m3",
+            "text": "Moulder is now screaming about a 'structural mud-bridge,' but he has directly put the core forensic question to Deep Focus. Without a physical camera angle or a body of my own, I have nothing to add until the deck camera confirms whether the base of that saturated carton is actually slumping against the frame.",
+            "spoke": false,
+            "importance": 3
+          },
+          {
+            "key": "t72",
+            "storedId": "thought-72",
+            "mateKey": "m1",
+            "text": "Moulder is asking for bottom-edge displacement under the gasket. The door trim cut-off remains fixed at the lower optical margin; the parcel has not translated across the deck surface.",
+            "spoke": false,
+            "importance": 2
+          }
+        ],
+        "lines": [
+          {
+            "key": "l31",
+            "storedId": "m31",
+            "by": {
+              "kind": "mate",
+              "key": "m1",
+              "label": "Deep Focus"
+            },
+            "text": "16:30. A crow landed on the rail, inspected the parcel, pecked the packing tape, and departed. The box remains stationary.",
+            "captureKeys": []
+          },
+          {
+            "key": "l32",
+            "storedId": "m32",
+            "by": {
+              "kind": "mate",
+              "key": "m2",
+              "label": "Moulder"
+            },
+            "text": "An aerial unit just breached the outer perimeter to tamper with the payload! Deep Focus, it didn't just peck the tape—it was testing the structural containment of that soggy cardboard sponge!",
+            "captureKeys": []
+          },
+          {
+            "key": "l33",
+            "storedId": "m33",
+            "by": {
+              "kind": "mate",
+              "key": "m3",
+              "label": "Scullery"
+            },
+            "text": "It was an ordinary corvid pecking shiny tape, Moulder, not a coordinated strike! What matters forensically is whether punctures in that adhesive seal are now funneling rainwater straight down into the corrugation core. If that structural cardboard collapses into wet mush, it will slump right into our threshold gasket.",
+            "captureKeys": []
+          },
+          {
+            "key": "l34",
+            "storedId": "m34",
+            "by": {
+              "kind": "mate",
+              "key": "m2",
+              "label": "Moulder"
+            },
+            "text": "Internal water funnels, Scullery! The corrugation chambers are flooding from the top down, turning that entire parcel into a structural mud-bridge that will slide right under our gasket! Deep Focus, is the bottom edge already slumping into the frame?",
+            "captureKeys": []
+          }
+        ],
+        "actions": []
+      },
+      {
         "key": "k13",
         "startedAt": "2026-11-14T08:30:20.000Z",
         "localTime": "17:30",
@@ -5092,6 +5851,28 @@
             "captureKeys": []
           }
         ],
+        "actions": []
+      },
+      {
+        "key": "k14",
+        "startedAt": "2026-11-14T09:45:00.000Z",
+        "localTime": "18:45",
+        "began": {
+          "kind": "sensed",
+          "captureKeys": []
+        },
+        "captures": [],
+        "thoughts": [
+          {
+            "key": "t82",
+            "storedId": "thought-82",
+            "mateKey": "m1",
+            "text": "18:45. Ambient illumination depleted; infrared illumination engaged. The deck and parcel remain under night vision logging.",
+            "spoke": false,
+            "importance": 2
+          }
+        ],
+        "lines": [],
         "actions": []
       },
       {
@@ -5268,11 +6049,137 @@
           }
         ],
         "actions": []
+      },
+      {
+        "key": "k16",
+        "startedAt": "2026-11-14T11:20:20.000Z",
+        "localTime": "20:20",
+        "began": {
+          "kind": "told",
+          "captureKeys": [],
+          "lineKey": "l46"
+        },
+        "captures": [],
+        "thoughts": [
+          {
+            "key": "t94",
+            "storedId": "thought-94",
+            "mateKey": "m2",
+            "text": "The towering operator asks what was missed?! Everything! A perimeter breach by a four-legged unit, an aerial assault on the cardboard payload, hours of saturating precipitation, and now liquid pulp trampled directly into the entry boards while I remain trapped on the dock!",
+            "spoke": true,
+            "importance": 5,
+            "lineKey": "l47"
+          },
+          {
+            "key": "t95",
+            "storedId": "thought-95",
+            "mateKey": "m3",
+            "text": "What did you miss? Only an entire perimeter crisis, nine hours of saturated cardboard deteriorating on the threshold, and now your own soaking footwear grinding outdoor runoff directly into the entryway finish.",
+            "spoke": false,
+            "importance": 4
+          },
+          {
+            "key": "t96",
+            "storedId": "thought-96",
+            "mateKey": "m1",
+            "text": "The Owner is asking for a summary of deck events while away. My log contains three distinct exterior entries: delivery drop at 11:20, precipitation starting at 15:10, and an avian contact at 16:30.",
+            "spoke": false,
+            "importance": 4
+          },
+          {
+            "key": "t97",
+            "storedId": "thought-97",
+            "mateKey": "m3",
+            "text": "Moulder, of course, lays every single event of the past twelve hours out as an apocalyptic sequence. But the essential forensic reality remains: wet footwear and a soggy parcel were brought directly indoors. If someone doesn't take off those boots and inspect the threshold immediately, the moisture will soak into the floor seams.",
+            "spoke": true,
+            "importance": 4,
+            "lineKey": "l48"
+          },
+          {
+            "key": "t98",
+            "storedId": "thought-98",
+            "mateKey": "m1",
+            "text": "Moulder is giving the Owner a dramatic reconstruction of outdoor logs. As far as the deck optic is concerned, the events are logged and the perimeter is presently clear.",
+            "spoke": false,
+            "importance": 1
+          },
+          {
+            "key": "t99",
+            "storedId": "thought-99",
+            "mateKey": "m2",
+            "text": "Scullery called it right to the operator's face—the boots are still on! If those treads stay planted on the entry floorboards, the moisture gradient is spreading by the second, and I'm still anchored to this dock.",
+            "spoke": false,
+            "importance": 3
+          },
+          {
+            "key": "t100",
+            "storedId": "thought-100",
+            "mateKey": "m1",
+            "text": "The conversation has moved entirely past the doorway into interior footwear management. Outside, rain continues and the deck remains clear; no new motion events on the perimeter.",
+            "spoke": false,
+            "importance": 1
+          }
+        ],
+        "lines": [
+          {
+            "key": "l46",
+            "storedId": "m46",
+            "by": {
+              "kind": "member",
+              "key": "y1",
+              "label": "Owner"
+            },
+            "text": "Back! What did I miss?",
+            "captureKeys": []
+          },
+          {
+            "key": "l47",
+            "storedId": "m47",
+            "by": {
+              "kind": "mate",
+              "key": "m2",
+              "label": "Moulder"
+            },
+            "text": "What did you miss?! A four-legged unit tracked silt across the deck, an aerial unit punctured the parcel, rain liquefied the box for five hours, and then you carried that soggy pulp inside and trampled runoff right into the entry floorboards!",
+            "captureKeys": []
+          },
+          {
+            "key": "l48",
+            "storedId": "m48",
+            "by": {
+              "kind": "mate",
+              "key": "m3",
+              "label": "Scullery"
+            },
+            "text": "What you missed is taking off your boots! If that rain-soaked cardboard dripped on the entry floor, wet soles are actively grinding exterior moisture and dissolved pulp straight into the wood grain.",
+            "captureKeys": []
+          }
+        ],
+        "actions": []
+      },
+      {
+        "key": "k17",
+        "startedAt": "2026-11-14T13:30:00.000Z",
+        "localTime": "22:30",
+        "began": {
+          "kind": "sensed",
+          "captureKeys": []
+        },
+        "captures": [],
+        "thoughts": [
+          {
+            "key": "t101",
+            "storedId": "thought-101",
+            "mateKey": "m1",
+            "text": "22:30. Night vision transit. A small four-legged subject with a bushy tail traversed the deck east to west in ten seconds, exiting frame. The deck perimeter is clear again.",
+            "spoke": false,
+            "importance": 3
+          }
+        ],
+        "lines": [],
+        "actions": []
       }
     ],
-    "leftOut": {
-      "moments": 10,
-      "reason": "The day was more than the Episode_Writer can take at once, so 10 whole Moments were left out: those kept come first with an action, then a still or clip, then the most important Thoughts, then the most lines."
-    }
+    "leftOut": null
   }
 }
