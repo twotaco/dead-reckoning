@@ -22,16 +22,18 @@ describe("the Episode_Eval's recorded days (Requirement 8.1)", () => {
         expect(step.sense!.summary).toBe(original.sense!.summary);
         expect(step.sense!.summary).toContain(`${(reported as { facts: { value: number }[] }).facts[0]!.value}%`);
       }
-      // Each picture is its own step, after the report of the same time, from a camera capability the scene's device has.
-      const added = overlaid.steps.filter((step) => step.sense?.image !== undefined);
-      expect(added.map((step) => [step.at, step.sense!.device, step.sense!.capability, step.sense!.image])).toEqual(
+      // The deer still is on the Deck cam's own 06:40 detection, as production sends a detection with its still; the couch
+      // still, which robot telemetry cannot carry, is its own step from the chassis camera at 13:25.
+      const pictured = overlaid.steps.filter((step) => step.sense?.image !== undefined);
+      expect(pictured.map((step) => [step.at, step.sense!.device, step.sense!.capability, step.sense!.image])).toEqual(
         OVERLAY.pictures.map((picture) => [picture.at, picture.device, picture.capability, picture.image]));
-      for (const step of added) {
-        const capability = scene.bodies[step.sense!.device]!.find((item) => item.name === step.sense!.capability)!;
-        expect(capability.summary).toBe(step.sense!.summary);
-        expect(step.sense!.capability).toMatch(/camera|frame/u);
-      }
-      expect(overlaid.steps).toHaveLength(scene.steps.length + OVERLAY.pictures.length);
+      const detection = pictured[0]!;
+      expect(detection.sense!.summary).toBe(scene.steps.find((step) => step.at === detection.at)!.sense!.summary);
+      const own = pictured[1]!;
+      const capability = scene.bodies[own.sense!.device]!.find((item) => item.name === own.sense!.capability)!;
+      expect(capability.summary).toBe(own.sense!.summary);
+      expect(own.sense!.capability).toMatch(/camera|frame/u);
+      expect(overlaid.steps).toHaveLength(scene.steps.length + OVERLAY.pictures.filter((picture) => !picture.onReport).length);
       expect(readFileSync(`apps/api/scripts/scenes/${day}.json`, "utf8")).toBe(before);
     }
   });

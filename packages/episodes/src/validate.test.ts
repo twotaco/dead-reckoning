@@ -73,6 +73,11 @@ describe("validateEpisodePlan (Requirement 7.1)", () => {
       .toEqual([0, 6, 7.5, 25, 40, 99, 100]);
   });
 
+  it("rejects a clock time in a voiced or thought line", () => {
+    expect(problemsOf(withShot(0, { line: "At 09:02, a deer by the gate." })).join()).toMatch(/says a clock time/u);
+    expect(problemsOf(withShot(3, { line: "I would chase it, 9:15 or not." })).join()).toMatch(/says a clock time/u);
+  });
+
   it("rejects an opinion or fiction label", () => {
     expect(problemsOf(withShot(0, { line: "Opinion: a deer by the gate." })).join()).toMatch(/opinion or fiction label/u);
     expect(problemsOf(withShot(0, { line: "A deer by the gate (just a story)." })).join()).toMatch(/opinion or fiction label/u);

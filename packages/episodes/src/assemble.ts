@@ -9,6 +9,9 @@ import type {
 /** Fetches one media object to a local file and returns its path. */
 export type MediaFetcher = (media: DayMedia) => Promise<string>;
 
+/** How long before a lone capture a Moment may have begun for the capture to join it. */
+export const MERGE_WINDOW_MS = 10 * 60_000;
+
 /** An episode needs at least this many things to show (Requirement 21.7). */
 export const MIN_VISUAL_ITEMS = 2;
 
@@ -28,6 +31,8 @@ export type AssembleOptions = Readonly<{
 
 type Draft = {
   startedAt: string;
+  /** The time of its latest Thought, line or action. */
+  endedAt: string;
   began: { kind: "sensed" | "told" | "result"; captureKeys: string[]; lineKey?: string };
   captures: Capture[];
   thoughts: MomentThought[];
@@ -147,6 +152,7 @@ export async function assembleDay(day: DayRecords, options: AssembleOptions): Pr
     const perceivedAt = beganLine?.at ?? day.observations.find((observation) => observation.id === first.perceptionId)?.at;
     drafts.set(momentId, {
       startedAt: perceivedAt !== undefined && perceivedAt < first.at ? perceivedAt : first.at,
+      endedAt: thoughts.at(-1)!.at,
       began: {
         kind: first.perceptionKind,
         captureKeys: beganCaptures.map((capture) => capture.key),
@@ -235,7 +241,7 @@ export async function assembleDay(day: DayRecords, options: AssembleOptions): Pr
   // Lines in time order: each joins its Moment; one with no Moment joins the latest that started before it, or starts its own.
   const startOwn = (record: string, at: string, began: Draft["began"]): string => {
     const momentId = `own:${record}`;
-    drafts.set(momentId, { startedAt: at, began, captures: [], thoughts: [], lines: [], actions: [], dropped: false });
+    drafts.set(momentId, { startedAt: at, endedAt: at, began, captures: [], thoughts: [], lines: [], actions: [], dropped: false });
     return momentId;
   };
   const latestBefore = (at: string): string | undefined => [...drafts.entries()]
@@ -250,6 +256,7 @@ export async function assembleDay(day: DayRecords, options: AssembleOptions): Pr
     if (draft.dropped) continue;
     const shown = momentLine(line);
     draft.lines.push(shown);
+    if (line.at > draft.endedAt) draft.endedAt = line.at;
     draft.captures = unique([...draft.captures, ...shown.captureKeys.map((key) => captureByKey.get(key)!)]);
   }
 
@@ -264,6 +271,7 @@ export async function assembleDay(day: DayRecords, options: AssembleOptions): Pr
     const draft = drafts.get(momentId)!;
     const owner = action.mateId === null ? undefined : mateKey.get(action.mateId);
     const reason = action.outcomeReason ?? action.blockedReason;
+    if (action.at > draft.endedAt) draft.endedAt = action.at;
     draft.actions.push({
       key: actionKey.get(action.id)!, storedId: action.id,
       ...(owner === undefined ? {} : { mateKey: owner }),
@@ -289,9 +297,32 @@ export async function assembleDay(day: DayRecords, options: AssembleOptions): Pr
       for (const capture of capturesOf.get(action.resultObservationId) ?? []) placed.add(capture.key);
     }
   }
+  // A lone capture (one no Thought, line or action took) joins the Moment it falls inside; failing that, the nearest Moment
+  // that began up to MERGE_WINDOW_MS before it with something from the same device, or a Thought or line of the Mate whose
+  // Body that device is. Only then is it a Moment of its own. So a still a camera took while its Mates talked about what it
+  // saw shows with that talk, and a lone reading is not an episode of one card.
+  const aliasOfMate = new Map(day.crew.flatMap((mate) => (mate.body === null ? [] : [[mateKey.get(mate.id)!, mate.body.alias] as const])));
+  const talking = [...drafts.entries()].filter(([, draft]) => !draft.dropped && (draft.thoughts.length > 0 || draft.lines.length > 0));
+  const homeOf = (capture: Capture): string | undefined => {
+    const inside = talking.filter(([, draft]) => draft.startedAt <= capture.at && capture.at <= draft.endedAt)
+      .sort(([, left], [, right]) => right.startedAt.localeCompare(left.startedAt))[0];
+    if (inside !== undefined) return inside[0];
+    const sameDevice = (draft: Draft) => draft.captures.some((held) => held.source === capture.source)
+      || draft.thoughts.some((thought) => aliasOfMate.get(thought.mateKey) === capture.source)
+      || draft.lines.some((line) => line.by.kind === "mate" && line.by.key !== undefined && aliasOfMate.get(line.by.key) === capture.source);
+    return talking.filter(([, draft]) => draft.startedAt <= capture.at && Date.parse(capture.at) - Date.parse(draft.startedAt) <= MERGE_WINDOW_MS
+      && sameDevice(draft))
+      .sort(([, left], [, right]) => right.startedAt.localeCompare(left.startedAt))[0]?.[0];
+  };
   for (const [observationId, own] of capturesOf) {
     const unplaced = own.filter((capture) => !placed.has(capture.key));
     if (unplaced.length === 0) continue;
+    const home = homeOf(unplaced[0]!);
+    if (home !== undefined) {
+      const draft = drafts.get(home)!;
+      draft.captures = unique([...draft.captures, ...unplaced]);
+      continue;
+    }
     const momentId = startOwn(`observation:${observationId}`, unplaced[0]!.at, { kind: "sensed", captureKeys: unplaced.map((capture) => capture.key) });
     drafts.get(momentId)!.captures.push(...unplaced);
   }

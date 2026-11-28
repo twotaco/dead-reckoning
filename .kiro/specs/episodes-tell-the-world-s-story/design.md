@@ -109,7 +109,7 @@ Where the fields come from:
 - Any other line that began a Moment belongs to it: a member's line, a Director's refusal, or any line no Thought became.
 - A line no Thought places joins the latest kept Moment that started before it, or starts its own.
 - An action joins the Moment of the line that proposed it. Its result Observation's captures join that action. An action whose proposing line is not in the day has a Moment of its own, which begins with `result`.
-- Captures in no Moment, such as readings nobody remarked on, form one Moment for each Observation they came from, so the writer can still use a reading card.
+- A lone capture, one that no Thought, line or action took, joins the Moment it falls inside: one whose start and last Thought, line or action span its time. Failing that, it joins the nearest Moment that began up to 10 minutes before it with something from the same device, or a Thought or line of the Mate whose Body that device is. It is then part of that Moment for the script's scope and the picture check. Otherwise it forms a Moment of its own, one for each Observation, so the writer can still use a reading card.
 
 **Exclusions** (Requirements 1.4, 1.5):
 
@@ -206,6 +206,7 @@ The eval can try every candidate, because it runs in `apps/api`, where both clie
   - `member_text`: the speaker is a member key, with exactly one source, that member's line, and no voice. Its text is that line's own words, whole or a contiguous part with whitespace and punctuation trimmed at the ends, never reworded.
   - `none`: no line, no speaker and no sources.
 - **Nothing added** (Requirements 4.2, 3.6). Every number in a `said` or `thought` line, in digits or in words (zero to a hundred, such as "sixty-one"), appears in its sources, and the line shares at least one content word, not a stopword, with them. The check is loose on purpose, so rewording passes.
+- **No clock times.** A `said` or `thought` line never says a clock time such as 06:40: the shot's stamp shows the time.
 - **No labels** (Requirement 4.7). A line that starts with, or holds in brackets, a label such as opinion, fiction, satire, parody or "just a story" is rejected.
 - **Picture match** (Requirement 4.6). When a `said` or `thought` source is a line with a still or clip, or a Thought whose Moment began with one, and the shot shows a still or clip, it must be one of those. And every captured shot with a line shows a capture of its sources' Moments when those Moments hold any: a line about the deer is never shown over the battery's reading card. Sources in a Moment with no capture, and Memories and Beliefs, leave the capture open within the chosen Moments. This is the simplest rule that blocks that case.
 - **Cards.** Exactly one title card and one end card, at most one hook, and the end card last.

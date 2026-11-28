@@ -135,6 +135,9 @@ function trimmed(text: string): string {
 /** A label that marks a line as opinion or fiction, at its start or in brackets (Requirement 4.7). */
 const FICTION_LABEL = /^\s*[[(]?\s*(?:opinion|fiction|fictional|satire|parody|just a story|dramati[sz]ed|not real|for fun)\b|[[(]\s*(?:opinion|fiction|fictional|satire|parody|just a story|dramati[sz]ed|not real|for fun)\b[^)\]]*[)\]]/iu;
 
+/** A clock time such as 06:40 or 7:15: never voiced, since the shot's stamp shows the time. */
+const CLOCK_TIME = /\b(?:[01]?\d|2[0-3]):[0-5]\d\b/u;
+
 /** Words in a line. */
 export function wordCount(line: string): number {
   return line.trim() === "" ? 0 : line.trim().split(/\s+/u).length;
@@ -255,6 +258,7 @@ export function validateEpisodePlan(plan: EpisodePlan, material: DayMaterial, st
         if (![...contentWords(shot.line)].some((word) => shared.has(word))) problems.push(`${at}: the line shares no word with its sources.`);
       }
       if (FICTION_LABEL.test(shot.line)) problems.push(`${at}: the line carries an opinion or fiction label.`);
+      if (CLOCK_TIME.test(shot.line)) problems.push(`${at}: the line says a clock time; the shot's stamp shows the time, so leave it out.`);
       // A line about a picture shows that picture.
       if (capture !== undefined && capture.capture.kind !== "reading") {
         const pictures = new Set(sources.flatMap((source) => (source.item?.kind === "line" ? source.item.captureKeys

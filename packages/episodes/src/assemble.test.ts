@@ -226,6 +226,28 @@ describe("assembleDay: where a line or capture goes when no Thought places it", 
     expect(fox).toMatchObject({ startedAt: at("14:00"), began: { kind: "sensed" } });
   });
 
+  it("puts a lone capture in the Moment it falls inside, or one begun up to ten minutes before by its device, or else alone", async () => {
+    const records = day({
+      observations: [...day().observations,
+        observation("obs-fox", "14:00", { summary: "A fox." }),
+        observation("obs-inside", "09:01", { summary: "A frame of the gate." }, [still("media-inside", at("09:01"))]),
+        observation("obs-after", "14:06", { summary: "Another frame." }, [still("media-after", at("14:06"))]),
+        observation("obs-late", "14:15", { summary: "A later frame." }, [still("media-late", at("14:15"))]),
+        { ...observation("obs-porch", "14:05", { humidity: 70 }), providerAlias: "Porch sensor" }],
+      thoughts: [...day().thoughts, thought("t-fox", "14:03", { perceptionId: "obs-fox", momentId: "moment-fox" })],
+    });
+    const material = ready(await assemble(records));
+    const momentOf = (storedId: string) => material.moments.find((moment) => moment.captures.some((capture) => capture.storedId === storedId));
+    // Inside the deer Moment's span (09:00 to its last line): it joins, and counts for its scope and picture check.
+    expect(momentOf("media-inside")?.key).toBe(momentWithLine(material, "line-deer")?.key);
+    // After the fox Moment's last Thought, but within ten minutes of its start and from the same camera: it joins.
+    const fox = material.moments.find((moment) => moment.thoughts.some((item) => item.storedId === "t-fox"))!;
+    expect(momentOf("media-after")?.key).toBe(fox.key);
+    // Fifteen minutes on, or from a device no Mate of the Moment has, it stays alone.
+    expect(momentOf("media-late")?.thoughts).toEqual([]);
+    expect(momentOf("obs-porch")?.thoughts).toEqual([]);
+  });
+
   it("puts a Director's line that began a Moment in that Moment", async () => {
     const records = day({
       lines: [...day().lines, line("line-refused", "15:00", { senderKind: "director", mateId: null, label: "Director", body: "That was refused." })],

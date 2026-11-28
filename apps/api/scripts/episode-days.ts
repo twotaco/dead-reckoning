@@ -12,23 +12,25 @@ const SCENES = "apps/api/scripts/scenes";
 
 /**
  * What the two days' word-only reports are given so an episode has something to show; the same for both days. A reading
- * the summary already states (the battery level) is added to that report. A picture is its own step at the same time,
- * from the device's camera capability, summarised as the scene's own capability summary says, because telemetry cannot
- * carry a picture.
+ * the summary already states (the battery level) is added to that report. A picture goes where production puts it: a
+ * camera's motion detection carries its own still (the Gateway's `_on_detection_start` reports the detection with the
+ * still it took), so the deer still is on the Deck cam's 06:40 detection; robot telemetry cannot carry a picture, so the
+ * couch still is its own step at the same time from the chassis camera, summarised as the scene's capability summary says.
  */
 export const OVERLAY: Readonly<{
   readings: Readonly<Record<string, Record<string, unknown>>>;
-  pictures: readonly Readonly<{ at: string; device: string; capability: string; summary: string; image: string }>[];
+  pictures: readonly Readonly<{ at: string; device: string; capability: string; summary: string; image: string;
+    /** On the report of that time itself, as a detection carries its still; otherwise its own step. */ onReport: boolean }>[];
 }> = {
   readings: {
     "2026-11-14T07:15:00+09:00": { facts: [{ name: "battery", value: 100, unit: "%" }] },
     "2026-11-14T13:25:00+09:00": { facts: [{ name: "battery", value: 61, unit: "%" }] },
   },
   pictures: [
-    { at: "2026-11-14T06:40:00+09:00", device: "Deck cam", capability: "rtsp.frame-observation",
-      summary: "A still frame of the deck and tree line.", image: `${SCENES}/pictures/deer-1447.jpg` },
+    { at: "2026-11-14T06:40:00+09:00", device: "Deck cam", capability: "onvif.event-observation",
+      summary: "", image: `${SCENES}/pictures/deer-1447.jpg`, onReport: true },
     { at: "2026-11-14T13:25:00+09:00", device: "Moulder's chassis", capability: "pi.camera.frame-observation",
-      summary: "Capture a still from the camera.", image: `${SCENES}/pictures/sunroom-run.jpg` },
+      summary: "Capture a still from the camera.", image: `${SCENES}/pictures/sunroom-run.jpg`, onReport: false },
   ],
 };
 
@@ -43,16 +45,20 @@ export const BROKEN_DAY: readonly RegExp[] = [
 
 /** What the overlay adds that the scenes' words do not say, for each day file's `$comment`. */
 export const OVERLAY_NOTE = "Its OVERLAY adds the battery readings the 07:15 and 13:25 reports already state, and two fixture pictures "
-  + "as their own camera steps: deer-1447.jpg from the Deck cam at 06:40 and sunroom-run.jpg from Moulder's chassis at 13:25. "
+  + "deer-1447.jpg on the Deck cam's 06:40 detection, as a detection carries its still, and sunroom-run.jpg as its own step from "
+  + "Moulder's chassis camera at 13:25. "
   + "A picture shows more than the report's words: deer-1447.jpg has 2026-11-19 14:47 burned into it, not the scene's 06:40 on "
   + "14 November, and sunroom-run.jpg shows a room with a couch and a rhino-shaped stool that no report names.";
 
 export function withOverlay(scene: Scene): Scene {
   const steps = scene.steps.flatMap((step): Step[] => {
     const reading = OVERLAY.readings[step.at];
-    const own = reading === undefined || step.sense === undefined ? step
-      : { ...step, sense: { ...step.sense, reported: { ...step.sense.reported, ...reading } } };
-    const pictures = OVERLAY.pictures.filter((picture) => picture.at === step.at && step.sense !== undefined).map((picture): Step => ({
+    const onReport = OVERLAY.pictures.find((picture) => picture.onReport && picture.at === step.at && picture.device === step.sense?.device
+      && picture.capability === step.sense?.capability);
+    const own = step.sense === undefined || (reading === undefined && onReport === undefined) ? step : { ...step, sense: {
+      ...step.sense, ...(reading === undefined ? {} : { reported: { ...step.sense.reported, ...reading } }),
+      ...(onReport === undefined ? {} : { image: onReport.image }) } };
+    const pictures = OVERLAY.pictures.filter((picture) => !picture.onReport && picture.at === step.at && step.sense !== undefined).map((picture): Step => ({
       title: `${step.title.slice(0, 5)} ${picture.device}: a still (Episode_Eval overlay)`, at: picture.at,
       sense: { device: picture.device, capability: picture.capability, summary: picture.summary, image: picture.image },
     }));

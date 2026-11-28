@@ -4465,7 +4465,19 @@
           "kind": "sensed",
           "captureKeys": []
         },
-        "captures": [],
+        "captures": [
+          {
+            "key": "c1",
+            "kind": "still",
+            "storedId": "apps/api/scripts/scenes/pictures/deer-1447.jpg",
+            "observationId": "obs-2",
+            "at": "2026-11-13T21:43:00.000Z",
+            "localTime": "06:43",
+            "source": "Deck cam",
+            "text": "A still frame of the deck and tree line.",
+            "mediaPath": "apps/api/scripts/scenes/pictures/deer-1447.jpg"
+          }
+        ],
         "thoughts": [
           {
             "key": "t1",
@@ -4654,33 +4666,6 @@
       },
       {
         "key": "k2",
-        "startedAt": "2026-11-13T21:43:00.000Z",
-        "localTime": "06:43",
-        "began": {
-          "kind": "sensed",
-          "captureKeys": [
-            "c1"
-          ]
-        },
-        "captures": [
-          {
-            "key": "c1",
-            "kind": "still",
-            "storedId": "apps/api/scripts/scenes/pictures/deer-1447.jpg",
-            "observationId": "obs-2",
-            "at": "2026-11-13T21:43:00.000Z",
-            "localTime": "06:43",
-            "source": "Deck cam",
-            "text": "A still frame of the deck and tree line.",
-            "mediaPath": "apps/api/scripts/scenes/pictures/deer-1447.jpg"
-          }
-        ],
-        "thoughts": [],
-        "lines": [],
-        "actions": []
-      },
-      {
-        "key": "k3",
         "startedAt": "2026-11-13T22:15:00.000Z",
         "localTime": "07:15",
         "began": {
@@ -4720,7 +4705,7 @@
         "actions": []
       },
       {
-        "key": "k4",
+        "key": "k3",
         "startedAt": "2026-11-13T22:15:00.000Z",
         "localTime": "07:15",
         "began": {
@@ -4817,7 +4802,7 @@
         "actions": []
       },
       {
-        "key": "k5",
+        "key": "k4",
         "startedAt": "2026-11-13T23:05:00.000Z",
         "localTime": "08:05",
         "began": {
@@ -4924,7 +4909,7 @@
         "actions": []
       },
       {
-        "key": "k6",
+        "key": "k5",
         "startedAt": "2026-11-14T01:30:20.000Z",
         "localTime": "10:30",
         "began": {
@@ -4986,7 +4971,7 @@
         "actions": []
       },
       {
-        "key": "k7",
+        "key": "k6",
         "startedAt": "2026-11-14T02:20:00.000Z",
         "localTime": "11:20",
         "began": {
@@ -5149,7 +5134,7 @@
         "actions": []
       },
       {
-        "key": "k8",
+        "key": "k7",
         "startedAt": "2026-11-14T03:40:00.000Z",
         "localTime": "12:40",
         "began": {
@@ -5256,7 +5241,7 @@
         "actions": []
       },
       {
-        "key": "k9",
+        "key": "k8",
         "startedAt": "2026-11-14T04:25:00.000Z",
         "localTime": "13:25",
         "began": {
@@ -5280,6 +5265,17 @@
               "value": "61",
               "unit": "%"
             }
+          },
+          {
+            "key": "c4",
+            "kind": "still",
+            "storedId": "apps/api/scripts/scenes/pictures/sunroom-run.jpg",
+            "observationId": "obs-8",
+            "at": "2026-11-14T04:27:20.000Z",
+            "localTime": "13:27",
+            "source": "Moulder's chassis",
+            "text": "Capture a still from the camera.",
+            "mediaPath": "apps/api/scripts/scenes/pictures/sunroom-run.jpg"
           }
         ],
         "thoughts": [
@@ -5411,34 +5407,7 @@
         "actions": []
       },
       {
-        "key": "k10",
-        "startedAt": "2026-11-14T04:27:20.000Z",
-        "localTime": "13:27",
-        "began": {
-          "kind": "sensed",
-          "captureKeys": [
-            "c4"
-          ]
-        },
-        "captures": [
-          {
-            "key": "c4",
-            "kind": "still",
-            "storedId": "apps/api/scripts/scenes/pictures/sunroom-run.jpg",
-            "observationId": "obs-8",
-            "at": "2026-11-14T04:27:20.000Z",
-            "localTime": "13:27",
-            "source": "Moulder's chassis",
-            "text": "Capture a still from the camera.",
-            "mediaPath": "apps/api/scripts/scenes/pictures/sunroom-run.jpg"
-          }
-        ],
-        "thoughts": [],
-        "lines": [],
-        "actions": []
-      },
-      {
-        "key": "k11",
+        "key": "k9",
         "startedAt": "2026-11-14T06:10:00.000Z",
         "localTime": "15:10",
         "began": {
@@ -5573,7 +5542,7 @@
         "actions": []
       },
       {
-        "key": "k12",
+        "key": "k10",
         "startedAt": "2026-11-14T07:30:00.000Z",
         "localTime": "16:30",
         "began": {
@@ -5708,7 +5677,7 @@
         "actions": []
       },
       {
-        "key": "k13",
+        "key": "k11",
         "startedAt": "2026-11-14T08:30:20.000Z",
         "localTime": "17:30",
         "began": {
@@ -5854,7 +5823,7 @@
         "actions": []
       },
       {
-        "key": "k14",
+        "key": "k12",
         "startedAt": "2026-11-14T09:45:00.000Z",
         "localTime": "18:45",
         "began": {
@@ -5876,7 +5845,7 @@
         "actions": []
       },
       {
-        "key": "k15",
+        "key": "k13",
         "startedAt": "2026-11-14T11:05:00.000Z",
         "localTime": "20:05",
         "began": {
@@ -6051,7 +6020,7 @@
         "actions": []
       },
       {
-        "key": "k16",
+        "key": "k14",
         "startedAt": "2026-11-14T11:20:20.000Z",
         "localTime": "20:20",
         "began": {
@@ -6158,7 +6127,7 @@
         "actions": []
       },
       {
-        "key": "k17",
+        "key": "k15",
         "startedAt": "2026-11-14T13:30:00.000Z",
         "localTime": "22:30",
         "began": {
