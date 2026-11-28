@@ -9,7 +9,7 @@ Every group ends with `npm run build`, `npm run lint` and `npm test`, with `POST
 Rules that hold for every group:
 
 - No test calls a real model. Model calls in tests use a stub client with the `send(ConverseCommand)` shape that `plan.ts` already accepts.
-- **Migration number.** Before group 1, confirm the next free migration number on `origin/main` and on every open story branch. At the time of writing, 087 (A World keeps its decisions), 088 (Camera detections with clips), 089 (A Mate learns its way around) and 090 (Character continuity views) are taken on open branches, and 091 is claimed by Choose when the Channel is public, so this story uses `1762100000092`.
+- **Migration number.** Before group 1, confirm the next free migration number on `origin/main` and on every open story branch. At the time of writing, 087 (A World keeps its decisions), 088 (Camera detections with clips), 089 (A Mate learns its way around) and 090 (Character continuity views) are taken on open branches, and 091 is claimed by Choose when the Channel is public, so this story was written as `1762100000092`. When main merged in, it had taken 087 to 095 (095 is Choose when the Channel is public's, which took 095, not 091), and no open branch claimed 096 or higher, so the migration was renumbered `1762100000096`.
   - Add one migration and never edit an existing one.
   - Update `packages/postgres/MIGRATIONS.md` in the same commit.
   - Give the migration a `-- Down Migration` section.
@@ -23,7 +23,7 @@ Rules that hold for every group:
 ## Tasks
 
 - [x] 1. The database
-  - [x] 1.1 Add migration `1762100000092_episodes_tell_the_world_s_story.sql` as in the design's Migration section: the `mate_thought_select_episode` policy, then `app.world_summary_version` with its grant (SELECT only), RLS, read policy, the `SECURITY DEFINER` append trigger on insert or update of `app.world_summary`, and the delete trigger. Add the Down section.
+  - [x] 1.1 Add migration `1762100000096_episodes_tell_the_world_s_story.sql` as in the design's Migration section: the `mate_thought_select_episode` policy, then `app.world_summary_version` with its grant (SELECT only), RLS, read policy, the `SECURITY DEFINER` append trigger on insert or update of `app.world_summary`, and the delete trigger. Add the Down section.
     - _Requirements: 1.8, 9.1, 9.5, 9.6_
   - [x] 1.2 Add one entry to `packages/postgres/MIGRATIONS.md`.
   - [x] 1.3 Add `world_summary_version` to `packages/postgres/src/world-isolation-manifest.ts`, mirroring `world_summary`.
@@ -118,6 +118,6 @@ Rules that hold for every group:
 - [ ] 9. The owner decides and it ships
   - [ ] 9.1 The owner reads the before and after plans for the story day in the Scorecard. They then run `--plan-only` for a recent day of the live World on the Mac, read that plan, and decide whether it ships. The live plan stays on the Mac.
     - _Requirements: 8.6_
-  - [ ] 9.2 After the merge: apply migration 092 to production with the owner's migrate command, deploy, and press Regenerate on the latest draft to check one real rendered episode.
+  - [ ] 9.2 After the merge: apply migration 096 to production with the owner's migrate command, deploy, and press Regenerate on the latest draft to check one real rendered episode.
   - [ ] 9.3 Update `apps/docs/src/content/docs/channel-and-episodes.mdx` to match the rewritten `.kiro/steering/daily-episodes.md`, once the other open edit to that page is committed.
   - [ ] 9.4 Set the story to `done` in `docs/epics/feed-management.md`.

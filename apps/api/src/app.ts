@@ -8,6 +8,7 @@ import {
   EpisodeConflictError,
   ObservationIngestError,
   InvestigationCheckpointError,
+  validChannelPublicFrom,
   WorldSetupError,
   type ObservationIngestResult,
   type VerifiedPrincipalContext,
@@ -29,7 +30,7 @@ import { channelAfterCursor, channelCursor, type WorldService } from "./animates
 import { UserWorldsError, type UserWorldsService } from "./user-worlds.js";
 import { AgentAccessError, type AgentAccessManagement } from "./agent-access.js";
 import type { AgentReviewManagement } from "./agent-review.js";
-import { ControllerError, MAX_STILL_BYTES, type ControllerService } from "./controllers.js";
+import { ControllerError, MAX_CLIP_BYTES, MAX_STILL_BYTES, type ControllerService } from "./controllers.js";
 import { MAX_RECORDING_BYTES } from "@dead-reckoning/application";
 import type { GatewayService } from "./gateways.js";
 import { episodeDate } from "./episodes.js";
@@ -227,6 +228,7 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
     },
   );
 
+
   api.get<{ Params: { file: string } }>("/api/world/skin/:file", async (request, reply) => {
     const imageId = request.params.file.replace(/\.jpg$/u, "");
     const image = options.world?.skinImage !== undefined && isImageId(imageId)
@@ -237,14 +239,15 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
     return sendImage(reply, image, "public, max-age=31536000, immutable");
   });
 
-  // A still a Mate showed in the public world's Channel. Public while the MVP is tested; see task 17.12.
+  // A still a public line of the public world's Channel shows (Choose when the Channel is public, Requirement 3.6).
   api.get<{ Params: { file: string } }>("/api/world/stills/:file", async (request, reply) => {
     const image = options.world?.still !== undefined
       ? await options.world.still(request.params.file.replace(/\.jpg$/u, "")).catch(() => null)
       : null;
     if (image === null) return reply.code(404).send({ status: "error", message: "Not found." });
-    // A still never changes under its id.
-    return sendImage(reply, image, "public, max-age=31536000, immutable");
+    // Kept only briefly, so a still stops being served soon after the owner makes the Channel private or moves its time
+    // later (Choose when the Channel is public).
+    return sendImage(reply, image, "public, max-age=300");
   });
 
   api.get("/api/config", async () => ({
@@ -521,6 +524,13 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
     )),
   );
 
+  api.get<{ Params: WorldParams & { clipId: string } }>(
+    "/api/worlds/:environmentId/clips/:clipId",
+    (request, reply) => send(reply, () => users.clipVideo(
+      bearerToken(request), request.params.environmentId, request.params.clipId,
+    )),
+  );
+
   for (const [action, status] of [["approve", "approved"], ["discard", "discarded"]] as const) {
     api.post<{ Params: EpisodeParams }>(
       `/api/worlds/:environmentId/episodes/:episodeId/${action}`,
@@ -578,14 +588,20 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
   api.get<{ Params: WorldParams }>("/api/worlds/:environmentId", (request, reply) =>
     send(reply, () => users.getWorld(bearerToken(request), request.params.environmentId)));
 
-  api.patch<{ Params: WorldParams; Body: { name?: unknown; description?: unknown; timeZone?: unknown } }>(
+  api.patch<{ Params: WorldParams; Body: { name?: unknown; description?: unknown; timeZone?: unknown; channelPublicFrom?: unknown } }>(
     "/api/worlds/:environmentId",
-    (request, reply) => send(reply, () => users.setup(bearerToken(request), request.params.environmentId, (setup) =>
-      setup.updateWorld(request.params.environmentId, {
+    (request, reply) => send(reply, () => users.setup(bearerToken(request), request.params.environmentId, async (setup) => {
+      // Choose when the Channel is public: absent leaves it as it is, null makes it private, and a time is checked before
+      // anything is saved (Requirement 2.5). Only the owner gets here (Requirement 2.4).
+      const publicFrom = request.body?.channelPublicFrom;
+      const from = publicFrom === undefined || publicFrom === null ? publicFrom : validChannelPublicFrom(publicFrom);
+      await setup.updateWorld(request.params.environmentId, {
         name: stringField(request.body?.name),
         description: stringField(request.body?.description),
         timeZone: stringField(request.body?.timeZone),
-      }))),
+      });
+      if (from !== undefined) await setup.setChannelPublicFrom(request.params.environmentId, from);
+    })),
   );
 
   api.post<{ Params: WorldParams; Body: Record<string, unknown> }>(
@@ -722,9 +738,19 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
       setup.setMateBody(request.params.environmentId, request.params.mateId, stringField(request.body?.deviceId) || null))),
   );
 
+  // A Mate's inner life: thoughts, continuity, embodiment, and recent actions.
+  api.get<{ Params: WorldParams & { mateId: string } }>(
+    "/api/worlds/:environmentId/mates/:mateId/continuity",
+    (request, reply) =>
+      send(reply, () => users.getMateInnerLife(bearerToken(request), request.params.environmentId, request.params.mateId)),
+  );
+
   // A device's Cards from the Channel, newest first, the latest 20.
   api.get<{ Params: WorldParams & { deviceId: string } }>("/api/worlds/:environmentId/devices/:deviceId/activity", (request, reply) =>
     send(reply, () => users.deviceActivity(bearerToken(request), request.params.environmentId, request.params.deviceId)));
+  // Camera detections with clips: the device's latest detections with a clip, for its page (Requirement 4.3).
+  api.get<{ Params: WorldParams & { deviceId: string } }>("/api/worlds/:environmentId/devices/:deviceId/clips", (request, reply) =>
+    send(reply, () => users.deviceClips(bearerToken(request), request.params.environmentId, request.params.deviceId)));
 
   api.post<{ Params: WorldParams; Body: Record<string, unknown> }>(
     "/api/worlds/:environmentId/devices",
@@ -973,7 +999,7 @@ function registerControllerRoutes(api: FastifyInstance, options: CreateApiOption
       return await work();
     } catch (error) {
       if (error instanceof ControllerError) {
-        return reply.code(error.code === "unauthenticated" ? 401 : error.code === "busy" ? 429 : 400)
+        return reply.code(error.code === "unauthenticated" ? 401 : error.code === "busy" ? 429 : error.code === "forbidden" ? 403 : 400)
           .send({ status: "error", message: error.message });
       }
       logFailure("board", error);
@@ -1086,7 +1112,7 @@ function registerGatewayRoutes(api: FastifyInstance, options: CreateApiOptions):
       return await work();
     } catch (error) {
       if (error instanceof ControllerError) {
-        return reply.code(error.code === "unauthenticated" ? 401 : 400).send({ status: "error", message: error.message });
+        return reply.code(error.code === "unauthenticated" ? 401 : error.code === "forbidden" ? 403 : 400).send({ status: "error", message: error.message });
       }
       logFailure("gateway", error);
       return reply.code(503).send({ status: "error", message: "Animates is temporarily unavailable." });
@@ -1125,6 +1151,17 @@ function registerGatewayRoutes(api: FastifyInstance, options: CreateApiOptions):
     stills.post<DeviceParams & { Body: Buffer }>("/api/gateway/devices/:deviceId/stills", { bodyLimit: MAX_STILL_BYTES }, (request, reply) =>
       send(reply, async () => ({ mediaId: await gateways.addStill(bearerToken(request), request.params.deviceId,
         Buffer.isBuffer(request.body) ? new Uint8Array(request.body) : new Uint8Array()) })));
+  });
+  api.register(async (clips) => {
+    clips.addContentTypeParser("video/mp4", { parseAs: "buffer", bodyLimit: MAX_CLIP_BYTES },
+      (_request, body, done) => { done(null, body); });
+    clips.post<DeviceParams & { Body: Buffer; Querystring: { observationId?: string; capturedOffsetSeconds?: string; sentAfterSeconds?: string } }>(
+      "/api/gateway/devices/:deviceId/clips", { bodyLimit: MAX_CLIP_BYTES }, (request, reply) =>
+        send(reply, async () => ({ mediaId: await gateways.addClip(bearerToken(request), request.params.deviceId,
+          typeof request.query.observationId === "string" ? request.query.observationId : undefined,
+          typeof request.query.capturedOffsetSeconds === "string" ? parseFloat(request.query.capturedOffsetSeconds) : undefined,
+          Buffer.isBuffer(request.body) ? new Uint8Array(request.body) : new Uint8Array(),
+          typeof request.query.sentAfterSeconds === "string" ? parseFloat(request.query.sentAfterSeconds) : undefined) })));
   });
 }
 

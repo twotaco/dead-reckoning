@@ -32,10 +32,12 @@ function line(sequence: number, extra: Partial<ChannelMessageRecord> = {}): Chan
   };
 }
 
+// Replaced by Choose when the Channel is public, Requirement 3: the World is public from its creation, before line 1.
 function snapshot(channel: readonly ChannelMessageRecord[]): WorkspaceSnapshot {
   return {
     environment: { id: WORLD, slug: "attic", name: "Attic", description: null, experience: null, timeZone: "Europe/Lisbon", theme: null,
-      themePrompt: null, scenario: "", heartbeatMinutes: null, moveBudget: 10, spendAlarm: null, mode: "live", hours: null },
+      themePrompt: null, scenario: "", heartbeatMinutes: null, moveBudget: 10, spendAlarm: null, mode: "live", hours: null,
+      createdAt: "2026-11-22T09:00:00.000Z", channelPublicFrom: "2026-11-22T09:00:00.000Z" },
     channel, people: [],
     mates: [{ id: "mate-a", name: "Pebble", identitySummary: "", traits: [], talkativeness: 1, bodyProviderId: null, portraitImageId: null }],
     devices: [], capabilities: [], registry: [], deviceReports: [], timeline: [],
@@ -69,7 +71,11 @@ function world() {
   ];
   const asked: (readonly string[] | undefined)[] = [];
   const repositories = {
-    world: { loadWorkspace: async () => snapshot(channel.slice(-60)) },
+    world: {
+      loadWorkspace: async () => snapshot(channel.slice(-60)),
+      // Support only: the public earlier-lines read asks for the Channel's setting alone (Choose when the Channel is public).
+      readChannelSetting: async () => ({ channelPublicFrom: "2026-11-22T09:00:00.000Z", timeZone: "Europe/Lisbon" }),
+    },
     episodes: { list: async () => [] },
     deviceActions: {
       latest: async () => [],

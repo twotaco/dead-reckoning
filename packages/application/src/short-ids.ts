@@ -1,10 +1,10 @@
-import type { ConsolidationInput, EstablishInput, ReflectionInput } from "./channel.js";
+import type { ConsolidationInput, DecideInput, EstablishInput, ReflectionInput } from "./channel.js";
 
 /**
- * The prefixes a short id may take. The Channel uses m, b, l, r, p and f (see ShortIds); a Daily Episode's Day_Material also
+ * The prefixes a short id may take. The Channel uses m, b, l, r, p, f and d (decisions; see ShortIds); a Daily Episode's Day_Material also
  * uses c (capture), t (Thought), a (action), y (member), e (Memory) and k (Moment), with m for a Mate there.
  */
-export type ShortIdPrefix = "m" | "b" | "l" | "r" | "p" | "f" | "c" | "t" | "a" | "y" | "e" | "k";
+export type ShortIdPrefix = "m" | "b" | "l" | "r" | "p" | "f" | "d" | "c" | "t" | "a" | "y" | "e" | "k";
 
 /**
  * Short ids for the model. A model copies a 36-character UUID badly, so everything it is asked to name (memories,
@@ -115,6 +115,31 @@ export function shortEstablish(input: EstablishInput): Readonly<{ shown: unknown
       ...raw,
       add: each(raw.add, (item) => withClaims(realKey(item, "replaces", ids))),
       retire: each(raw.retire, (item) => withClaims(realKey(item, "id", ids))),
+    };
+  };
+  return { shown, real };
+}
+
+/** What a decide call is shown, and the means to read its answer back. */
+export function shortDecide(input: DecideInput): Readonly<{ shown: unknown; real: (raw: unknown) => unknown }> {
+  const ids = new ShortIds();
+  const shown = {
+    ...input,
+    lines: input.lines.map((item) => ({ ...item, id: ids.short("l", item.id) })),
+    exchange: {
+      observations: input.exchange.observations.map((item) => ({ ...item, id: ids.short("r", item.id) })),
+      lines: input.exchange.lines.map((item) => ({ ...item, id: ids.short("l", item.id) })),
+      readings: input.exchange.readings.map((item) => ({ ...item, id: ids.short("r", item.id) })),
+    },
+    decisions: input.decisions.map((d) => ({ ...d, id: ids.short("d", d.id) })),
+  };
+  const real = (raw: unknown): unknown => {
+    if (!isRecord(raw)) return raw;
+    const withClaims = (item: unknown) => (isRecord(item) ? { ...item, sources: realClaims(item.sources, ids) } : item);
+    return {
+      ...raw,
+      add: each(raw.add, (item) => withClaims(realKey(item, "supersedes", ids))),
+      withdraw: each(raw.withdraw, (item) => realKey(item, "id", ids)),
     };
   };
   return { shown, real };

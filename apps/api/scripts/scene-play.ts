@@ -9,9 +9,9 @@ import { readFileSync } from "node:fs";
 import { BedrockChannelModel, mentionedMates, type ChannelModel, type Reflection, type ValidatorRescue } from "@dead-reckoning/application";
 import type {
   ChannelCapability, ChannelMate, ChannelMessageRecord, ChannelObservation, ClaimedWork, MateThoughtRecord, NewMateThought, PendingWorkKind, TenantRepositories,
-  TenantTransactionRunner, VerifiedPrincipalContext, WorldFact,
+  TenantTransactionRunner, VerifiedPrincipalContext, WorldDecision, WorldFact,
 } from "@dead-reckoning/postgres";
-import { DeviceActionError, FACT_HISTORY_GIVEN } from "@dead-reckoning/postgres";
+import { DECISION_HISTORY_GIVEN, DeviceActionError, FACT_HISTORY_GIVEN } from "@dead-reckoning/postgres";
 import { ROOMBA_960_BOUNDED_MOVEMENT_POLICY, resolveMovementSettings } from "@dead-reckoning/domain";
 
 import { channelWorkHandlers, postMemberMessage } from "../src/channel-work.js";
@@ -181,6 +181,8 @@ export async function play(file: string, models: PlayModels, loaded?: Scene): Pr
   let summary: { summary: string; throughSequence: number } | null = null;
   let factCount = 0;
   const worldFacts: WorldFact[] = [];
+  let decisionCount = 0;
+  const worldDecisions: WorldDecision[] = [];
   // Every fact, retired ones too, as the database keeps them; the Channel is given only `worldFacts`, the ones still held.
   const keptFacts: KeptFact[] = [];
   const retire = (id: string) => {
@@ -265,6 +267,27 @@ export async function play(file: string, models: PlayModels, loaded?: Scene): Pr
           worldFacts.splice(at, 1);
           retire(id);
         }
+        return at >= 0;
+      },
+      worldDecisions: async () => [...worldDecisions],
+      addWorldDecision: async (_env: string, decision: { statement: string; status: "open" | "standing"; agreedBy: readonly string[]; sources: readonly unknown[]; importance?: number }) => {
+        worldDecisions.push({ id: `decision-${++decisionCount}`, statement: decision.statement, status: decision.status, agreedBy: decision.agreedBy,
+          sources: decision.sources, establishedAt: now(), importance: decision.importance ?? 3, history: [], changes: 0, firstAt: now() });
+        return [];
+      },
+      supersedWorldDecision: async (_env: string, supersededId: string, decision: { statement: string; status: "open" | "standing"; agreedBy: readonly string[]; sources: readonly unknown[]; importance?: number }) => {
+        const at = worldDecisions.findIndex((held) => held.id === supersededId);
+        if (at < 0) return false;
+        const [superseded] = worldDecisions.splice(at, 1);
+        worldDecisions.push({ id: `decision-${++decisionCount}`, statement: decision.statement, status: decision.status, agreedBy: decision.agreedBy,
+          sources: decision.sources, establishedAt: now(), importance: decision.importance ?? 3,
+          changes: superseded!.changes + 1, firstAt: superseded!.firstAt,
+          history: [{ statement: superseded!.statement, status: superseded!.status, establishedAt: superseded!.establishedAt, retiredAt: now() }, ...superseded!.history].slice(0, DECISION_HISTORY_GIVEN) });
+        return true;
+      },
+      retireWorldDecision: async (_env: string, id: string) => {
+        const at = worldDecisions.findIndex((decision) => decision.id === id);
+        if (at >= 0) worldDecisions.splice(at, 1);
         return at >= 0;
       },
       saveSummary: async (_env: string, next: { summary: string; throughSequence: number; thoughtsThroughId?: string | null }) => {
@@ -470,6 +493,7 @@ export async function play(file: string, models: PlayModels, loaded?: Scene): Pr
     },
     summarize: (input) => bedrock.summarize(input),
     establish: (input) => bedrock.establish(input),
+    decide: (input) => bedrock.decide(input),
     consolidate: (input) => bedrock.consolidate(input),
     reflect: async (input) => {
       const reflection = await bedrock.reflect(input);

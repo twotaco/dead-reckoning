@@ -123,6 +123,11 @@ export type WorldView = Readonly<{
       bodySearch?: readonly BodySearchView[] | null;
     }>[];
     timeline: readonly TimelineEntry[];
+    /**
+     * Whether this reader sees the Channel: always for a member; for a visitor, only while the owner has made it public
+     * (Choose when the Channel is public, Requirement 3.1).
+     */
+    channelPublic: boolean;
     /** The World's Channel, oldest first. */
     channel: readonly ChannelEntry[];
     /** The World's people: each member who chose a name here, with their portrait. */
@@ -378,6 +383,20 @@ export type DeviceActionView = Readonly<{
   evidence: OutcomeEvidenceView | null;
 }>;
 
+/** What the continuity endpoint returns for one Mate. */
+export type MateContinuityView = Readonly<{
+  thoughts: readonly Readonly<{ text: string; reason: string; spoke: boolean; at: string; }>[];
+  beliefs: readonly Readonly<{ summary: string; disposition: string; reason: string; }>[];
+  relationships: readonly Readonly<{ otherName: string; summary: string; reason: string; }>[];
+  people: readonly Readonly<{ name: string; learned: readonly string[]; }>[];
+  memories: readonly Readonly<{ title: string; createdAt: string; }>[];
+  embodiment: Readonly<{ label: string; status: "available" | "unavailable" | "unverified"; reason: string; }>;
+  actions: readonly Readonly<{
+    capability: string; state: DeviceActionView["state"]; outcome: DeviceActionView["outcome"];
+    summary: string; at: string;
+  }>[];
+}>;
+
 export function deviceActionView(action: DeviceActionSummary): DeviceActionView {
   const response = action.response ?? {};
   const said = typeof response.summary === "string" ? response.summary : null;
@@ -428,6 +447,8 @@ export type ChannelEntry = Readonly<{
   showedPicture: boolean;
   /** The picture it showed (a Mate's still or a member's picture), when it showed one. */
   pictureUrl: string | null;
+  /** The URL path for the first available clip in this entry's mediaIds, or null when none. */
+  clipUrl: string | null;
   /** An action this message proposed, and where it stands; members only. */
   proposal?: ProposalView | null;
   /**
@@ -601,19 +622,32 @@ export class PgWorldService implements WorldService {
   ) {}
 
   async getWorld(): Promise<WorldView> {
-    const { snapshot, episodes } = await this.runner.run(this.viewer, async (repositories) => ({
-      snapshot: await repositories.world.loadWorkspace(this.environmentId),
-      // The public only sees episodes the owner approved.
-      episodes: await repositories.episodes.list(this.environmentId, { approvedOnly: true }),
-    }));
+    const { snapshot, episodes, actions } = await this.runner.run(this.viewer, async (repositories) => {
+      const snapshot = await repositories.world.loadWorkspace(this.environmentId);
+      const from = snapshot === null ? null : publicFrom(snapshot.environment);
+      return {
+        snapshot,
+        // The public only sees episodes the owner approved, and only while the Channel is public.
+        episodes: from === null ? [] : await repositories.episodes.list(this.environmentId, { approvedOnly: true }),
+        // Only the public lines' actions are read.
+        actions: await publicActionsOf(from === null ? [] : publicLines(snapshot!.channel, from), (messageIds) =>
+          repositories.deviceActions.proposals(this.environmentId, messageIds)),
+      };
+    });
     if (snapshot === null) throw new WorkspaceUnavailableError();
     const world = projectWorld(snapshot, publicImagePath);
+    const from = publicFrom(snapshot.environment);
+    const fromDate = publicFromDate(snapshot.environment);
+    const isPublic = (at: string) => from !== null && Date.parse(at) >= from.getTime();
     return {
       ...world,
       smallWorld: {
         ...world.smallWorld,
-        // The Channel is for the World's members: a visitor who is not signed in sees the Mates, devices and episodes.
-        channel: [],
+        // Choose when the Channel is public: a visitor sees the lines and earlier turns from the owner's chosen time, and
+        // none while the Channel is private.
+        channelPublic: from !== null,
+        channel: world.smallWorld.channel.filter((entry) => isPublic(entry.at)).map((entry) => withPublicAction(entry, actions)),
+        timeline: world.smallWorld.timeline.filter((entry) => isPublic(entry.at)),
         // A Mate's background is its owner's notes, for the World's members.
         mates: world.smallWorld.mates.map((mate) => ({ ...mate, character: null })),
         // What a board found is for the owner's setup screen.
@@ -629,8 +663,12 @@ export class PgWorldService implements WorldService {
           voice: null,
           // And what a Mate learned about its Body, with pictures from inside the home.
           bodyKnowledge: null,
+          // And its Searches, whose goals can repeat what members asked in the Channel.
+          bodySearch: null,
         })),
-        episodes: episodes.flatMap((episode) => (episode.dayNumber === null || episode.title === null ? [] : [{
+        // An episode follows the setting by its day (Requirement 4.1): approved, and of the setting's date or later.
+        episodes: episodes.flatMap((episode) => (episode.dayNumber === null || episode.title === null
+          || fromDate === null || episode.localDate < fromDate ? [] : [{
           id: episode.id,
           dayNumber: episode.dayNumber,
           title: episode.title,
@@ -660,20 +698,51 @@ export class PgWorldService implements WorldService {
 
   async still(mediaId: string): Promise<SkinImage | null> {
     if (this.images?.readStill === undefined || !isImageId(mediaId)) return null;
-    const key = await this.runner.run(this.viewer, (repositories) => repositories.channel.stillKey(this.environmentId, [mediaId]));
+    // Only a still a public line shows (Choose when the Channel is public, Requirement 3.6); any other is not found.
+    const key = await this.runner.run(this.viewer, async (repositories) => {
+      const setting = await repositories.world.readChannelSetting(this.environmentId);
+      const from = setting === null ? null : publicFrom(setting);
+      return from === null ? null : repositories.channel.publicStillKey(this.environmentId, mediaId, from.toISOString());
+    });
     return key === null ? null : this.images.readStill(key);
   }
 
-  async channelBefore(): Promise<ChannelPageView> {
-    // The Channel is for the World's members, as in getWorld.
-    return { entries: [], more: false };
+  async channelBefore(before: number): Promise<ChannelPageView> {
+    const result = await this.runner.run(this.viewer, async (repositories) => {
+      const setting = await repositories.world.readChannelSetting(this.environmentId);
+      const from = setting === null ? null : publicFrom(setting);
+      // A private Channel has no earlier lines for a visitor.
+      if (from === null) return null;
+      // Only lines at or after the time, and `more` from the same filtered read, so paging never shows older lines exist.
+      const page = await repositories.channel.channelBefore(this.environmentId, before, CHANNEL_PAGE, from.toISOString());
+      const lines = publicLines(page.lines, from);
+      return {
+        lines,
+        more: page.more,
+        mates: await repositories.channel.crew(this.environmentId),
+        // Only the actions made on this page's Mate lines.
+        actions: await publicActionsOf(lines, (messageIds) => repositories.deviceActions.proposals(this.environmentId, messageIds)),
+      };
+    });
+    if (result === null) return { entries: [], more: false };
+    const mateNames = new Map(result.mates.map((mate) => [mate.id, mate.name]));
+    return {
+      entries: result.lines.map((message) => withPublicAction(channelEntry(message, mateNames, publicStillPath), result.actions)),
+      more: result.more,
+    };
   }
 
-
   async episodeVideo(episodeId: string, download: boolean): Promise<Readonly<{ url: string; expiresInSeconds: number }>> {
-    const record = await this.runner.run(this.viewer, (repositories) =>
-      repositories.episodes.find(this.environmentId, episodeId));
-    if (record === null || record.status !== "approved" || record.videoKey === null || this.media === undefined) {
+    const { record, fromDate } = await this.runner.run(this.viewer, async (repositories) => {
+      const setting = await repositories.world.readChannelSetting(this.environmentId);
+      return {
+        fromDate: setting === null ? null : publicFromDate(setting),
+        record: await repositories.episodes.find(this.environmentId, episodeId),
+      };
+    });
+    // Not a Public_Episode is answered as an unknown one (Choose when the Channel is public, Requirement 4.2).
+    if (record === null || record.status !== "approved" || record.videoKey === null || this.media === undefined
+      || fromDate === null || record.localDate < fromDate) {
       throw new WorkspaceUnavailableError();
     }
     return { url: await this.media.videoUrl(record.videoKey, download), expiresInSeconds: 300 };
@@ -843,6 +912,8 @@ export function projectWorld(
       })),
       devices,
       timeline: snapshot.timeline.flatMap((item) => toTimelineEntry(item, mateNames)),
+      // A member always sees the whole Channel; the public service says otherwise for a visitor.
+      channelPublic: true,
       channel: snapshot.channel.map((message) => channelEntry(message, mateNames, stillPath)),
       people: (snapshot.people ?? []).map((person) => ({
         userId: person.userId,
@@ -883,6 +954,48 @@ export function projectWorld(
   };
 }
 
+/** A public line with its action, when it is a Mate's line with one past approval. */
+function withPublicAction(entry: ChannelEntry, actions: ReadonlyMap<string, PublicActionView>): ChannelEntry {
+  const action = entry.kind === "mate" ? actions.get(entry.id) : undefined;
+  return action === undefined ? entry : { ...entry, action };
+}
+
+/**
+ * The time from which a visitor sees the World's Channel, or null while it is private (Choose when the Channel is public).
+ * Anything that is not a time is private.
+ */
+export function publicFrom(setting: Readonly<{ channelPublicFrom?: string | null }>): Date | null {
+  const value: unknown = setting.channelPublicFrom;
+  if (typeof value !== "string") return null;
+  const time = Date.parse(value);
+  return Number.isNaN(time) ? null : new Date(time);
+}
+
+/** The lines at or after the time. */
+function publicLines<T extends Pick<ChannelMessageRecord, "createdAt">>(lines: readonly T[], from: Date): T[] {
+  return lines.filter((line) => Date.parse(line.createdAt) >= from.getTime());
+}
+
+/**
+ * The date, YYYY-MM-DD in the World's time zone, from which approved episodes are public; null while the Channel is
+ * private (Requirement 4.1). A time zone that can't be read is taken as UTC.
+ */
+export function publicFromDate(setting: Readonly<{ channelPublicFrom?: string | null; timeZone: string }>): string | null {
+  const from = publicFrom(setting);
+  if (from === null) return null;
+  return dateIn(setting.timeZone, from) ?? dateIn("UTC", from);
+}
+
+function dateIn(timeZone: string, at: Date): string | null {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(at);
+    const part = (type: string) => parts.find((item) => item.type === type)?.value ?? "";
+    return `${part("year")}-${part("month")}-${part("day")}`;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * One Channel line as a page shows it. A member's picture is a still like a device's, so it loads from the same place.
  * A line keeps the name it was sent under.
@@ -891,6 +1004,8 @@ export function channelEntry(
   message: ChannelMessageRecord,
   mateNames: ReadonlyMap<string, string>,
   stillPath: (mediaId: string) => string,
+  /** Which of the line's media are clips, and the members' path to play one; without it the line shows no clip. */
+  clips?: ClipMedia,
 ): ChannelEntry {
   return {
     id: message.id,
@@ -907,9 +1022,26 @@ export function channelEntry(
     }),
     wake: message.wakeReason,
     showedPicture: message.mediaIds.length > 0,
-    pictureUrl: message.mediaIds[0] === undefined ? null : stillPath(message.mediaIds[0]),
+    ...entryMedia(message.mediaIds, stillPath, clips),
     ...(message.senderKind === "mate" && message.request?.saidAloud === true ? { saidAloud: true as const } : {}),
   };
+}
+
+/** Which of a line's media are clips, and the path a member plays one through (Camera detections with clips). */
+export type ClipMedia = Readonly<{ ids: ReadonlySet<string>; path: (mediaId: string) => string }>;
+
+/**
+ * A line's picture and clip. A clip is played, never shown as a picture, so the picture is the first of its media that
+ * is not a clip; without `clips` the line shows no clip.
+ */
+export function entryMedia(
+  mediaIds: readonly string[],
+  stillPath: (mediaId: string) => string,
+  clips?: ClipMedia,
+): Readonly<{ pictureUrl: string | null; clipUrl: string | null }> {
+  const picture = mediaIds.find((id) => clips?.ids.has(id) !== true);
+  const clip = clips === undefined ? undefined : mediaIds.find((id) => clips.ids.has(id));
+  return { pictureUrl: picture === undefined ? null : stillPath(picture), clipUrl: clip === undefined ? null : clips!.path(clip) };
 }
 
 /**
@@ -1011,7 +1143,7 @@ function projectFound(
  * A board's device is connected as it always was: its board is paired and active. A Gateway's device is connected
  * while its Gateway is online and its last Check_Round had a passing check. Decided from what is stored, with no flag.
  */
-function deviceConnected(device: WorkspaceSnapshot["devices"][number], now: Date): boolean {
+export function deviceConnected(device: WorkspaceSnapshot["devices"][number], now: Date): boolean {
   if (device.gateway === undefined || device.gateway === null) return device.status === "active";
   const online = device.gateway.lastSeenAt !== null && now.getTime() - Date.parse(device.gateway.lastSeenAt) < GATEWAY_ONLINE_MS;
   const inventory = (device.found?.inventory ?? {}) as { parts?: unknown };

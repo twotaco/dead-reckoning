@@ -23,7 +23,7 @@ type QueryExecutor = {
 
 /** One protocol field a Gateway asks the owner for, with the model's default merged in. Never a value. */
 export type GatewayConnectionField = Readonly<{ label: string; required?: boolean; secret?: boolean; default?: unknown }>;
-export type GatewaySetting = Readonly<{ label: string; unit: string; min: number; max: number; default: number }>;
+export type GatewaySetting = Readonly<{ label: string; unit: string; min?: number; max?: number; default: number | string }>;
 
 /** What a Gateway needs to reach one assigned device. It holds no login: Animates has none. */
 export type GatewayDevice = Readonly<{
@@ -167,6 +167,35 @@ export class GatewayService {
     return this.controllers.addStillFor(scope, jpeg);
   }
 
+  /**
+   * A clip from a camera's detection. `capturedOffsetSeconds`: from the detection to the clip's first frame, shown with
+   * it. `sentAfterSeconds`: from the detection to when Animates had its Observation, so the clip is dated by Animates'
+   * own clock as the Observation's arrival less that, plus the offset (Requirement 1.9).
+   */
+  async addClip(
+    token: string | undefined, deviceId: string, observationId: string | undefined, capturedOffsetSeconds: number | undefined, mp4: Uint8Array,
+    sentAfterSeconds?: number,
+  ): Promise<string> {
+    const { scope } = await this.#device(token, deviceId, "media_upload");
+    const seconds = (value: number | undefined, most: number) =>
+      value !== undefined && Number.isFinite(value) && value >= 0 && value <= most ? value : undefined;
+    const offset = seconds(capturedOffsetSeconds, 3_600);
+    // The outbox keeps an Observation for up to six hours.
+    const sentAfter = seconds(sentAfterSeconds, 6 * 3_600);
+    let capturedAt: Date | undefined;
+    if (observationId !== undefined) {
+      if (!UUID.test(observationId)) throw new ControllerError("invalid_input", "That isn't an observation id.");
+      // Read under the Gateway's own context: the app's database role sees no Observation without it.
+      const receivedAt = await this.controllers.observationArrival(scope, observationId.toLowerCase(), deviceId.toLowerCase());
+      // Only the device's own Observation in its own World (Requirement 2.3).
+      if (receivedAt === null) throw new ControllerError("forbidden", "That observation doesn't belong to this device.");
+      // Its first frame by Animates' clock: the detection (its Observation's arrival less the time it took to arrive)
+      // plus the delay the Gateway measured.
+      capturedAt = new Date(receivedAt.getTime() + Math.round(((offset ?? 0) - (sentAfter ?? 0)) * 1000));
+    }
+    return this.controllers.addClipFor(scope, mp4, observationId?.toLowerCase(), offset, capturedAt);
+  }
+
   #digest(token: string | undefined): Buffer {
     if (token === undefined || token.length < 32 || token.length > 128) throw gatewayGone();
     return Buffer.from(sha256(token));
@@ -281,7 +310,9 @@ function mergeDevice(row: DeviceRow): Merged {
     return [name, field.secret === true || value === undefined ? rest : { ...rest, default: value }];
   }));
   const settings = Object.fromEntries(Object.entries(row.protocol.settings).map(([name, setting]) => [
-    name, name in defaults && typeof defaults[name] === "number" ? { ...setting, default: defaults[name] } : setting,
+    // A registry entry may set its own default: a number, or text for a stream path (Camera detections with clips 7.7).
+    name, name in defaults && (typeof defaults[name] === "number" || (typeof defaults[name] === "string" && setting.unit === "path"))
+      ? { ...setting, default: defaults[name] } : setting,
   ]));
   const capabilities = Array.isArray(row.capabilities)
     ? row.capabilities.filter((item): item is Record<string, unknown> => item !== null && typeof item === "object") : [];

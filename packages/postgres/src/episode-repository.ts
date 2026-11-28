@@ -317,7 +317,7 @@ export class PgEpisodeRepository implements EpisodeRepository {
       picture: typeof row.picture === "string" && row.picture.trim() !== "" ? row.picture : null,
     }));
 
-    // Read as the World's character agent under `episode_write` (migration 092); any other principal reads none.
+    // Read as the World's character agent under `episode_write` (migration 096); any other principal reads none.
     const thoughts = (await this.client.query<Row>(`
       SELECT id, created_at, mate_id, perception_id, perception_kind, moment_id, thought, importance, spoke, channel_message_id, cited_ids
       FROM app.mate_thought
@@ -491,7 +491,7 @@ export class PgEpisodeRepository implements EpisodeRepository {
       ORDER BY display_name, user_id
     `, [org, environmentId])).rows.map((row) => ({ userId: String(row.user_id), name: String(row.display_name) }));
 
-    // A database without migration 092 keeps no versions yet: the summary as it stands now is the only one there is.
+    // A database without migration 096 keeps no versions yet: the summary as it stands now is the only one there is.
     const kept = (await this.client.query<Row>("SELECT to_regclass('app.world_summary_version') IS NOT NULL AS kept")).rows[0]?.kept === true;
     const version = !kept ? { rows: [] as Row[] } : await this.client.query<Row>(`
       SELECT summary FROM app.world_summary_version
@@ -733,7 +733,7 @@ export function dayContinuity(input: Readonly<{
  * Reads one World's day for a plan-only episode run with an administrator's connection, in a single READ ONLY transaction
  * that is always rolled back, so nothing can be written. It runs `loadDay` itself: every query names the World, and the
  * heard and hidden filters are in its SQL, so the same day is read as under the runtime role, without relying on row
- * security (a database before migration 092 has no policy that lets the runtime role read Thoughts for an episode). The
+ * security (a database before migration 096 has no policy that lets the runtime role read Thoughts for an episode). The
  * role must bypass row security; one that does not is refused, since it would read nothing. With no date, the World's
  * today so far.
  */

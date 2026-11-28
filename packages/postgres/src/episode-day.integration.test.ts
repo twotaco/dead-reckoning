@@ -338,9 +338,11 @@ describeDatabase("PostgreSQL: loading a World's day for its episode", () => {
   });
 
   it("reads no Thoughts for a principal other than the character agent, and nothing of another World", async () => {
+    // A member under an operation that Character continuity views' policy (migration 090, tenant_read and tenant_admin) does
+    // not cover: this story gives a member no Thought.
     const owner: VerifiedPrincipalContext = {
       principalId: seed.owner, principalType: "interactive_user", organizationId: seed.organization,
-      environmentIds: [ids.world], operation: "tenant_read", organizationRole: "administrator",
+      environmentIds: [ids.world], operation: "channel_speak", organizationRole: "administrator",
     };
     const asOwner = (await loadDay(owner))!;
     expect(asOwner.thoughts).toEqual([]);

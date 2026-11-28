@@ -2,7 +2,7 @@
 
 -- Episodes tell the World's story, group 1: the database.
 --
--- The number is 092 because 087 to 091 are taken on open story branches.
+-- The number is 096 because 087 to 095 were taken on main first (it was written as 092).
 --
 -- 1. The episode job reads the World's Thoughts. It runs as the World's character agent (a background agent) with the
 --    operation `episode_write`. The policy is `mate_thought_select_background_agent` (1762100000050) with only the

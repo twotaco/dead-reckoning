@@ -26,7 +26,7 @@ Nothing the Mates or the Director are given changes. The Channel worker gains on
 | `packages/episodes/src/daily-job.ts` | `EXPERIENCE_SERIES` map | The World's name. A plan that failed twice ends the episode `failed` with its problems as the reason |
 | `packages/episodes/src/cli/daily.ts` | The daily task | Also `--plan-only --out DIR` (reads the day read-only and plans it) and `--render-only DIR` (renders such a folder's plan to an MP4 on the machine: captures read from the evidence bucket, Polly and ffmpeg, nothing stored or posted) |
 | `apps/mission-control/src/Episodes.tsx` | Title and summary | Adds the Day_Story throughline and the Open_Questions, for reviewers |
-| Migration `1762100000092_episodes_tell_the_world_s_story.sql` | — | Thoughts readable under `episode_write`, plus `app.world_summary_version` and its triggers |
+| Migration `1762100000096_episodes_tell_the_world_s_story.sql` | — | Thoughts readable under `episode_write`, plus `app.world_summary_version` and its triggers |
 | `packages/application/src/memory.ts` | — | `stampBeliefs` |
 | `apps/api/scripts/episode-eval.ts` | — | The Episode_Eval |
 
@@ -277,7 +277,7 @@ It is called at the two places a Mate's continuity is saved in `apps/api/src/cha
 
 Every Mate input maps beliefs field by field: `recalled.beliefs.map(({ summary, disposition, … }))` for Thoughts and lines, the reflection's `{ id, summary, disposition }`, and `consolidationView`. The Director is given no beliefs. A test builds each of these inputs from a continuity with and without the new fields and asserts the JSON is identical. A second test does the same for the summary, which is read from `app.world_summary` and never from versions.
 
-## Migration `1762100000092_episodes_tell_the_world_s_story.sql`
+## Migration `1762100000096_episodes_tell_the_world_s_story.sql`
 
 1. `CREATE POLICY mate_thought_select_episode ON app.mate_thought FOR SELECT TO dead_reckoning_runtime USING (app.current_principal_type() = 'background_agent' AND app.principal_has_environment_scope(organization_id, environment_id) AND app.operation_is('episode_write'));` This is the same as the existing policy with only the operation changed (Requirement 1.8).
 2. `app.world_summary_version`, its grants, RLS, read policy, the two append triggers (insert, and update when the summary or its position changed) and the delete trigger.

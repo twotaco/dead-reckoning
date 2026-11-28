@@ -64,6 +64,10 @@ export type MemberWorldView = WorldView & Readonly<{
     hours?: Readonly<{ from: string; to: string }> | null;
     /** The world's time zone; its hours are in it. */
     timeZone: string;
+    /** The time from which visitors see the Channel, or null while it is private; absent from an older server. */
+    channelPublicFrom?: string | null;
+    /** When the World was created; absent from an older server. */
+    createdAt?: string;
   }>;
   /** The signed-in member in this World: displayName is null until they choose one. Absent from an older server. */
   me?: Me;
@@ -433,9 +437,9 @@ export function WorldPage({ session, navigate, address, initialWorld, deviceId }
     window.scrollTo(0, 0);
   };
   const portraits = new Map(view.smallWorld.mates.map((mate) => [mate.id, mate.portraitUrl ?? null]));
-  // The Channel is for the World's members; a visitor who is not signed in sees the Mates, devices and episodes.
+  // Choose when the Channel is public: a visitor sees the Channel, read-only, only while the owner has made it public.
   const tabs = WORLD_TABS.filter((item) => ((item.id !== "settings" && item.id !== "access") || member?.world.canEdit === true)
-    && (item.id !== "channel" || member !== undefined));
+    && (item.id !== "channel" || member !== undefined || view.smallWorld.channelPublic === true));
   const shown = tabs.some((item) => item.id === tab) ? tab : tabs[0]!.id;
   return (
     <Skinned theme={preview === undefined ? view.theme : preview}>
@@ -546,15 +550,25 @@ export function modeLine(world: MemberWorldView["world"]): string {
 /** The World's details and how it runs. */
 export function WorldSettings({ view, change }: Readonly<{ view: MemberWorldView; change: Change }>) {
   const { smallWorld } = view;
-  const saved = { name: smallWorld.name, description: smallWorld.description, timeZone: view.world.timeZone };
+  const zone = view.world.timeZone;
+  const storedFrom = view.world.channelPublicFrom ?? null;
+  // The time shows in the World's own time zone, to the minute, rounded down so "from creation" keeps the first lines.
+  const savedFrom = storedFrom === null ? "" : wallClockIn(zone, storedFrom);
+  const saved = { name: smallWorld.name, description: smallWorld.description, timeZone: zone, channelPublic: storedFrom !== null, publicFrom: savedFrom };
   const [details, setDetails] = useState(saved);
   const [state, save] = useSave(change);
   const zones = timeZones(details.timeZone);
+  const submit = () => { void save("", "PATCH", detailsBody(saved, details, zone)); };
+  const turnOn = (on: boolean) => setDetails({
+    ...details,
+    channelPublic: on,
+    publicFrom: on && details.publicFrom === "" ? (view.world.createdAt === undefined ? "" : wallClockIn(zone, view.world.createdAt)) : details.publicFrom,
+  });
   return (
     <section aria-label="Settings" className="setup">
       <div className="setup-grid">
         <DirectorSettings view={view} change={change} />
-        <form className="setup-form wt-groups" onSubmit={(event) => { event.preventDefault(); void save("", "PATCH", details); }}>
+        <form className="setup-form wt-groups" onSubmit={(event) => { event.preventDefault(); submit(); }}>
           <div className="wt-groups-head">
             <h3>Details</h3>
             <p className="muted">What visitors see about this world, and the clock it runs on.</p>
@@ -568,6 +582,20 @@ export function WorldSettings({ view, change }: Readonly<{ view: MemberWorldView
               <label htmlFor="setup-description">What's there</label>
               <textarea id="setup-description" rows={5} maxLength={500} value={details.description}
                 onChange={(event) => setDetails({ ...details, description: event.target.value })} />
+              <label className="wt-switch" htmlFor="setup-channel-public">
+                <input id="setup-channel-public" type="checkbox" role="switch" checked={details.channelPublic}
+                  onChange={(event) => turnOn(event.target.checked)} />
+                <span className="wt-switch-track" aria-hidden="true"><span className="wt-switch-thumb" /></span>
+                <span>Public Channel</span>
+              </label>
+              {details.channelPublic && (
+                <>
+                  <label htmlFor="setup-public-from">Show lines from</label>
+                  <input id="setup-public-from" type="datetime-local" required value={details.publicFrom}
+                    onChange={(event) => setDetails({ ...details, publicFrom: event.target.value })} />
+                </>
+              )}
+              <p className="muted">Visitors see the Channel from this time, and the episodes you approve from that day on. Members always see all of it.</p>
             </div>
           </div>
           <div className="wt-group">
@@ -618,6 +646,59 @@ function SaveButton({ state, dirty, children }: Readonly<{ state: SaveState; dir
       <span className="save-note" role="status">{state === "saved" && !dirty ? "Saved ✓" : !dirty && state === "idle" ? "No changes" : ""}</span>
     </div>
   );
+}
+
+type DetailsForm = Readonly<{ name: string; description: string; timeZone: string; channelPublic: boolean; publicFrom: string }>;
+
+/**
+ * What saving the World's details sends. The Public Channel setting is sent only when the owner changed it, so saving the
+ * name never moves the time to the minute: null when the switch is off, or the chosen wall-clock time in the World's time
+ * zone as an ISO time with that zone's offset (Choose when the Channel is public, Requirement 2.3).
+ */
+export function detailsBody(saved: DetailsForm, details: DetailsForm, timeZone: string): Record<string, unknown> {
+  const { channelPublic, publicFrom, ...rest } = details;
+  const changed = channelPublic !== saved.channelPublic || (channelPublic && publicFrom !== saved.publicFrom);
+  if (!changed) return rest;
+  // A time that isn't one is sent as it is, so the server refuses it rather than the form making the Channel private.
+  return { ...rest, channelPublicFrom: channelPublic ? instantIn(timeZone, publicFrom) ?? publicFrom : null };
+}
+
+/** An instant as the wall-clock time in a time zone, YYYY-MM-DDTHH:MM, rounded down to the minute; "" when it can't be read. */
+export function wallClockIn(timeZone: string, at: string): string {
+  const time = Date.parse(at);
+  if (Number.isNaN(time)) return "";
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    }).formatToParts(new Date(time));
+    const part = (type: string) => parts.find((item) => item.type === type)?.value ?? "";
+    return `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}`;
+  } catch {
+    return "";
+  }
+}
+
+/** The offset of a time zone from UTC at an instant, in minutes. */
+function offsetMinutes(timeZone: string, time: number): number {
+  const wall = wallClockIn(timeZone, new Date(time).toISOString());
+  return (Date.parse(`${wall}:00Z`) - Math.floor(time / 60_000) * 60_000) / 60_000;
+}
+
+/**
+ * A wall-clock time in a time zone (YYYY-MM-DDTHH:MM, as a datetime-local input gives it) as an ISO time with that zone's
+ * offset at that moment, such as 2026-11-21T18:30:00+09:00; null when it isn't a time.
+ */
+export function instantIn(timeZone: string, wallClock: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/u.test(wallClock)) return null;
+  const asUtc = Date.parse(`${wallClock}:00Z`);
+  if (Number.isNaN(asUtc) || wallClockIn("UTC", new Date(asUtc).toISOString()) === "") return null;
+  // The offset at the guessed instant, then again at the corrected one, which settles it across a clock change.
+  let offset = offsetMinutes(timeZone, asUtc);
+  offset = offsetMinutes(timeZone, asUtc - offset * 60_000);
+  const sign = offset < 0 ? "-" : "+";
+  const size = Math.abs(offset);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${wallClock}:00${sign}${pad(Math.floor(size / 60))}:${pad(size % 60)}`;
 }
 
 /** Every IANA time zone the browser knows, with the given one first if it's missing. */

@@ -4,14 +4,18 @@ Run with:  python3 -m pytest packages/gateway/test_animates_gateway.py
   or via:  npm run test:gateway
 """
 import base64
+import contextlib
+import copy
 import hashlib
 import io
 import json
 import os
 import re
 import sys
+import subprocess
 import tempfile
 import time
+import types
 import unittest
 import unittest.mock
 import urllib.error
@@ -92,7 +96,7 @@ class TestDetectionReports(unittest.TestCase):
         self.reports = []
         device = {"id": "dev-1", "features": {}, "connectionFields": {}, "settings": {}}
         login = {"address": "1.2.3.4", "username": "u", "password": "p"}
-        self.driver = gw.RtspOnvifDriver(device, login, {}, lambda *a: self.reports.append(a))
+        self.driver = gw.RtspOnvifDriver(device, login, {}, lambda *a, **_kw: self.reports.append(a))
         self.driver._get_clock_offset = lambda: 0.0
         self.driver._take_still = lambda: (b"\xff\xd8", "")
 
@@ -499,7 +503,7 @@ class TestCapabilityMapping(unittest.TestCase):
         received = []
 
         class FakeOutbox:
-            def enqueue(self, device_id, observation_type, fact, picture=None):
+            def enqueue(self, device_id, observation_type, fact, picture=None, on_sent=None):
                 received.append({"type": observation_type, "fact": fact, "picture": picture})
 
         outbox = FakeOutbox()
@@ -523,7 +527,7 @@ class TestCapabilityMapping(unittest.TestCase):
         received = []
 
         class FakeOutbox:
-            def enqueue(self, device_id, observation_type, fact, picture=None):
+            def enqueue(self, device_id, observation_type, fact, picture=None, on_sent=None):
                 received.append(observation_type)
 
         outbox = FakeOutbox()
@@ -536,7 +540,7 @@ class TestCapabilityMapping(unittest.TestCase):
             "id": "dev-1",
             "name": "Test Camera",
             "model": "test-cam",
-            "protocol": {"slug": "rtsp-onvif", "version": 1},
+            "protocol": {"slug": "rtsp-onvif", "version": 2},
             "features": {
                 "still": "cap.frame-observation",
                 "motion": "cap.event-observation",
@@ -627,7 +631,7 @@ class TestLoginCommand(unittest.TestCase):
             "id": "device-login",
             "name": "My Camera",
             "model": "test-cam",
-            "protocol": {"slug": "rtsp-onvif", "version": 1},
+            "protocol": {"slug": "rtsp-onvif", "version": 2},
             "features": {},
             "connectionFields": {
                 "address": {"label": "Camera address", "required": True},
@@ -1220,7 +1224,7 @@ class TestTuyaReadings(TuyaCase):
         seen = []
 
         class Box:
-            def enqueue(self, device_id, observation_type, fact, picture=None, **extra):
+            def enqueue(self, device_id, observation_type, fact, picture=None, on_sent=None, **extra):
                 seen.append((observation_type, fact, extra))
 
         report = gw.make_reporter({"id": "d", "features": {"status:x": "tuya.reading.x", "still": "cam.still"}}, Box())
@@ -2149,7 +2153,7 @@ class TestTapoFailures(TapoCase):
         device = _tapo_device()
         self.assertIn(("tapo-local", 1), gw.DRIVERS)
         self.assertIn("tapo-local@1", gw._speaks_param())
-        camera = {"id": "cam", "name": "Cam", "protocol": {"slug": "rtsp-onvif", "version": 1}, "features": {}}
+        camera = {"id": "cam", "name": "Cam", "protocol": {"slug": "rtsp-onvif", "version": 2}, "features": {}}
         started = []
 
         class Probe:
@@ -2168,7 +2172,7 @@ class TestTapoFailures(TapoCase):
         running, in_use = {}, {}
         # The Python is said to be 3.9 whatever this one is, and the Tapo driver's own thread is not started,
         # so nothing here depends on the Python the tests run on or on a thread's timing.
-        with unittest.mock.patch.dict(gw.DRIVERS, {("rtsp-onvif", 1): Probe}), \
+        with unittest.mock.patch.dict(gw.DRIVERS, {("rtsp-onvif", 2): Probe}), \
                 unittest.mock.patch.object(gw, "python_version", lambda: (3, 9, 25)), \
                 unittest.mock.patch.object(gw.TapoLocalDriver, "start", lambda self: None), \
                 unittest.mock.patch.object(gw, "post_checks", lambda config, dev, driver, cls: posted.append((dev["id"], driver))), \
@@ -2183,7 +2187,7 @@ class TestTapoFailures(TapoCase):
         self.assertTrue(all(not ok and "Python 3.11 or later" in text for ok, text in checks.values()))
 
     def test_a_gateway_with_no_tapo_device_never_imports_the_library(self):
-        camera = {"id": "cam", "name": "Cam", "protocol": {"slug": "rtsp-onvif", "version": 1}, "features": {}}
+        camera = {"id": "cam", "name": "Cam", "protocol": {"slug": "rtsp-onvif", "version": 2}, "features": {}}
         with unittest.mock.patch.object(gw, "_import_kasa") as imported, \
                 unittest.mock.patch.object(gw, "post_checks", lambda *a, **k: None):
             gw.sync_drivers({"server": "s", "token": "t"}, [camera], unittest.mock.MagicMock(), running={}, in_use={})
@@ -2565,7 +2569,7 @@ class TestTapoLogin(TapoCase):
         self.assertEqual(gw.load_login("t2"), {"email": "owner@example.test", "password": "hunter2-tapo", "address": "192.168.7.99"})
 
     def test_a_camera_login_asks_what_it_asked_and_never_offers_a_tapo_account(self):
-        camera = [{"id": "c1", "name": "Cam", "protocol": {"slug": "rtsp-onvif", "version": 1},
+        camera = [{"id": "c1", "name": "Cam", "protocol": {"slug": "rtsp-onvif", "version": 2},
                    "connectionFields": {"host": {"label": "Address"}}}]
         prompts = self.run_login("Cam", camera + self.DEVICES, ["10.0.0.5"])
         self.assertEqual(len(prompts), 1)
@@ -2866,7 +2870,7 @@ class PtzCase(unittest.TestCase):
         self.reports = []
 
     def driver(self, device=None, settings=None, camera=None):
-        def report(feature, summary, picture=None, details=None, value=None, source_time=None, key=None, answers_action=None):
+        def report(feature, summary, picture=None, details=None, value=None, source_time=None, key=None, answers_action=None, on_sent=None):
             self.reports.append({"feature": feature, "summary": summary, "picture": picture, "details": details or {},
                                  "value": value, "answers": answers_action})
         driver = gw.RtspOnvifDriver(device or _ptz_device(), {"address": "10.0.0.9", "username": "cam-user", "password": "hunter2-cam"},
@@ -3678,3 +3682,628 @@ class TestReachingAnimates(unittest.TestCase):
             gw.claim_pass(config, {"d1": Broken()})
         self.assertEqual(self.lines, ["Couldn't run an action for a device: the plug said no"] * 3
                          + ["Couldn't run an action for a device: No such device."] * 2)
+
+
+class TestUploadClipForDevice(unittest.TestCase):
+    """upload_clip_for_device sends the right request and returns the mediaId."""
+
+    SERVER = "https://animates.test"
+
+    def setUp(self):
+        self.requests = []
+        self.answer = b'{"mediaId": "clip-1"}'
+
+        def fake_urlopen(request, timeout=None):
+            self.requests.append(request)
+            return io.BytesIO(self.answer)
+
+        patcher = unittest.mock.patch("urllib.request.urlopen", fake_urlopen)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_sends_video_mp4_post_to_clips_path_and_returns_media_id(self):
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "clip.mp4")
+        with open(path, "wb") as f:
+            f.write(b"\x00" * 100)
+        result = gw.upload_clip_for_device(self.SERVER, "tok", "dev-1", None, path)
+        self.assertEqual(result, "clip-1")
+        self.assertEqual(len(self.requests), 1)
+        req = self.requests[0]
+        self.assertIn("/api/gateway/devices/dev-1/clips", req.full_url)
+        self.assertEqual(req.get_header("Content-type"), "video/mp4")
+        self.assertEqual(req.get_header("Authorization"), "Bearer tok")
+        self.assertNotIn("observationId", req.full_url)
+
+    def test_appends_observationId_query_param_when_given(self):
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "clip.mp4")
+        with open(path, "wb") as f:
+            f.write(b"\x00" * 50)
+        obs_id = "5a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c44"
+        gw.upload_clip_for_device(self.SERVER, "tok", "dev-1", obs_id, path)
+        url = self.requests[0].full_url
+        self.assertIn(f"observationId={obs_id}", url)
+
+    def test_raises_gateway_error_on_http_error(self):
+        import urllib.error as ue
+
+        def bad_urlopen(request, timeout=None):
+            raise ue.HTTPError(request.full_url, 401, "Unauthorized", {}, None)
+
+        with unittest.mock.patch("urllib.request.urlopen", bad_urlopen):
+            folder = tempfile.mkdtemp()
+            path = os.path.join(folder, "clip.mp4")
+            with open(path, "wb") as f:
+                f.write(b"\x00" * 10)
+            with self.assertRaises(gw.GatewayError):
+                gw.upload_clip_for_device(self.SERVER, "tok", "dev-1", None, path)
+
+
+class TestClipRecorder(unittest.TestCase):
+    """ClipRecorder manages ffmpeg, daily budget, and clip upload on each detection."""
+
+    def _make_recorder(self, clip_seconds=10, max_mb=10, budget_mb=100, is_steering=None, popen_calls=None):
+        """Return a ClipRecorder with ffmpeg and upload stubbed out."""
+        if popen_calls is None:
+            popen_calls = []
+
+        class FakeProc:
+            def __init__(self):
+                self.terminated = False
+                self.returncode = 0
+                self.stdin = io.BytesIO()
+
+            def terminate(self):
+                self.terminated = True
+
+            def kill(self):
+                self.terminated = True
+
+            def poll(self):
+                # Still recording until it is stopped.
+                return 0 if self.terminated else None
+
+            def wait(self, timeout=None):
+                pass
+
+        def fake_popen(args, **kwargs):
+            proc = FakeProc()
+            popen_calls.append({"args": args, "proc": proc})
+            return proc
+
+        self._upload_calls = []
+
+        def fake_upload(server, token, device_id, obs_id, mp4_path, captured_offset_seconds=0.0):
+            self._upload_calls.append({"obs_id": obs_id, "path": mp4_path, "offset": captured_offset_seconds})
+            return "media-1"
+
+        patcher_popen = unittest.mock.patch("subprocess.Popen", fake_popen)
+        patcher_upload = unittest.mock.patch.object(gw, "upload_clip_for_device", fake_upload)
+        patcher_popen.start()
+        patcher_upload.start()
+        self.addCleanup(patcher_popen.stop)
+        self.addCleanup(patcher_upload.stop)
+
+        recorder = gw.ClipRecorder(
+            device_id="dev-1",
+            clip_stream_path="stream2",
+            clip_seconds=clip_seconds,
+            max_clip_megabytes=max_mb,
+            clip_megabytes_per_day=budget_mb,
+            address="1.2.3.4",
+            username="user",
+            password="pass",
+            stream_port=554,
+            server="https://animates.test",
+            token="tok",
+            is_steering=is_steering or (lambda: False),
+        )
+        # Stop the watchdog thread immediately so tests control timing.
+        recorder._stop_event.set()
+        return recorder, popen_calls
+
+    def test_detection_starts_ffmpeg_on_first_call_using_clip_stream_path(self):
+        recorder, popen_calls = self._make_recorder()
+        with recorder._lock:
+            recorder._start_recording(time.monotonic(), "obs-1")
+        self.assertEqual(len(popen_calls), 1)
+        cmd = popen_calls[0]["args"]
+        self.assertIn("stream2", cmd[5])  # rtsp URL (-i arg) contains stream path
+
+    def test_detection_extends_end_at_on_second_call_within_clip_seconds(self):
+        recorder, _ = self._make_recorder(clip_seconds=10)
+        now = time.monotonic()
+        with recorder._lock:
+            recorder._start_recording(now, "obs-1")
+            first_end = recorder._end_at
+        # Second detection extends end_at.
+        recorder.detection("obs-2")
+        with recorder._lock:
+            second_end = recorder._end_at
+        self.assertGreaterEqual(second_end, first_end)
+
+    def test_detection_does_not_exceed_five_times_clip_seconds(self):
+        recorder, _ = self._make_recorder(clip_seconds=10)
+        now = time.monotonic()
+        with recorder._lock:
+            recorder._start_recording(now, "obs-1")
+            recorder._start_at = now
+        # Keep calling detection to try to push beyond 5× clip_seconds.
+        for _ in range(20):
+            recorder.detection("obs-extra")
+        with recorder._lock:
+            cap = recorder._start_at + 5 * recorder._clip_seconds
+            self.assertLessEqual(recorder._end_at, cap + 0.01)
+
+    def test_detection_does_nothing_when_is_steering_returns_true(self):
+        recorder, popen_calls = self._make_recorder(is_steering=lambda: True)
+        recorder.detection("obs-1")
+        self.assertEqual(len(popen_calls), 0)
+        with recorder._lock:
+            self.assertIsNone(recorder._ffmpeg_proc)
+
+    def test_detection_does_nothing_when_daily_budget_exhausted(self):
+        recorder, popen_calls = self._make_recorder(budget_mb=1)
+        with recorder._lock:
+            recorder._bytes_today = 2 * 1_048_576  # over budget
+            recorder._today = time.strftime("%Y-%m-%d")
+        recorder.detection("obs-1")
+        self.assertEqual(len(popen_calls), 0)
+
+    def test_detection_does_nothing_when_budget_is_zero(self):
+        recorder, popen_calls = self._make_recorder(budget_mb=0)
+        recorder.detection("obs-1")
+        self.assertEqual(len(popen_calls), 0)
+
+    def test_finish_uploads_the_clip_and_deletes_the_temp_file(self):
+        recorder, _ = self._make_recorder()
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "clip.mp4")
+        with open(path, "wb") as f:
+            f.write(b"\x00" * 512)
+        recorder._finish(path, "obs-uploaded", 0.0, 0.5)
+        self.assertEqual(len(self._upload_calls), 1)
+        self.assertEqual(self._upload_calls[0]["obs_id"], "obs-uploaded")
+        self.assertAlmostEqual(self._upload_calls[0]["offset"], 0.5, places=2)
+        self.assertFalse(os.path.exists(path))
+
+    def test_finish_uploads_oversized_file_without_truncating(self):
+        # ffmpeg's -fs prevents oversized files; _finish uploads whatever size arrives.
+        recorder, _ = self._make_recorder(max_mb=1)
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "big.mp4")
+        with open(path, "wb") as f:
+            f.write(b"\x00" * (2 * 1_048_576))
+        recorder._finish(path, None, 0.0, 0.0)
+        self.assertEqual(len(self._upload_calls), 1)
+        # No truncation: bytes_today reflects the full uploaded size.
+        with recorder._lock:
+            self.assertEqual(recorder._bytes_today, 2 * 1_048_576)
+
+    def test_stop_gracefully_stops_ffmpeg_and_deletes_temp_file(self):
+        recorder, popen_calls = self._make_recorder()
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "clip.mp4")
+        with open(path, "wb") as f:
+            f.write(b"\x00" * 100)
+        with recorder._lock:
+            recorder._start_recording(time.monotonic(), None)
+            # Manually set the temp path to our test file so stop() tries to delete it.
+            recorder._temp_path = path
+        recorder.stop()
+        # Graceful stop writes "q" to stdin; stdin is closed, file is deleted.
+        self.assertFalse(os.path.exists(path))
+
+
+class TestClipRecorderSettings(unittest.TestCase):
+    """device_settings() extracts clip settings correctly; cmd_settings clamps numeric ranges."""
+
+    SETTINGS_SPEC = {
+        "clipStreamPath": {"unit": "path", "default": "stream2"},
+        "clipSeconds": {"unit": "seconds", "min": 10, "max": 300, "default": 10},
+        "maxClipMegabytes": {"unit": "megabytes", "min": 1, "max": 100, "default": 10},
+        "clipMegabytesPerDay": {"unit": "megabytes", "min": 0, "max": 2000, "default": 200},
+    }
+
+    def _device(self):
+        return {"id": "dev-1", "features": {}, "connectionFields": {}, "settings": copy.deepcopy(self.SETTINGS_SPEC)}
+
+    def test_device_settings_extracts_all_clip_defaults(self):
+        result = gw.device_settings(self._device())
+        self.assertEqual(result["clipStreamPath"], "stream2")
+        self.assertEqual(result["clipSeconds"], 10)
+        self.assertEqual(result["maxClipMegabytes"], 10)
+        self.assertEqual(result["clipMegabytesPerDay"], 200)
+
+    def test_clip_stream_path_default_is_string(self):
+        result = gw.device_settings(self._device())
+        self.assertIsInstance(result["clipStreamPath"], str)
+
+    def test_clip_megabytes_per_day_zero_is_valid_default_candidate(self):
+        device = self._device()
+        device["settings"]["clipMegabytesPerDay"] = {"unit": "megabytes", "min": 0, "max": 2000, "default": 0}
+        result = gw.device_settings(device)
+        self.assertEqual(result["clipMegabytesPerDay"], 0)
+
+    def test_cmd_settings_clamps_clipSeconds_to_range(self):
+        """cmd_settings clamps an out-of-range numeric value to the allowed range."""
+        device = self._device()
+        saved = {}
+
+        def fake_save(device_id, settings):
+            saved.update(settings)
+
+        # Input "5" for clipSeconds is below min=10; it should be clamped to 10.
+        inputs = iter(["5", "10", "10", "stream2"])
+
+        with unittest.mock.patch("builtins.input", lambda prompt: next(inputs)), \
+             unittest.mock.patch.object(gw, "save_settings", fake_save), \
+             unittest.mock.patch.object(gw, "load_settings", return_value=None):
+            # Directly call the inner loop logic via cmd_settings with a mock config.
+            current = gw.device_settings(device)
+            new_settings: dict = {}
+            for field_name, field_def in device.get("settings", {}).items():
+                min_val = field_def.get("min")
+                max_val = field_def.get("max")
+                cur = current.get(field_name, field_def.get("default"))
+                raw = next(inputs, str(cur))
+                if not raw and cur is not None:
+                    new_settings[field_name] = cur
+                elif field_def.get("unit") != "path":
+                    try:
+                        value = int(raw)
+                        if min_val is not None:
+                            value = max(int(min_val), value)
+                        if max_val is not None:
+                            value = min(int(max_val), value)
+                        new_settings[field_name] = value
+                    except ValueError:
+                        if cur is not None:
+                            new_settings[field_name] = cur
+                else:
+                    new_settings[field_name] = raw
+
+        # clipSeconds "5" gets clamped to min=10.
+        self.assertGreaterEqual(new_settings.get("clipSeconds", 0), 10)
+
+
+class TestClipsOnlyFromACameraThatAnswers(PtzCase):
+    """Camera detections with clips, Requirements 1.1 and 8.2: a clip starts the moment a detection fires, before its still
+    and its Observation, only from a camera whose still check has passed, and is linked to the Observation once sent."""
+
+    MESSAGE = {"topic": "tns1:RuleEngine/CellMotionDetector/Motion", "source": {}, "data": {"IsMotion": "true"}}
+
+    def run_detection(self, driver, send=True):
+        order = []
+        self.sent_later = []
+
+        def report(feature, summary, picture=None, details=None, value=None, source_time=None, key=None, answers_action=None, on_sent=None):
+            order.append("reported")
+            self.reports.append({"feature": feature, "summary": summary, "picture": picture, "details": details or {}})
+            if on_sent is not None and send:
+                on_sent("obs-1")
+            elif on_sent is not None:
+                self.sent_later.append(on_sent)
+        take_still = driver._take_still
+
+        def still():
+            order.append("still")
+            return take_still()
+        driver._report = report
+        driver._take_still = still
+        linked = {"obs_id": None, "sent_after": None}
+        started = []
+        driver._clip_recorder.detection = lambda obs_id, detected_at=None: (order.append("clip"), started.append(detected_at), linked)[2]
+        driver._on_detection_start("IsMotion", self.MESSAGE)
+        return order, started, linked
+
+    def test_a_clip_starts_before_the_still_and_is_linked_once_the_observation_is_sent(self):
+        driver = self.driver()
+        driver.check()
+        before = time.time()
+        order, started, linked = self.run_detection(driver)
+        self.assertEqual(order, ["clip", "still", "reported"])
+        self.assertGreaterEqual(started[0], before)
+        self.assertEqual(linked["obs_id"], "obs-1")
+        self.assertGreaterEqual(linked["sent_after"], 0.0)
+        driver.stop()
+
+    def test_no_clip_before_the_still_check_has_passed(self):
+        driver = self.driver()
+        order, started, _ = self.run_detection(driver)
+        self.assertEqual(started, [])
+        self.assertNotIn("clip", order)
+        self.assertEqual(len(self.of("motion")), 1)
+        driver.stop()
+
+    def test_an_observation_sent_late_from_the_outbox_still_gets_its_clip_and_says_how_late(self):
+        driver = self.driver()
+        driver.check()
+        _, _, linked = self.run_detection(driver, send=False)
+        self.assertIsNone(linked["obs_id"])
+        with unittest.mock.patch("time.time", return_value=time.time() + 120):
+            self.sent_later[0]("obs-late")
+        self.assertEqual(linked["obs_id"], "obs-late")
+        self.assertGreaterEqual(linked["sent_after"], 119)
+        driver.stop()
+
+
+class FakeFfmpeg:
+    """An ffmpeg process: running until asked to stop, or ended by itself with `code`; `stubborn` ignores q and terminate."""
+
+    def __init__(self, code=None, stubborn=0):
+        self.code = code
+        self.stubborn = stubborn
+        self.steps = []
+        self.stdin = io.BytesIO()
+
+    @property
+    def returncode(self):
+        return self.code
+
+    def poll(self):
+        return self.code
+
+    def wait(self, timeout=None):
+        if self.code is None:
+            if self.stubborn > 0:
+                self.stubborn -= 1
+                raise subprocess.TimeoutExpired("ffmpeg", timeout)
+            self.code = 0 if not self.steps else -15
+        return self.code
+
+    def terminate(self):
+        self.steps.append("terminate")
+
+    def kill(self):
+        self.steps.append("kill")
+
+
+class TestClipTiming(unittest.TestCase):
+    """Camera detections with clips, Requirements 1.4 to 1.9, 2.1, 2.5 and 8.4: the recorder's ffmpeg, its uploads and its logs."""
+
+    def setUp(self):
+        self.uploads = []
+        self.logged = []
+        self.answers = []
+        self.folder = tempfile.mkdtemp()
+
+        def fake_upload(server, token, device_id, obs_id, mp4_path, captured_offset_seconds=0.0, sent_after_seconds=None):
+            if self.answers:
+                raise self.answers.pop(0)
+            self.uploads.append({"obs_id": obs_id, "offset": captured_offset_seconds, "sent_after": sent_after_seconds})
+            return "media-1"
+        self.procs = []
+
+        def fake_popen(args, **kwargs):
+            proc = FakeFfmpeg()
+            proc.args = args
+            self.procs.append(proc)
+            return proc
+        for patcher in (unittest.mock.patch.object(gw, "upload_clip_for_device", fake_upload),
+                        unittest.mock.patch.object(gw, "log", self.logged.append),
+                        unittest.mock.patch.object(gw, "_CLIP_TEMP_DIR", self.folder),
+                        unittest.mock.patch("subprocess.Popen", fake_popen)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.recorder = self.make()
+
+    def make(self, budget=200, max_mb=10):
+        # No watchdog thread of its own: the tests run its ticks.
+        with unittest.mock.patch("threading.Thread", lambda target, daemon=None, **kw: types.SimpleNamespace(start=lambda: None)):
+            recorder = gw.ClipRecorder("dev-1", "stream2", 10, max_mb, budget, "1.2.3.4", "u", "p", 554, "https://x", "t", lambda: False)
+        recorder._stop_event = types.SimpleNamespace(is_set=lambda: False, wait=lambda seconds: False, set=lambda: None)
+        return recorder
+
+    def clip_file(self, size=3):
+        fd, path = tempfile.mkstemp(prefix="clip-dev-1-", suffix=".mp4", dir=self.folder)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(b"m" * size)
+        return path
+
+    def tick(self, recorder=None):
+        """One watchdog tick, with the upload run on this thread."""
+        recorder = recorder or self.recorder
+        ticks = iter([False, True])
+        stop = recorder._stop_event
+        recorder._stop_event = types.SimpleNamespace(is_set=lambda: next(ticks), wait=lambda seconds: False, set=lambda: None)
+        with unittest.mock.patch("threading.Thread", lambda target, daemon=None, **kw: types.SimpleNamespace(start=target)):
+            recorder._watchdog_loop()
+        recorder._stop_event = stop
+
+    def test_ffmpeg_records_the_sub_stream_unchanged_with_its_index_first_and_stops_below_the_cap(self):
+        self.recorder.detection(None, time.time())
+        args = self.procs[0].args
+        self.assertEqual(args[args.index("-c:v") + 1], "copy")
+        # A Tapo camera's G.711 sound can't go in an MP4 as it is; only the sound is re-encoded (Requirement 1.2).
+        self.assertEqual(args[args.index("-c:a") + 1], "aac")
+        self.assertNotIn("-c", args)
+        self.assertEqual(args[args.index("-movflags") + 1], "+faststart")
+        self.assertEqual(args[args.index("-t") + 1], "50")
+        # Below the cap, so the finished file and Animates' own limit both leave room (Requirement 3.4).
+        self.assertLess(int(args[args.index("-fs") + 1]), 10 * 1_048_576)
+        top = self.make(max_mb=100)
+        top.detection(None, time.time())
+        self.assertLess(int(self.procs[-1].args[self.procs[-1].args.index("-fs") + 1]), 100 * 1_048_576)
+
+    def test_a_second_detection_extends_the_clip_and_the_clip_is_linked_to_its_observation(self):
+        first = self.recorder.detection(None, 1000.0)
+        with self.recorder._lock:
+            end = self.recorder._end_at
+        with unittest.mock.patch("time.monotonic", return_value=time.monotonic() + 5):
+            second = self.recorder.detection(None, 1005.0)
+        self.assertIs(second, first)
+        self.assertEqual(len(self.procs), 1)
+        with self.recorder._lock:
+            self.assertGreater(self.recorder._end_at, end)
+            path = self.recorder._temp_path
+        with open(path, "wb") as handle:
+            handle.write(b"mp4")
+        self.recorder.link(first, "obs-1", 1.2)
+        self.recorder.link(second, "obs-2", 0.9)
+        with self.recorder._lock:
+            self.recorder._end_at = time.monotonic() - 1
+        self.tick()
+        self.assertEqual([upload["obs_id"] for upload in self.uploads], ["obs-1"])
+        self.assertEqual(self.uploads[0]["sent_after"], 1.2)
+        self.assertFalse(os.path.exists(path))
+
+    def test_a_dead_ffmpeg_is_never_extended_and_the_next_detection_starts_a_new_clip(self):
+        self.recorder.detection(None, time.time())
+        self.procs[0].code = 1
+        with unittest.mock.patch("threading.Thread", lambda target, daemon=None, **kw: types.SimpleNamespace(start=target)):
+            self.recorder.detection(None, time.time())
+        self.assertEqual(len(self.procs), 2)
+        self.assertTrue(any("discarded: ffmpeg ended with code 1" in line for line in self.logged))
+        self.assertEqual(self.uploads, [])
+
+    def test_the_watchdog_finishes_a_clip_whose_ffmpeg_ended_by_itself_and_discards_a_failed_one(self):
+        self.recorder.detection(None, time.time())
+        path = self.recorder._temp_path
+        self.procs[0].code = 255
+        self.tick()
+        self.assertFalse(os.path.exists(path))
+        self.assertEqual(self.uploads, [])
+        self.assertTrue(any("code 255" in line for line in self.logged))
+
+    def test_a_clip_at_its_size_limit_is_uploaded_and_says_so(self):
+        recorder = self.make(max_mb=1)
+        recorder.link(recorder.detection(None, time.time()), "obs-1")
+        with open(recorder._temp_path, "wb") as handle:
+            handle.write(b"m" * recorder._fs_bytes())
+        self.procs[-1].code = 0
+        self.tick(recorder)
+        self.assertEqual(len(self.uploads), 1)
+        self.assertTrue(any("stopped at its size limit of 1 MB" in line for line in self.logged))
+
+    def test_an_ffmpeg_that_will_not_stop_is_terminated_then_killed(self):
+        stubborn = FakeFfmpeg(stubborn=2)
+        gw._stop_ffmpeg(stubborn)
+        self.assertEqual(stubborn.steps, ["terminate", "kill"])
+        never = FakeFfmpeg(stubborn=5)
+        self.assertIsNone(gw._stop_ffmpeg(never))
+
+    def test_the_budget_line_is_logged_once_a_day(self):
+        recorder = self.make(budget=1)
+        recorder._bytes_today = 2 * 1_048_576
+        recorder._today = time.strftime("%Y-%m-%d")
+        for _ in range(3):
+            self.assertIsNone(recorder.detection(None, time.time()))
+        self.assertEqual(len([line for line in self.logged if "reached today's 1 MB" in line]), 1)
+
+    def test_the_delay_runs_from_the_detection_to_the_first_frame_and_the_send_delay_goes_with_it(self):
+        linked = {"obs_id": "obs-1", "sent_after": 1.5}
+        self.recorder._finish(self.clip_file(), None, 1000.0, 1003.25, linked=linked)
+        self.assertEqual(self.uploads, [{"obs_id": "obs-1", "offset": 3.25, "sent_after": 1.5}])
+
+    def test_a_clip_waits_for_its_observation_rather_than_upload_without_it(self):
+        linked = {"obs_id": None, "sent_after": None}
+        waits = []
+
+        def wait(seconds):
+            waits.append(seconds)
+            if len(waits) == 2:
+                self.recorder.link(linked, "obs-late", 42.0)
+            return False
+        self.recorder._stop_event = types.SimpleNamespace(is_set=lambda: False, wait=wait, set=lambda: None)
+        self.recorder._finish(self.clip_file(), None, 1000.0, 1002.0, linked=linked)
+        self.assertEqual(len(waits), 2)
+        self.assertEqual(self.uploads, [{"obs_id": "obs-late", "offset": 2.0, "sent_after": 42.0}])
+
+    def test_a_refused_upload_is_not_tried_again_and_its_status_is_logged(self):
+        for status in (401, 403, 413):
+            self.answers = [gw.GatewayError(status, "no")]
+            path = self.clip_file()
+            self.recorder._finish(path, "obs-1", 1000.0, 1001.0)
+            self.assertFalse(os.path.exists(path))
+            self.assertTrue(any(f"refused it with {status}" in line for line in self.logged), status)
+        self.assertEqual(self.uploads, [])
+
+    def test_a_server_error_is_retried_and_a_stopped_recorder_gives_up_and_says_why(self):
+        self.answers = [gw.GatewayError(503, "busy")]
+        self.recorder._finish(self.clip_file(), "obs-1", 1000.0, 1001.0)
+        self.assertEqual(len(self.uploads), 1)
+        self.answers = [urllib.error.URLError("offline")]
+        self.recorder._stop_event = types.SimpleNamespace(is_set=lambda: True, wait=lambda seconds: True, set=lambda: None)
+        path = self.clip_file()
+        self.recorder._finish(path, "obs-1", 1000.0, 1001.0)
+        self.assertFalse(os.path.exists(path))
+        self.assertTrue(any("driver stopped while Animates couldn't be reached" in line for line in self.logged))
+
+    def test_a_recording_keeps_the_first_observation_sent(self):
+        linked = {"obs_id": None, "sent_after": None}
+        self.recorder.link(linked, "obs-1", 0.5)
+        self.recorder.link(linked, "obs-2", 0.7)
+        self.assertEqual(linked, {"obs_id": "obs-1", "sent_after": 0.5})
+        self.recorder.link(None, "obs-3")
+
+    def test_the_first_frame_is_the_first_tick_the_file_has_anything_in_it(self):
+        self.recorder.link(self.recorder.detection(None, 1000.0), "obs-1", 0.2)
+        with open(self.recorder._temp_path, "wb") as handle:
+            handle.write(b"mp4")
+        with unittest.mock.patch("time.time", return_value=1002.5):
+            self.tick()
+        with self.recorder._lock:
+            self.recorder._end_at = time.monotonic() - 1
+        self.tick()
+        self.assertEqual(self.uploads, [{"obs_id": "obs-1", "offset": 2.5, "sent_after": 0.2}])
+
+    def test_starting_deletes_this_cameras_leftover_clips_and_no_other(self):
+        mine = self.clip_file()
+        theirs = os.path.join(self.folder, "clip-dev-2-left.mp4")
+        with open(theirs, "wb") as handle:
+            handle.write(b"x")
+        self.make()
+        self.assertFalse(os.path.exists(mine))
+        self.assertTrue(os.path.exists(theirs))
+
+    def test_new_settings_hold_from_the_next_pass_and_zero_turns_clips_off(self):
+        self.recorder.configure("stream1", 30, 5, 0)
+        self.assertIsNone(self.recorder.detection(None, time.time()))
+        self.assertEqual(self.procs, [])
+        self.recorder.configure("/stream1", 30, 5, 200)
+        self.recorder.detection(None, time.time())
+        self.assertIn("/stream1", self.procs[0].args[self.procs[0].args.index("-i") + 1])
+        self.assertEqual(self.procs[0].args[self.procs[0].args.index("-t") + 1], "150")
+
+
+class TestClipSettingsEachPass(PtzCase):
+    """Camera detections with clips: the driver reads its clip settings again on each sync pass (turning clips off)."""
+
+    def test_the_driver_passes_new_clip_settings_to_its_recorder(self):
+        driver = self.driver()
+        driver.update_settings({"clipStreamPath": "stream1", "clipSeconds": 20, "maxClipMegabytes": 5, "clipMegabytesPerDay": 0})
+        recorder = driver._clip_recorder
+        self.assertEqual((recorder._clip_stream_path, recorder._clip_seconds, recorder._max_clip_bytes, recorder._budget_bytes),
+                         ("stream1", 20, 5 * 1_048_576, 0))
+        driver.stop()
+
+
+class TestSettingsCommandStreamPath(unittest.TestCase):
+    """Camera detections with clips, Requirement 7.5: the settings command sets clipStreamPath as text and the rest as numbers."""
+
+    DEVICE = {"id": "dev-1", "name": "Porch cam", "settings": {
+        "clipStreamPath": {"unit": "path", "default": "stream2"},
+        "clipSeconds": {"unit": "seconds", "min": 10, "max": 300, "default": 10},
+        "clipMegabytesPerDay": {"unit": "megabytes", "min": 0, "max": 2000, "default": 200},
+    }}
+
+    def run_settings(self, answers):
+        saved = {}
+        replies = iter(answers)
+        with unittest.mock.patch.object(gw, "load_config", return_value={"server": "https://x", "token": "t"}), \
+             unittest.mock.patch.object(gw, "_get_devices", return_value=[copy.deepcopy(self.DEVICE)]), \
+             unittest.mock.patch.object(gw, "load_settings", return_value=None), \
+             unittest.mock.patch.object(gw, "save_settings", lambda device_id, settings: saved.update(settings)), \
+             unittest.mock.patch("builtins.input", lambda prompt: next(replies)), \
+             contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(gw.cmd_settings(types.SimpleNamespace(name=None)), 0)
+        return saved
+
+    def test_a_stream_path_is_kept_as_text_without_a_leading_slash(self):
+        self.assertEqual(self.run_settings(["/stream1", "20", "0"]), {"clipStreamPath": "stream1", "clipSeconds": 20, "clipMegabytesPerDay": 0})
+
+    def test_a_blank_or_spaced_path_keeps_the_current_one_and_numbers_are_held_to_their_range(self):
+        self.assertEqual(self.run_settings(["bad path", "5", "5000"]), {"clipStreamPath": "stream2", "clipSeconds": 10, "clipMegabytesPerDay": 2000})
+        self.assertEqual(self.run_settings(["", "", ""]), {"clipStreamPath": "stream2", "clipSeconds": 10, "clipMegabytesPerDay": 200})

@@ -11,7 +11,9 @@ const ENV = "f6f357b8-490c-437a-83ea-f0fb88a421de";
 const VIEWER = "b1e5c0de-7a11-4c3e-9f00-5e0a1d2c3b4a";
 
 const snapshot: WorkspaceSnapshot = {
-  environment: { id: ENV, slug: "second-workspace", name: "Second workspace", description: "A garage with a 3D printer.", experience: "dead_reckoning", timeZone: "Asia/Tokyo", theme: null, themePrompt: null, scenario: "", heartbeatMinutes: null, mode: "setup", hours: null },
+  environment: { id: ENV, slug: "second-workspace", name: "Second workspace", description: "A garage with a 3D printer.", experience: "dead_reckoning", timeZone: "Asia/Tokyo", theme: null, themePrompt: null, scenario: "", heartbeatMinutes: null, mode: "setup", hours: null,
+    // Choose when the Channel is public, Requirement 1.3: a World made before it starts private; this one is public from its creation.
+    createdAt: "2026-11-01T00:00:00.000Z", channelPublicFrom: "2026-11-01T00:00:00.000Z" },
   mates: [
     { id: "m1", name: "Moulder", identitySummary: "Suspicious explorer.", traits: ["imaginative"], bodyProviderId: "p-cam" },
     { id: "m2", name: "Scullery", identitySummary: "Forensic skeptic.", traits: ["skeptical"], bodyProviderId: null },
@@ -132,9 +134,9 @@ describe("projectWorld", () => {
     expect(channel).toEqual([
       // People in the Channel (task 2.4): each line also carries its sequence, and who sent it on a member's line.
       { id: "c1", sequence: 1, at: "2026-11-06T05:02:00.000Z", kind: "mate", speaker: "Scullery", mateId: "m2", senderUserId: null,
-        text: "Moulder, that is a deer.", addressedTo: ["Moulder"], wake: "director", showedPicture: false, pictureUrl: null },
+        text: "Moulder, that is a deer.", addressedTo: ["Moulder"], wake: "director", showedPicture: false, pictureUrl: null, clipUrl: null },
       { id: "c2", sequence: 2, at: "2026-11-06T05:03:00.000Z", kind: "card", speaker: "Bench sensor", mateId: null, senderUserId: null,
-        text: "Humidity 86%. 86 is above 80.", addressedTo: [], wake: "trigger", showedPicture: false, pictureUrl: null },
+        text: "Humidity 86%. 86 is above 80.", addressedTo: [], wake: "trigger", showedPicture: false, pictureUrl: null, clipUrl: null },
     ]);
   });
 

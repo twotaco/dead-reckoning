@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   ActionStatus, ConnectedNote, ConnectLine, DeviceForm, DirectorSettings, draftOfMate, EMPTY_MATE, MateForm, mateBody, modeLine, SkinDesigner, SpendWarning, TryPanel, WorldSettings,
-  spendWarningOf, warningForAddress, sshLine, suggestSlug, type MemberWorldView,
+  spendWarningOf, warningForAddress, sshLine, suggestSlug, type MemberWorldView, detailsBody, instantIn, wallClockIn,
 } from "./MakerPages.js";
 import { Composer, enterSends } from "./Composer.js";
 import { briefly, MateCards } from "./Platform.js";
@@ -61,6 +61,8 @@ const world: WorldView = {
       summary: "The sunroom light was left on.", lines: [{ mateName: "Moulder", text: "Someone wanted it seen." }],
     }],
     episodes: [{ id: "e1", dayNumber: 1, title: "The Wet Footprint", summary: "A print by the door.", status: "approved", localDate: "2026-11-06", seconds: 32 }],
+    // Replaced by Choose when the Channel is public, Requirement 3.7: the visitor's World is public from its creation.
+    channelPublic: true,
   },
   registry: [{
     id: "tapo",
@@ -740,5 +742,69 @@ describe("a device's page address (Device cards at a glance Requirement 5.5)", (
     expect(deviceOf("/worlds/cottage")).toBeNull();
     expect(routeFor("/worlds/cottage/devices/not-an-id")).toBe("/");
     expect(deviceOf("/worlds/cottage/devices/not-an-id")).toBeNull();
+  });
+});
+
+describe("Choose when the Channel is public: the web app", () => {
+  it("shows a visitor the Channel tab, read-only, only while the Channel is public", () => {
+    const shown = renderPage("channel");
+    expect(shown).toContain('<a href="#channel" aria-current="page">');
+    expect(shown).toContain("02:14. Movement, east rail.");
+    expect(shown).not.toContain('class="wt-composer');
+    const hidden = renderPage("channel", { ...world, smallWorld: { ...world.smallWorld, channelPublic: false, channel: [], timeline: [] } });
+    expect(hidden).not.toContain('href="#channel"');
+    expect(hidden).toContain('<a href="#crew" aria-current="page">');
+    // An older server that doesn't say is taken as private.
+    const older = { ...world.smallWorld, channel: [], timeline: [] } as Record<string, unknown>;
+    delete older.channelPublic;
+    expect(renderPage("channel", { ...world, smallWorld: older as WorldView["smallWorld"] })).not.toContain('href="#channel"');
+  });
+
+  const owner = (more: Partial<MemberWorldView["world"]> = {}): MemberWorldView => ({
+    ...world,
+    world: { id: "w1", role: "administrator", canEdit: true, canSpeak: true, themePrompt: null, scenario: "", heartbeatMinutes: null, mode: "setup", hours: null,
+      timeZone: "Asia/Tokyo", createdAt: "2026-11-20T00:00:30.000Z", ...more },
+  });
+
+  it("gives the owner the Public Channel switch, and while it is on the time to show lines from, in the World's time zone", () => {
+    const on = renderToStaticMarkup(<WorldSettings view={owner({ channelPublicFrom: "2026-11-21T09:30:45.000Z" })} change={async () => true} />);
+    expect(on).toMatch(/<input id="setup-channel-public" type="checkbox" role="switch" checked=""/u);
+    expect(on).toContain("Public Channel");
+    expect(on).toContain(">Show lines from</label>");
+    // 09:30 UTC is 18:30 in Tokyo.
+    expect(on).toMatch(/<input id="setup-public-from" type="datetime-local" required="" value="2026-11-21T18:30"/u);
+    expect(on).toContain("Visitors see the Channel from this time, and the episodes you approve from that day on. Members always see all of it.");
+    const off = renderToStaticMarkup(<WorldSettings view={owner({ channelPublicFrom: null })} change={async () => true} />);
+    expect(off).toMatch(/<input id="setup-channel-public" type="checkbox" role="switch"\/>/u);
+    expect(off).not.toContain("setup-public-from");
+  });
+
+  it("turns a wall-clock time in the World's time zone into an instant with its offset, whatever the machine's own zone", () => {
+    expect(wallClockIn("Asia/Tokyo", "2026-11-20T16:30:59.999Z")).toBe("2026-11-21T01:30");
+    expect(instantIn("Asia/Tokyo", "2026-11-21T01:30")).toBe("2026-11-21T01:30:00+09:00");
+    expect(instantIn("America/New_York", "2026-07-01T12:00")).toBe("2026-07-01T12:00:00-04:00");
+    expect(instantIn("America/New_York", "2026-12-01T12:00")).toBe("2026-12-01T12:00:00-05:00");
+    expect(instantIn("Asia/Kolkata", "2026-11-21T00:00")).toBe("2026-11-21T00:00:00+05:30");
+    expect(instantIn("UTC", "2026-11-21T00:00")).toBe("2026-11-21T00:00:00+00:00");
+    expect(instantIn("Asia/Tokyo", "")).toBeNull();
+    for (const zone of ["Asia/Tokyo", "America/New_York", "Europe/Lisbon"]) {
+      const at = instantIn(zone, "2026-11-21T18:30")!;
+      expect(wallClockIn(zone, at)).toBe("2026-11-21T18:30");
+    }
+  });
+
+  it("sends the setting only when it changed: null when the switch is off, or the chosen time with its offset", () => {
+    const saved = { name: "Attic", description: "", timeZone: "Asia/Tokyo", channelPublic: true, publicFrom: "2026-11-21T18:30" };
+    expect(detailsBody(saved, { ...saved, name: "Loft" }, "Asia/Tokyo")).toEqual({ name: "Loft", description: "", timeZone: "Asia/Tokyo" });
+    expect(detailsBody(saved, { ...saved, channelPublic: false }, "Asia/Tokyo"))
+      .toEqual({ name: "Attic", description: "", timeZone: "Asia/Tokyo", channelPublicFrom: null });
+    expect(detailsBody(saved, { ...saved, publicFrom: "2026-11-22T07:05" }, "Asia/Tokyo"))
+      .toEqual({ name: "Attic", description: "", timeZone: "Asia/Tokyo", channelPublicFrom: "2026-11-22T07:05:00+09:00" });
+    const off = { ...saved, channelPublic: false, publicFrom: "" };
+    // Turned on, it starts at the World's creation, rounded down to the minute so the first lines are kept.
+    const start = wallClockIn("Asia/Tokyo", "2026-11-20T00:00:30.000Z");
+    expect(start).toBe("2026-11-20T09:00");
+    expect(detailsBody(off, { ...off, channelPublic: true, publicFrom: start }, "Asia/Tokyo"))
+      .toMatchObject({ channelPublicFrom: "2026-11-20T09:00:00+09:00" });
   });
 });

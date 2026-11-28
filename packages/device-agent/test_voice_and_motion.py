@@ -1052,6 +1052,32 @@ class AgentWiringTest(unittest.TestCase):
         self.assertEqual(recall, dock)
 
 
+class HeldI2cAddress(unittest.TestCase):
+    """An address a kernel driver holds refuses I2C_SLAVE; the bus is closed again, so a scan leaks no files."""
+
+    def test_a_refused_address_closes_the_bus(self):
+        import errno
+        import fcntl
+        import os
+        import tempfile
+        with tempfile.NamedTemporaryFile() as bus:
+            opened = []
+            real_open = os.open
+
+            def track(path, flags):
+                fd = real_open(path, flags)
+                opened.append(fd)
+                return fd
+
+            with mock.patch.object(os, "open", side_effect=track), \
+                    mock.patch.object(fcntl, "ioctl", side_effect=OSError(errno.EBUSY, "Device or resource busy")):
+                with self.assertRaises(OSError):
+                    animates_agent.I2C(bus.name, 0x1A)
+            self.assertEqual(len(opened), 1)
+            with self.assertRaises(OSError):
+                os.fstat(opened[0])  # closed
+
+
 if __name__ == "__main__":
     unittest.main()
 

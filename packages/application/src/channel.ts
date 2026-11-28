@@ -15,7 +15,7 @@ import {
   type AccountLabel, type Consolidation, type ConsolidationBelief, type ConsolidationMemory,
   type ExchangeRecords, type Importance, type Origin, type PersonClaim, type SourceClaim,
 } from "./memory.js";
-import { shortConsolidation, shortEstablish, shortReflection } from "./short-ids.js";
+import { shortConsolidation, shortDecide, shortEstablish, shortReflection } from "./short-ids.js";
 import { LIMITS } from "./capability-brief.js";
 import { MAX_SPOKEN_CHARACTERS } from "./speech.js";
 
@@ -220,6 +220,18 @@ export type GivenFact = Readonly<{
   before: readonly Readonly<{ text: string; from: string; until: string }>[];
 }>;
 
+/** One World decision as a Mate is given it: agreed text, status, who agreed, and what it was before. */
+export type GivenDecision = Readonly<{
+  text: string;
+  status: "open" | "standing";
+  agreed_by: readonly string[];
+  importance: number;
+  since: string;
+  changes: number;
+  first: string;
+  before: readonly Readonly<{ text: string; status: "open" | "standing"; from: string; until: string }>[];
+}>;
+
 export type MateTurnInput = Readonly<{
   /** The World, and the time there now in its own clock. */
   world: Readonly<{ name: string; description: string; now?: string }>;
@@ -229,6 +241,8 @@ export type MateTurnInput = Readonly<{
   situation: string;
   /** What the cast has established about the World from evidence, shared by everyone: each State with its history. */
   facts: readonly GivenFact[];
+  /** What the cast has agreed and what questions they have left open. */
+  decisions: readonly GivenDecision[];
   mate: CrewMember & TurnInnerLife & Readonly<{
     traits: readonly string[];
     recurringConcerns: readonly string[];
@@ -297,6 +311,11 @@ export type MateTurnInput = Readonly<{
   unreported?: readonly OwnReading[];
   /** What this Mate's own device just sensed, if that is why it woke. */
   sensed?: Readonly<{ id: string; source: string; at: string; summary: string; reported?: string; image?: Uint8Array }>;
+  /**
+   * Camera detections with clips: short clips its own device recorded lately, newest first, each by its media id with
+   * the detection it belongs to (`of`). The Mate never sees one; it may show one in the Channel (`clip`).
+   */
+  clips?: readonly OwnClip[];
   /** Its own Thought about what it is answering, when it chose to speak. The line is written from it. */
   thought?: MateThought;
 }>;
@@ -358,12 +377,16 @@ export type Perception = Readonly<{
 /** A reading from a Mate's own Body, as that Mate is given it to say what it alone perceived. */
 export type OwnReading = Readonly<{ id: string; source: string; at: string; summary: string; reported?: string }>;
 
+/** A clip a Mate's own device recorded: its media id, the detection Observation it belongs to, when, and what was detected. */
+export type OwnClip = Readonly<{ id: string; of: string; at: string; summary: string }>;
+
 /** What one Mate is given to think about one Perception. */
 export type ThoughtInput = Readonly<{
   world: Readonly<{ name: string; description: string; now?: string }>;
   scenario: string;
   situation: string;
   facts: readonly GivenFact[];
+  decisions: readonly GivenDecision[];
   /** The Mate as a turn gives it: each memory carries the id a Thought may cite. */
   mate: MateTurnInput["mate"];
   crew: readonly CrewMember[];
@@ -379,6 +402,8 @@ export type ThoughtInput = Readonly<{
    * the member has not been told, oldest first. Nothing says whether the line asks for them; the Mate decides.
    */
   unreported?: readonly OwnReading[];
+  /** Camera detections with clips: its own device's recent clips, which its line may show (never their frames). */
+  clips?: readonly OwnClip[];
 }>;
 
 /** A Mate's short private reaction to one Perception, kept whether or not it speaks. */
@@ -460,6 +485,8 @@ export type MateTurn = Readonly<{
   showImage: boolean;
   /** With a shown picture: what it plainly shows to this Mate, kept for the others as its interpretation and never shown in the Channel. */
   picture: string | null;
+  /** Camera detections with clips: the media id of one of its own clips it shows the Channel with its line. Absent when none. */
+  clip?: string;
   /** Set when `say` is null: how the model ended and the start of what it returned, for the log. */
   silence?: Readonly<{ stopReason: string | null; answer: string }>;
   /** One of its own body's actions it asks to do; it runs once a person approves, or on its own in a live World. */
@@ -599,6 +626,33 @@ export type Established = Readonly<{
   retire: readonly Readonly<{ id: string; reason: string; sources: readonly SourceClaim[] }>[];
 }>;
 
+/** The input to a decide step: the exchange and the decisions the World already holds. */
+export type DecideInput = Readonly<{
+  worldDescription: string;
+  worldScenario: string;
+  /** The exchange just past, oldest first. */
+  lines: readonly ChannelLine[];
+  /** What the Exchange holds that a decision may cite: its lines (and who spoke) and the readings its lines cited. */
+  exchange: ExchangeRecords & Readonly<{ readings: readonly Readonly<{ id: string; at: string; summary: string }>[] }>;
+  decisions: readonly Readonly<{ id: string; statement: string; status: "open" | "standing"; agreedBy: readonly string[] }>[];
+}>;
+
+/** One decision the model adds: an agreement or an open question. `supersedes` is the empty string when none. */
+export type DecisionAdd = Readonly<{
+  statement: string;
+  status: "open" | "standing";
+  agreedBy: readonly string[];
+  supersedes: string;
+  importance: number;
+  sources: readonly SourceClaim[];
+}>;
+
+/** What an exchange decided: decisions to add (some may supersede held ones) and decisions to withdraw. */
+export type Decided = Readonly<{
+  add: readonly DecisionAdd[];
+  withdraw: readonly Readonly<{ id: string; reason: string }>[];
+}>;
+
 /** What a Mate decided to keep of an Exchange; keep is null when nothing new happened for it. */
 export type MemoryDecision = Readonly<{
   /** Why, in its own voice. Always present. */
@@ -640,6 +694,8 @@ export interface ChannelModel {
   reflect(input: ReflectionInput): Promise<Reflection>;
   /** What an exchange established about the World itself, from evidence. */
   establish(input: EstablishInput): Promise<Established>;
+  /** What an exchange decided: agreements, open questions, and withdrawn decisions. */
+  decide(input: DecideInput): Promise<Decided>;
   /** What a Mate's repeated Memories amount to: Beliefs, merges, and Beliefs later evidence contradicts. */
   consolidate(input: ConsolidationInput): Promise<Consolidation>;
   /** A Mate searches with its Body: what the model makes of one step's results, and what to do next. */
@@ -703,6 +759,10 @@ export function validateMateTurn(raw: unknown, input: MateTurnInput, rescued: Re
       : { action: asked, settings: proposedSettings(proposal.settings, askedAbility?.settings, rescued), ...(forItself ? { forItself: true } : {}) };
   if (value.showImage === true && say !== null && input.sensed?.image === undefined) rescued("showed a picture it had not sensed");
   const showImage = say !== null && value.showImage === true && input.sensed?.image !== undefined;
+  // A clip goes with a line, and only one of its own that it was offered.
+  const askedClip = typeof value.clip === "string" && value.clip.trim() !== "" ? value.clip.trim() : null;
+  const clip = askedClip !== null && say !== null && (input.clips ?? []).some((offered) => offered.id === askedClip) ? askedClip : null;
+  if (askedClip !== null && clip === null) rescued(say === null ? "showed a clip without saying anything" : "showed a clip it was not offered");
   const learned = learnedFacts(value.learned, learnable(input.mate), citableIds(input), input.mate.bodyKnowledge ?? [], rescued);
   const saveView = namesViews(input.mate) ? savedView(value.saveView, viewableIds(input), rescued) : rejectedView(value.saveView, rescued);
   // A Mate searches with its Body: starts a Search using a forItself-eligible action it owns.
@@ -729,6 +789,7 @@ export function validateMateTurn(raw: unknown, input: MateTurnInput, rescued: Re
     addressMateIds: say === null ? [] : addressMateIds,
     showImage,
     picture: showImage && typeof value.picture === "string" && value.picture.trim() ? value.picture.trim().slice(0, 400) : null,
+    ...(clip === null ? {} : { clip }),
     propose,
     ...(learned.length === 0 ? {} : { learned }),
     ...(saveView === null ? {} : { saveView }),
@@ -1144,6 +1205,44 @@ export function validateEstablished(raw: unknown, input: EstablishInput, rescued
   return { add: added.slice(0, FACTS_ADDED_MAX), retire };
 }
 
+export const DECISIONS_ADDED_MAX = 3;
+
+/** Keeps what an exchange decided small and about decisions the World holds. Sources are checked later. */
+export function validateDecided(raw: unknown, input: DecideInput, rescued: RescueNote = unheard): Decided {
+  const value = isRecord(raw) ? raw : {};
+  if (!isRecord(raw)) rescued("the decided was not an object");
+  const held = new Set(input.decisions.map((d) => d.id));
+  const added = (Array.isArray(value.add) ? value.add : []).flatMap((item) => {
+    const entry = isRecord(item) ? item : {};
+    const statement = typeof entry.statement === "string" ? entry.statement.trim() : "";
+    if (statement === "") return [];
+    if (statement.length > 400) rescued("decision clamped to 400 characters");
+    const supersedes = typeof entry.supersedes === "string" ? entry.supersedes.trim() : "";
+    if (supersedes !== "" && !held.has(supersedes)) { rescued("superseded a decision it does not hold"); return []; }
+    // A decision with no known status is dropped: kept as standing, it would tell every Mate of an agreement nobody reached.
+    if (entry.status !== "open" && entry.status !== "standing") { rescued("a decision whose status was not open or standing dropped"); return []; }
+    const status: "open" | "standing" = entry.status;
+    const named = (Array.isArray(entry.agreedBy) ? entry.agreedBy : []).filter((name): name is string => typeof name === "string" && name.trim() !== "").map((name) => name.trim().slice(0, 60)).slice(0, 20);
+    // An open question has no one agreeing to it yet.
+    if (status === "open" && named.length > 0) rescued("an open question's agreed_by cleared");
+    const agreedBy = status === "open" ? [] : named;
+    const importance = typeof entry.importance === "number" && Number.isInteger(entry.importance) && entry.importance >= 1 && entry.importance <= 5
+      ? entry.importance : 3;
+    if (entry.importance !== undefined && importance !== entry.importance) rescued("an importance outside 1 to 5 kept at 3");
+    return [{ statement: statement.slice(0, 400), status, agreedBy, supersedes, importance, sources: claims(entry.sources, rescued) } as const];
+  });
+  if (added.length > DECISIONS_ADDED_MAX) rescued(`${added.length - DECISIONS_ADDED_MAX} decisions over the limit of ${DECISIONS_ADDED_MAX} dropped`);
+  const withdraw = (Array.isArray(value.withdraw) ? value.withdraw : []).flatMap((item) => {
+    const entry = isRecord(item) ? item : {};
+    const id = typeof entry.id === "string" ? entry.id : "";
+    const reason = typeof entry.reason === "string" ? entry.reason.trim().slice(0, 300) : "";
+    if (!held.has(id)) { rescued("withdrew a decision it does not hold"); return []; }
+    if (reason === "") { rescued("withdrew a decision without a reason"); return []; }
+    return [{ id, reason }];
+  });
+  return { add: added.slice(0, DECISIONS_ADDED_MAX), withdraw };
+}
+
 /** Source claims in a model's output: known kinds with string ids; anything else is dropped. */
 function claims(raw: unknown, rescued: RescueNote): SourceClaim[] {
   return (Array.isArray(raw) ? raw : []).flatMap((item) => {
@@ -1422,6 +1521,19 @@ const SEARCH_SCHEMA_BASE = {
   },
 };
 
+const CLIP_DESCRIPTION = "The id of one of your clips (clips: short videos your own device recorded with a detection, which you cannot watch; you know only what the detection reported) to show the channel with your line, or an empty string for none. Show one only when it helps, such as when someone asks to see what happened.";
+
+/**
+ * Camera detections with clips: told only to a Mate whose own device recorded clips lately. It cannot watch them, and
+ * they are the only recordings it has; its line may show one (the turn's clip).
+ */
+export const MATE_SYSTEM_CLIPS = `Clips: clips lists short videos your own device recorded with recent detections, each by id with the detection it belongs to (of) and what that detection reported. They are the only recordings you have, and you cannot watch them: you know only what each detection reported. When you speak you may show one in the channel (clip), such as when someone asks to see what happened.`;
+
+/** A system prompt with the clips note added when this Mate was offered clips. */
+export function withClips(system: string, input: Readonly<{ clips?: readonly OwnClip[] }>): string {
+  return (input.clips ?? []).length > 0 ? `${system}\n${MATE_SYSTEM_CLIPS}` : system;
+}
+
 export function mateTurnSchema(input: MateTurnInput): object {
   const base = MATE_TURN_SCHEMA_BASE;
   const propose = base.properties.propose;
@@ -1438,12 +1550,16 @@ export function mateTurnSchema(input: MateTurnInput): object {
   const searchOffer = searchIds.length > 0
     ? { search: { ...SEARCH_SCHEMA_BASE, properties: { ...SEARCH_SCHEMA_BASE.properties, action: { ...SEARCH_SCHEMA_BASE.properties.action, enum: searchIds } } } }
     : {};
+  // Camera detections with clips: a clip is offered only when its own device recorded one lately.
+  const clipIds = (input.clips ?? []).map((clip) => clip.id);
+  const clipOffer = clipIds.length > 0 ? { clip: { type: "string", enum: ["", ...clipIds], description: CLIP_DESCRIPTION } } : {};
   return {
     ...base,
-    required: speaks ? [...base.required, "sayAloud"] : base.required,
+    required: [...base.required, ...(speaks ? ["sayAloud"] : []), ...(clipIds.length > 0 ? ["clip"] : [])],
     properties: {
       ...always,
       ...(speaks ? { sayAloud } : {}),
+      ...clipOffer,
       ...learned,
       ...viewOffer(input.mate, viewableIds(input)),
       ...searchOffer,
@@ -1722,6 +1838,74 @@ export function establishSchema(input: Pick<EstablishInput, "facts">): object {
   };
 }
 
+const DECIDE_ADD_ITEM = {
+  type: "object",
+  additionalProperties: false,
+  required: ["statement", "status", "agreedBy", "supersedes", "importance", "sources"],
+  properties: {
+    statement: { type: "string", description: "The decision, as one plain sentence of at most 400 characters, with no time or date in it." },
+    status: { type: "string", description: "open (a question raised but not settled) or standing (an agreement the cast reached)." },
+    agreedBy: { type: "array", items: { type: "string" }, description: "Who agreed, by name. Empty for an open question." },
+    supersedes: { type: "string", description: "The id of the held decision this one changes, or an empty string." },
+    importance: { type: "integer", enum: [1, 2, 3, 4, 5], description: "How much this decision matters to this World, from 1 (little) to 5 (a great deal)." },
+    sources: SOURCE_CLAIMS_SCHEMA,
+  },
+};
+
+const DECIDE_WITHDRAW_ITEM = {
+  type: "object",
+  additionalProperties: false,
+  required: ["id", "reason"],
+  properties: {
+    id: { type: "string", description: "The id of the held decision." },
+    reason: { type: "string", description: "What shows it, at most 300 characters." },
+  },
+};
+
+/** The response format of one wrap-up's decisions: it may supersede or withdraw only the decisions this request held. */
+export function decideSchema(input: Pick<DecideInput, "decisions">): object {
+  const ids = input.decisions.map((d) => d.id);
+  return {
+    type: "object",
+    additionalProperties: false,
+    required: ["add", "withdraw"],
+    properties: {
+      add: {
+        type: "array",
+        description: "Decisions this exchange reached or questions it raised, at most three; usually none.",
+        items: {
+          ...DECIDE_ADD_ITEM,
+          properties: {
+            ...DECIDE_ADD_ITEM.properties,
+            status: { ...DECIDE_ADD_ITEM.properties.status, enum: ["open", "standing"] },
+            supersedes: { ...DECIDE_ADD_ITEM.properties.supersedes, enum: ["", ...ids] },
+            importance: { ...DECIDE_ADD_ITEM.properties.importance, enum: [1, 2, 3, 4, 5] },
+          },
+        },
+      },
+      withdraw: {
+        type: "array",
+        description: "Held decisions this exchange showed were wrong or no longer relevant; usually none.",
+        ...(ids.length === 0 ? { maxItems: 0 } : {}),
+        items: {
+          ...DECIDE_WITHDRAW_ITEM,
+          properties: {
+            ...DECIDE_WITHDRAW_ITEM.properties,
+            id: { ...DECIDE_WITHDRAW_ITEM.properties.id, ...(ids.length === 0 ? {} : { enum: ids }) },
+          },
+        },
+      },
+    },
+  };
+}
+
+export const DECIDE_SYSTEM = `You keep a World's shared record of decisions: agreements the cast and its people have reached, and questions they have raised but not yet settled. Every character in the World is given these decisions.
+You are given an exchange from the channel (lines, each with its id, who spoke, and their kind, and readings, each with its id, time and summary), and the decisions already held (decisions, each with its id and status).
+A decision is an agreement the whole cast or its people reached together — a conclusion they voiced, a plan they made, or a question they raised but have not settled. A single character stating an opinion is not a decision; a decision needs clear agreement from more than one participant (Mates and/or members), or a question directly raised. Never put a time or a date in a decision's words; its sources carry when it was settled.
+Add a decision only when the exchange shows clear agreement or a clear open question. A standing decision is settled: it has a status of standing, and you give who agreed as agreed_by (names of Mates and/or members), and cite the lines or readings that show the agreement, by id. An open decision is a question raised but not yet answered: it has a status of open, agreed_by is empty, and you cite the lines where it was raised.
+When the exchange settles or changes a held decision, add the new decision and give the held decision's id as supersedes; otherwise supersedes is empty. Withdraw a held decision only when the exchange shows it was wrong or no longer relevant and nothing takes its place: name it by id and say what shows it.
+Give importance from 1 to 5 for this World: how much the decision matters to the home and the people it knows, on what the World is for, and how likely the cast is to need it later. A decision records what was agreed in the exchange, not that it is true; the World's facts and each Mate's own senses and Body reports take precedence. An open question is something the cast may return to when new evidence arrives, not something to keep raising. Most exchanges add and withdraw nothing; then return empty lists. Never invent agreements, visitors, or events.`;
+
 export const ESTABLISH_SYSTEM = `You keep a World's shared record of facts: how its home, its devices and the people it knows stand now, settled from evidence. Every character in the World is given these facts.
 You are given an exchange from the channel (lines, each with its id and who spoke, and readings, each with its id and time), and the facts already held (facts, each with its id).
 A fact is a state: something that stays true until something changes it, such as where a thing is, whether a device is on or off, who is away, or a routine a member said is so. A single event is not a fact: a motion, a visit, one reading at one time. The readings are already kept with their times. Never put a time or a date in a fact's words; its sources carry when it was settled.
@@ -1730,7 +1914,7 @@ When the exchange shows that the state of a held fact has changed, add the new s
 Never add a guess, a theory, a character's opinion, what only a character said, or something concluded by reasoning. Characters may still disagree about what a fact means; the fact is only what was sensed or told. Most exchanges add and retire nothing; then return empty lists. Never invent events, readings, or visitors.`;
 
 /** The honesty rules every Mate is given, for its Thought and for its line. The text is `prompts.md` of the story Mates choose when to speak, word for word. */
-const HONESTY = `What you know is exactly this: mate.latestReports, your own device's reports (summary, and in reported what the device itself sent, with its own labels, values, codes and times); what you sensed just now; the channel: situation (shared by everyone), facts (how things stand, as the cast established from evidence: each has text; importance, from 1 to 5; since, when it became so; changes, how many states came before it; first, when the first of those began; and before, the latest of them, newest first, each with from and until. Take them as settled, though you may disagree about what they mean) and recent (the latest lines); and your inner life (mate.beliefs, goals, feelings, memories). Each memory and belief has from, where it came from: seen (your own device sensed it), told (someone said it) or concluded (you worked it out). Only seen is something you saw. That is every record you have: no archive, recordings or earlier frames, and your past is only your memories. If you have no device, you know only what you were told.
+const HONESTY = `What you know is exactly this: mate.latestReports, your own device's reports (summary, and in reported what the device itself sent, with its own labels, values, codes and times); what you sensed just now; the channel: situation (shared by everyone), facts (how things stand, as the cast established from evidence: each has text; importance, from 1 to 5; since, when it became so; changes, how many states came before it; first, when the first of those began; and before, the latest of them, newest first, each with from and until. Take them as settled, though you may disagree about what they mean), decisions (what the cast has agreed and what questions they have left open — decisions record agreement, not truth; World facts and your own senses take precedence: each has text; status, open or standing; agreed_by, who said so; importance; since; changes; first; and before, the latest earlier decisions, newest first, each with text, status, from and until. Standing ones are what the cast agreed; new evidence may change them. Open ones are questions to revisit when evidence arrives, not to keep raising) and recent (the latest lines); and your inner life (mate.beliefs, goals, feelings, memories). Each memory and belief has from, where it came from: seen (your own device sensed it), told (someone said it) or concluded (you worked it out). Only seen is something you saw. That is every record you have: no archive, recordings or earlier frames, and your past is only your memories. If you have no device, you know only what you were told.
 A reading is not words to repeat: interpret it with everything else you know. A device's labels and codes are its own guesses; when there is a picture, decide from the picture. You may guess what things are, what they mean and what to do next, and act on it; when you say a guess, say it is one. State what others said as told by them. A line's picture note is that character's interpretation of its picture: not a record of what it holds, and not something you saw. A picture given with perception.shownBy, or with shown when you speak, is one that perception.shownBy (or shown.by) showed the channel: you did not sense it and no device took it for you. Say it was shown to you, and say what it shows as your reading of it, not as fact.
 Never state a reading, sense, time, event or picture content that nothing you were given contains, and never say that something did not happen unless your own device's senses cover it. A report from your own device says what it did or measured, not that you chose it: only the result of an action you asked for is yours, so a change your device reports with no request of yours behind it was made by someone or something else (a person, an app, a schedule). Your device reports when it reports: you cannot look or check again during this turn. Times are in the World's own clock (world.now is the time there now).`;
 
@@ -1926,7 +2110,7 @@ export function noteModelUsage(usage: ModelCallUsage): void {
 }
 
 /** A validator's change to one model call's output: which call, which model, and what it changed. */
-export type ValidatorRescue = Readonly<{ call: "think" | "mate_turn" | "director_next" | "heartbeat" | "summary" | "reflection" | "establish" | "consolidate" | "search_step"; modelId: string; what: string }>;
+export type ValidatorRescue = Readonly<{ call: "think" | "mate_turn" | "director_next" | "heartbeat" | "summary" | "reflection" | "establish" | "decide" | "consolidate" | "search_step"; modelId: string; what: string }>;
 
 const rescueScope = new AsyncLocalStorage<ValidatorRescue[]>();
 
@@ -1937,6 +2121,14 @@ export function collectValidatorRescues<T>(rescues: ValidatorRescue[], work: () 
 
 function noteRescue(call: ValidatorRescue["call"], modelId: string): RescueNote {
   return (what) => rescueScope.getStore()?.push({ call, modelId, what });
+}
+
+/**
+ * Records a rescue the worker made to a model call's output after the call returned, such as a decision dropped for
+ * having no valid source or a supersede the World refused, so an eval counts it with the validator's own.
+ */
+export function noteValidatorRescue(rescue: ValidatorRescue): void {
+  rescueScope.getStore()?.push(rescue);
 }
 
 export type BedrockChannelModelConfig = Readonly<{
@@ -1966,7 +2158,7 @@ export class BedrockChannelModel implements ChannelModel {
     if (image !== undefined) content.push({ image: { format: "jpeg", source: { bytes: image } } });
     content.push({ text: THINK_CLOSING });
     // Room for up to two Body_Facts as well, when they are offered.
-    const raw = await this.#call(this.#config.mateModelId, THINK_SYSTEM, content, "mate_thought", thinkSchema(input), thoughtMayLearn(input) ? 1_000 : 600);
+    const raw = await this.#call(this.#config.mateModelId, withClips(THINK_SYSTEM, input), content, "mate_thought", thinkSchema(input), thoughtMayLearn(input) ? 1_000 : 600);
     return validateThought(raw, input, noteRescue("think", this.#config.mateModelId));
   }
 
@@ -1985,7 +2177,7 @@ export class BedrockChannelModel implements ChannelModel {
     else if (shown?.image !== undefined) content.push({ image: { format: "jpeg", source: { bytes: shown.image } } });
     content.push({ text: TURN_CLOSING });
     let ended: { stopReason: string | null; text: string } = { stopReason: null, text: "" };
-    const raw = await this.#call(this.#config.mateModelId, mateSystem(input.mate), content, "mate_turn", mateTurnSchema(input), 1_000, (answer) => { ended = answer; });
+    const raw = await this.#call(this.#config.mateModelId, withClips(mateSystem(input.mate), input), content, "mate_turn", mateTurnSchema(input), 1_000, (answer) => { ended = answer; });
     const turn = validateMateTurn(raw, input, noteRescue("mate_turn", this.#config.mateModelId));
     return isSilent(turn) ? { ...turn, silence: { stopReason: ended.stopReason, answer: loggableAnswer(ended.text) } } : turn;
   }
@@ -2023,6 +2215,14 @@ export class BedrockChannelModel implements ChannelModel {
       [{ text: JSON.stringify({ task: "establish_facts", ...(shown as object) }) }], "world_facts",
       establishSchema({ facts: (shown as EstablishInput).facts }), 1_000);
     return validateEstablished(real(raw), input, noteRescue("establish", this.#config.directorModelId));
+  }
+
+  async decide(input: DecideInput): Promise<Decided> {
+    const { shown, real } = shortDecide(input);
+    const raw = await this.#call(this.#config.directorModelId, DECIDE_SYSTEM,
+      [{ text: JSON.stringify({ task: "decide_decisions", ...(shown as object) }) }], "world_decisions",
+      decideSchema({ decisions: (shown as DecideInput).decisions }), 1_000);
+    return validateDecided(real(raw), input, noteRescue("decide", this.#config.directorModelId));
   }
 
   async consolidate(input: ConsolidationInput): Promise<Consolidation> {

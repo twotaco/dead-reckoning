@@ -79,6 +79,7 @@ export {
   type TimelineRecord,
   type WorkspaceSnapshot,
   type WorldRepository,
+  type ChannelSetting,
 } from "./world-repository.js";
 
 export {
@@ -95,6 +96,8 @@ export {
   validateNewDevice,
   validateNewMate,
   validateCharacter,
+  validChannelPublicFrom,
+  NOT_A_TIME,
   type CharacterInput,
   readSpendAlarm,
   readTalkativeness,
@@ -188,8 +191,14 @@ export {
   type NewWorldFact,
   FACT_HISTORY_GIVEN,
   WORLD_FACTS_MAX,
+  type WorldDecision,
+  type WorldDecisionBefore,
+  type NewWorldDecision,
+  DECISION_HISTORY_GIVEN,
+  WORLD_DECISIONS_MAX,
   type ChannelMessageRecord,
   type ChannelObservation,
+  type DeviceClip,
   type ChannelPage,
   type ChannelRepository,
   type ChannelSenderKind,

@@ -280,7 +280,13 @@ class I2C:
     def __init__(self, bus: str, address: int):
         import fcntl
         self.fd = os.open(bus, os.O_RDWR)
-        fcntl.ioctl(self.fd, I2C_SLAVE, address)
+        try:
+            fcntl.ioctl(self.fd, I2C_SLAVE, address)
+        except OSError:
+            # An address a kernel driver holds (a HAT's audio codec, say) refuses I2C_SLAVE. Close the bus here, or
+            # every scan of the bus leaks one file per held address until the agent can open no more.
+            os.close(self.fd)
+            raise
 
     def read(self, register: int, count: int) -> bytes:
         os.write(self.fd, bytes([register]))

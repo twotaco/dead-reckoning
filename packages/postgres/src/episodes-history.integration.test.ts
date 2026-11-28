@@ -9,7 +9,7 @@ import { establishContext, PgTenantTransactionRunner, type VerifiedPrincipalCont
 const databaseUrl = process.env.POSTGRES_TEST_DATABASE_URL;
 const describeDatabase = databaseUrl ? describe : describe.skip;
 
-const MIGRATION = new URL("../migrations/1762100000092_episodes_tell_the_world_s_story.sql", import.meta.url);
+const MIGRATION = new URL("../migrations/1762100000096_episodes_tell_the_world_s_story.sql", import.meta.url);
 
 // The seed Organization, its owner and its character agent; the Worlds and Mates here are this file's own.
 const seed = Object.freeze({
@@ -109,8 +109,10 @@ describeDatabase("PostgreSQL: the episode job reads Thoughts, and the summary ke
     expect(foreign.rows).toEqual([]);
   });
 
-  it("gives no other principal or operation any Thought", async () => {
-    for (const context of [agent("tenant_read"), agent("episode_review"), owner("episode_write"), owner("channel_speak"), owner("tenant_read")]) {
+  it("gives no other principal or operation any Thought through this story's policy", async () => {
+    // A member reads Thoughts under tenant_read or tenant_admin by Character continuity views' own policy (migration 090),
+    // not by this story's; under any other operation, and as the agent under any other, nothing.
+    for (const context of [agent("tenant_read"), agent("episode_review"), owner("episode_write"), owner("channel_speak"), owner("social_account_manage")]) {
       const read = await as(context, thoughtsSql, [ids.world, ids.otherWorld]);
       expect(read.rows, `${context.principalType} ${context.operation}`).toEqual([]);
     }
@@ -128,7 +130,7 @@ describeDatabase("PostgreSQL: the episode job reads Thoughts, and the summary ke
     expect(byName.get("mate_thought_insert_background_agent")).toMatchObject({ cmd: "a", check: backgroundAgent.replace("{op}", "character_write") });
     expect([...byName.keys()]).toEqual([
       "mate_thought_insert_background_agent", "mate_thought_select_agent_client", "mate_thought_select_background_agent",
-      "mate_thought_select_episode", "mate_thought_update_background_agent",
+      "mate_thought_select_episode", "mate_thought_select_member", "mate_thought_update_background_agent",
     ]);
     // The runtime role's privileges on Thoughts are unchanged: SELECT, INSERT, and UPDATE of the spoke columns only.
     const grants = await pool.query<{ privilege_type: string }>(`
