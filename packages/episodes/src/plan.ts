@@ -195,8 +195,10 @@ function parseAnswer(response: unknown): unknown {
   const content = (response as { output?: { message?: { content?: Array<{ text?: string }> } } }).output?.message?.content ?? [];
   const text = content.find((block) => typeof block.text === "string" && block.text.trim())?.text;
   if (!text) throw new EpisodePlanError("The model returned no answer.");
+  // Some models wrap the JSON in a Markdown code fence even when asked for JSON alone.
+  const fenced = /^\s*```(?:json)?\s*\n([\s\S]*?)\n?```\s*$/u.exec(text);
   try {
-    return JSON.parse(text);
+    return JSON.parse(fenced?.[1] ?? text);
   } catch {
     throw new EpisodePlanError("The model's answer is not valid JSON.");
   }

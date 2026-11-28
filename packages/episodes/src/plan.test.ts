@@ -55,6 +55,12 @@ describe("writeEpisodePlan (Requirements 3.1, 7.2)", () => {
     expect(model.asked[1]!.text).toContain("not valid JSON");
   });
 
+  it("reads an answer wrapped in a Markdown code fence", async () => {
+    const model = stub(`\`\`\`json\n${JSON.stringify(story)}\n\`\`\``, `\`\`\`\n${JSON.stringify(script)}\n\`\`\`\n`);
+    expect(await writeEpisodePlan(material, config(model.client))).toEqual({ story, ...script });
+    expect(model.asked).toHaveLength(2);
+  });
+
   it("retries a story call the model failed", async () => {
     const model = stub(new Error("throttled"), story, script);
     expect((await writeEpisodePlan(material, config(model.client))).title).toBe(script.title);
