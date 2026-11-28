@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { generateEpisodePlan } from "./plan.js";
+import { generateEpisodePlan } from "./legacy-plan.js";
 import { wrap } from "./render.js";
 import type { EpisodeMaterial, EpisodePlan, Shot } from "./legacy-types.js";
-import { validateEpisodePlan } from "./validate.js";
+import { validateEpisodePlan } from "./legacy-validate.js";
 
 const material: EpisodeMaterial = {
   series: "Dead Reckoning",

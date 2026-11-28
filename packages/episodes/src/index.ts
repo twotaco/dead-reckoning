@@ -1,10 +1,10 @@
 export * from "./types.js";
 export * from "./validate.js";
-export * from "./plan.js";
 export * from "./voice.js";
 export * from "./render.js";
 export * from "./produce.js";
 export * from "./assemble.js";
+export { generateEpisodePlan as generateLegacyEpisodePlan } from "./legacy-plan.js";
 export { assembleLegacyDay, type LegacyAssembledDay, type LegacyDayInput, type LegacyMediaFetcher } from "./legacy-assemble.js";
 export * from "./daily-job.js";
 export * from "./social/platforms.js";

@@ -1,7 +1,7 @@
 import { BedrockRuntimeClient, ConverseCommand } from "@aws-sdk/client-bedrock-runtime";
 
 import { BEATS, SPEAKERS, type EpisodeMaterial, type EpisodePlan } from "./legacy-types.js";
-import { validateEpisodePlan } from "./validate.js";
+import { validateEpisodePlan } from "./legacy-validate.js";
 
 /** Bedrock-safe schema: no minLength, oneOf, const, format, or uniqueItems. */
 const PLAN_SCHEMA = JSON.stringify({

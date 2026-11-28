@@ -24,7 +24,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { assembleDay, assembleLegacyDay, generateEpisodePlan } from "@dead-reckoning/episodes";
+import { assembleDay, assembleLegacyDay, generateLegacyEpisodePlan } from "@dead-reckoning/episodes";
 import type { DayRecords } from "@dead-reckoning/postgres";
 
 import { BROKEN_DAY, dayRecords, describeMaterial, OVERLAY, OVERLAY_NOTE, withOverlay } from "./episode-days.js";
@@ -104,7 +104,7 @@ if (flags.has("--record")) {
     }
     for (let run = 1; run <= runs; run += 1) {
       const started = Date.now();
-      const result = await generateEpisodePlan(assembled.material, { region: REGION, modelId: writer })
+      const result = await generateLegacyEpisodePlan(assembled.material, { region: REGION, modelId: writer })
         .then((plan) => ({ ok: true as const, plan }))
         .catch((error: unknown) => ({
           ok: false as const, error: error instanceof Error ? error.message : String(error),

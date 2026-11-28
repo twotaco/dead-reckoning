@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { generateEpisodePlan, type PlanModelConfig } from "./plan.js";
+import { generateEpisodePlan, type PlanModelConfig } from "./legacy-plan.js";
 import { renderEpisode, type RenderedEpisode } from "./render.js";
 import type { EpisodeMaterial, EpisodePlan } from "./legacy-types.js";
 import { synthesizeLine, type VoiceClient } from "./voice.js";
