@@ -18,6 +18,8 @@ export type EpisodeView = Readonly<{
   statusReason: string | null;
   hasVideo: boolean;
   updatedAt: string;
+  /** For reviewers: why the episode tells what it tells, and what it leaves open; null for an episode made before them. */
+  story: EpisodeRecord["story"];
   /** The posts made for this episode, for members only; absent when there are none, and never in the public view. */
   posts?: readonly PostView[];
 }>;
@@ -35,6 +37,7 @@ export function projectEpisode(record: EpisodeRecord): EpisodeView {
     statusReason: record.statusReason,
     hasVideo: record.videoKey !== null,
     updatedAt: record.updatedAt,
+    story: record.story,
   };
 }
 

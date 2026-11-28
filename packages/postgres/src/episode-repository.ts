@@ -195,6 +195,8 @@ export type EpisodeRecord = Readonly<{
   seconds: number | null;
   statusReason: string | null;
   updatedAt: string;
+  /** The Day_Story's throughline and the Open_Questions, from its plan; null for a plan made before them (Requirement 3.8). */
+  story: Readonly<{ throughline: string; noThroughline: boolean; openQuestions: readonly string[] }> | null;
 }>;
 
 export type FinishedEpisode = Readonly<{
@@ -249,7 +251,7 @@ const OBSERVATION_SHOWN_SQL = `NOT EXISTS (SELECT 1 FROM app.provider_capability
         AND ${NOT_HEARD_SQL}`;
 
 const EPISODE_COLUMNS = `id, local_date::text AS local_date, day_number, status, title, summary, post_text,
-  video_key, seconds, status_reason, updated_at`;
+  video_key, seconds, status_reason, updated_at, plan->'story' AS story, plan->'openQuestions' AS open_questions`;
 
 export class PgEpisodeRepository implements EpisodeRepository {
   constructor(
@@ -773,6 +775,14 @@ function toEpisode(row: Row): EpisodeRecord {
     seconds: row.seconds === null ? null : Number(row.seconds),
     statusReason: row.status_reason === null ? null : String(row.status_reason),
     updatedAt: iso(row.updated_at),
+    story: !isRecord(row.story) ? null : {
+      throughline: typeof row.story.throughline === "string" ? row.story.throughline : "",
+      noThroughline: row.story.noThroughline === true,
+      openQuestions: (Array.isArray(row.open_questions) ? row.open_questions : []).flatMap((question: unknown) => {
+        const text = typeof question === "string" ? question : isRecord(question) && typeof question.text === "string" ? question.text : "";
+        return text.trim() === "" ? [] : [text];
+      }),
+    },
   };
 }
 

@@ -79,9 +79,9 @@ Rules that hold for every group:
   - [x] 6.4 Move `plan.ts` and `validate.ts` off the old types that groups 1 to 4 kept in `legacy-types.ts`, once task 5.2's `--before` run has been run with the old planner. `legacy-types.ts` itself is deleted in 7.6, because `render.ts`, `produce.ts`, `voice.ts` and `daily-job.ts` still use it until then.
 
 - [ ] 7. Voice, render, store and review
-  - [ ] 7.1 `voice.ts`: drop `VOICES` and choose the voice with `speechVoiceFor(profile.speechVoice, speechVoicesFor("generative"))`. `@dead-reckoning/application` is already a dependency of `packages/episodes` (group 4), and `assembleDay` already sets each Crew member's `voice` this way.
+  - [x] 7.1 `voice.ts`: drop `VOICES` and choose the voice with `speechVoiceFor(profile.speechVoice, speechVoicesFor("generative"))`. `@dead-reckoning/application` is already a dependency of `packages/episodes` (group 4), and `assembleDay` already sets each Crew member's `voice` this way.
     - _Requirements: 2.2, 5.1–5.4_
-  - [ ] 7.2 `produce.ts` and `render.ts`:
+  - [x] 7.2 `produce.ts` and `render.ts`:
     - the speaker's name comes from the Crew;
     - a Thought gets its own label and caption style;
     - member text is shown with no voice, for the time the design gives;
@@ -89,13 +89,13 @@ Rules that hold for every group:
     - "previously" uses the earlier episode's cover;
     - delete `EXPERIENCE_SERIES` from `daily-job.ts`.
     - _Requirements: 2.2, 4.3, 4.4, 5.3, 6.4_
-  - [ ] 7.3 `daily-job.ts`: store the plan with stored ids, the Day_Story, `openQuestions`, `leftOut` and the model id. An `EpisodePlanError` from the writer ends the episode `failed`, with its problems as the reason (Requirement 7.2). Add `--plan-only --out DIR` to `cli/daily.ts`, which writes `plan.json` and `day.json` locally and stores and renders nothing.
+  - [x] 7.3 `daily-job.ts`: store the plan with stored ids, the Day_Story, `openQuestions`, `leftOut` and the model id. An `EpisodePlanError` from the writer ends the episode `failed`, with its problems as the reason (Requirement 7.2). Add `--plan-only --out DIR` to `cli/daily.ts`, which writes `plan.json` and `day.json` locally and stores and renders nothing.
     - _Requirements: 3.8, 6.3, 6.5, 8.6_
-  - [ ] 7.4 `apps/mission-control/src/Episodes.tsx`: show reviewers the throughline (or "No story today") and the Open_Questions under the summary.
+  - [x] 7.4 `apps/mission-control/src/Episodes.tsx`: show reviewers the throughline (or "No story today") and the Open_Questions under the summary.
     - _Requirements: 3.8_
-  - [ ] 7.5 Rewrite the tests that pin two speakers with fixture Crews. Add the no-names test, the voice tests, and a render test with a Thought and a member line.
+  - [x] 7.5 Rewrite the tests that pin two speakers with fixture Crews. Add the no-names test, the voice tests, and a render test with a Thought and a member line.
     - _Requirements: 2.2, 5.2, 7.3_
-  - [ ] 7.6 Delete the old path that groups 1 to 4 kept:
+  - [x] 7.6 Delete the old path that groups 1 to 4 kept:
     - `packages/episodes/src/legacy-types.ts`: the old `EpisodeMaterial`, `MaterialItem`, `MaterialKind`, `PreviousEpisode`, `SPEAKERS`, `Speaker`, `BEATS`, `Beat`, `Shot` and `EpisodePlan`;
     - `packages/episodes/src/legacy-plan.ts` (the old `generateEpisodePlan`, exported as `generateLegacyEpisodePlan`) and `legacy-validate.ts` (the old checks and `visualItems`), which `produce.ts`, `render.ts` and the Episode_Eval's `--before` still use until then;
     - `packages/episodes/src/legacy-assemble.ts` (`assembleLegacyDay`, `LegacyDayInput`, `LegacyAssembledDay`, `LegacyMediaFetcher`) and its export from `packages/episodes/src/index.ts`;

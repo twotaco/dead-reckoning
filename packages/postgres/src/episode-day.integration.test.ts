@@ -218,6 +218,7 @@ describeDatabase("PostgreSQL: loading a World's day for its episode", () => {
     [ids.episodeOld, ids.episodeRecent, org, ids.world, JSON.stringify({
       shots: [{ part: "title", captureId: null }, { part: "hook", captureId: ids.seen }, { part: "moment", captureId: ids.cover }],
       openQuestions: [{ text: "Will the deer come back?", cites: ["t1"] }, "Who opened the gate?"],
+      story: { throughline: "The deer came back.", noThroughline: false, moments: [], centre: [], changed: [], open: [], tone: "story" },
     })]);
   });
 
@@ -314,6 +315,26 @@ describeDatabase("PostgreSQL: loading a World's day for its episode", () => {
         cover: { id: ids.cover, kind: "still", mimeType: "image/jpeg", objectKey: "day-test/cover.jpg", capturedAt: "2026-11-19T00:00:00.000Z" },
       },
     ]);
+  });
+
+  it("lists an episode with its throughline and Open_Questions for reviewers, and none for a plan made before them", async () => {
+    const owner: VerifiedPrincipalContext = {
+      principalId: seed.owner, principalType: "interactive_user", organizationId: seed.organization,
+      environmentIds: [ids.world], operation: "tenant_read", organizationRole: "administrator",
+    };
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await establishContext(client, owner);
+      const listed = await new PgEpisodeRepository(client as unknown as RepositoryTransactionClient, owner).list(ids.world);
+      expect(listed.map((episode) => [episode.dayNumber, episode.story])).toEqual([
+        [2, { throughline: "The deer came back.", noThroughline: false, openQuestions: ["Will the deer come back?", "Who opened the gate?"] }],
+        [1, null],
+      ]);
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
   });
 
   it("reads no Thoughts for a principal other than the character agent, and nothing of another World", async () => {
