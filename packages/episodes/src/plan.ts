@@ -21,9 +21,9 @@ Grounding. Everything you know is the material: its moments (each with the captu
 
 Every item has a short key (m1 a Mate, y1 a member, k1 a moment, c1 a capture, t1 a thought, l1 a line, a1 an action, f1 a fact, b1 a belief, e1 a memory). Name things only by the keys you were given.`;
 
-const STORY_TASK = `Settle the Day_Story before any shot is written: one throughline, the one to three moments that carry it (why each matters, citing the records it rests on), the Mates at its centre, what changed by the end of the day, and what is still open, each citing the records it rests on. The throughline may be what a Mate wanted or asked for; where Mates disagreed, or where a thought kept unsaid differed from what was said; what a Mate misread, and whether anyone corrected it; an action and what came of it; a fact, memory or belief that changed; or a thread from an earlier episode that the day moved on. Prefer moments where something moved (a visitor, a change, an action, a disagreement, a belief that changed) over moments that only repeat a reading. When the material holds no throughline, set noThroughline, leave the throughline empty, and say so: the episode will be a short one. tone is your own reading of how world.description and world.scenario ask the day to be told.`;
+export const STORY_TASK = `Settle the Day_Story before any shot is written: one throughline, the one to three moments that carry it (why each matters, citing the records it rests on), the Mates at its centre, what changed by the end of the day, and what is still open, each citing the records it rests on. The throughline may be what a Mate wanted or asked for; where Mates disagreed, or where a thought kept unsaid differed from what was said; what a Mate misread, and whether anyone corrected it; an action and what came of it; a fact, memory or belief that changed; or a thread from an earlier episode that the day moved on. Prefer moments where something moved (a visitor, a change, an action, a disagreement, a belief that changed) over moments that only repeat a reading. When the material holds no throughline, set noThroughline, leave the throughline empty, and say so: the episode will be a short one. tone is your own reading of how world.description and world.scenario ask the day to be told.`;
 
-const SCRIPT_TASK = `Write the episode's shots from the Day_Story, in this order, skipping any part the material has nothing real for:
+export const SCRIPT_TASK = `Write the episode's shots from the Day_Story, in this order, skipping any part the material has nothing real for:
 1 hook: the day's most striking capture, with one line.
 2 title: the title card; captureKey empty, kind none. The World's name and the day number are put on it for you.
 3 previously (optional): an earlier episode's cover, with a line that recalls it.
@@ -34,7 +34,7 @@ const SCRIPT_TASK = `Write the episode's shots from the Day_Story, in this order
 8 end_card: captureKey empty, kind none.
 
 Every shot except the title and end cards shows one capture by its key, from the moments given in full (or an earlier episode's cover for "previously"). The other moments are for context only. When a line is about a picture, show the picture its source was about.
-Lines. Every spoken line belongs to a Mate of the crew (speaker, its key) and cites in sources one or more of that same Mate's own lines, thoughts, memories kept today or beliefs changed today. A line may shorten, join or reword its sources for speech, in the Mate's own voice: four to fourteen words, at most two sentences. It adds no event, reading, claim or feeling that its sources do not hold, and carries no labels such as "opinion" or "fiction". kind is said for a line the Mate said, and thought for one that cites a thought it never said aloud: a thought is shown as a thought. A member's words may appear only as member_text: the member's key as speaker, exactly one source, that member's own line, never voiced. A shot with nobody speaking has kind none, an empty speaker, an empty line and no sources.
+Lines. Every spoken line belongs to a Mate of the crew (speaker, its key) and cites in sources one or more of that same Mate's own lines, thoughts, memories kept today or beliefs changed today. A line may shorten, join or reword its sources for speech, in the Mate's own voice: four to fourteen words, at most two sentences. It adds no event, reading, claim or feeling that its sources do not hold: every number in it comes from its sources, and it keeps their own words for things. It carries no labels such as "opinion" or "fiction". A thought is always shown as a thought, never as said: a line that cites a thought, said aloud or not, has kind thought; a said line cites the Mate's line, never the thought behind it. A member's words may appear only as member_text: the member's key as speaker, exactly one source, that member's own line, in their own words as they wrote them (you may leave out the start or the end), never voiced. A shot with a line shows a capture of the same moment as its sources when that moment has one. A shot with nobody speaking has kind none, an empty speaker, an empty line and no sources.
 seconds: about 2.6 words a second of speech plus a short pause; the whole episode lasts 20 to 60 seconds.
 Also write the title (2 to 6 words), a one-paragraph summary remembered for later episodes, the open questions the day left (each citing what in the material left it open), a one-line post caption and a few hashtags.`;
 
@@ -43,7 +43,12 @@ export type WriterConfig = Readonly<{
   /** The Episode_Writer's model, from the episode task's EPISODE_MODEL_ID. */
   modelId: string;
   client?: { send(command: ConverseCommand, options?: { abortSignal?: AbortSignal }): Promise<unknown> };
+  /** How long to wait before asking again after the model service throttled; tests set it to 0. */
+  throttleBackoffMs?: number;
 }>;
+
+/** The longest one model call may take. Four calls (two, each asked once more) fit well inside the episode task, which has no time limit. */
+export const WRITER_CALL_TIMEOUT_MS = 170_000;
 
 export class EpisodePlanError extends Error {
   constructor(message: string, readonly problems: readonly string[] = []) {
@@ -139,12 +144,13 @@ export async function writeEpisodePlan(material: DayMaterial, config: WriterConf
   const client = config.client ?? new BedrockRuntimeClient({ region: config.region });
   // Shown without stored ids or file paths; typed as the material for the fields that are left.
   const shown = shownMaterial(material) as DayMaterial;
-  const story = await ask(client, config.modelId, "day_story", storySchema(material), {
+  const backoff = config.throttleBackoffMs ?? 5_000;
+  const story = await ask(client, config.modelId, backoff, "day_story", storySchema(material), {
     task: STORY_TASK, ...shown,
   }, readStory, (value) => validateDayStory(value, material));
 
   const chosen = new Set(story.moments.map((moment) => moment.momentKey));
-  const script = await ask(client, config.modelId, "episode_script", scriptSchema(material, story), {
+  const script = await ask(client, config.modelId, backoff, "episode_script", scriptSchema(material, story), {
     task: SCRIPT_TASK,
     world: shown.world,
     crew: shown.crew.map(({ key, name, profile, body }) => ({ key, name, profile, body })),
@@ -165,12 +171,15 @@ export async function writeEpisodePlan(material: DayMaterial, config: WriterConf
 type Client = NonNullable<WriterConfig["client"]>;
 
 async function ask<T>(
-  client: Client, modelId: string, name: string, schema: Record<string, unknown>, request: Record<string, unknown>,
+  client: Client, modelId: string, backoff: number, name: string, schema: Record<string, unknown>, request: Record<string, unknown>,
   read: (raw: unknown) => T, check: (value: T) => string[],
 ): Promise<T> {
   let feedback: readonly string[] = [];
+  let previous: string | null = null;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
-    const fix = feedback.length > 0 ? `\n\nYour previous answer had these problems; fix all of them:\n- ${feedback.join("\n- ")}` : "";
+    // Asked again, the model sees its earlier answer and every problem found in it.
+    const fix = feedback.length === 0 ? "" : `${previous === null ? "" : `\n\nYour previous answer was:\n${previous}`}`
+      + `\n\nYour previous answer had these problems; fix all of them:\n- ${feedback.join("\n- ")}`;
     try {
       const response = await client.send(new ConverseCommand({
         modelId,
@@ -178,22 +187,33 @@ async function ask<T>(
         messages: [{ role: "user", content: [{ text: JSON.stringify(request) + fix }] }],
         inferenceConfig: { maxTokens: 8_000 },
         outputConfig: { textFormat: { type: "json_schema", structure: { jsonSchema: { name, description: `The ${name}`, schema: JSON.stringify(schema) } } } },
-      }), { abortSignal: AbortSignal.timeout(170_000) });
+      }), { abortSignal: AbortSignal.timeout(WRITER_CALL_TIMEOUT_MS) });
+      previous = answerText(response);
       const value = read(parseAnswer(response));
       const problems = check(value);
       if (problems.length === 0) return value;
       feedback = problems;
     } catch (error) {
-      // A model error or an answer that cannot be read is asked once more, as a rejected one is.
+      // A model error or an answer that cannot be read is asked once more, as a rejected one is; after a throttle, a little later.
       feedback = [error instanceof Error ? error.message : String(error)];
+      if (attempt === 1 && isThrottle(error) && backoff > 0) await new Promise((resolve) => setTimeout(resolve, backoff));
     }
   }
   throw new EpisodePlanError(`The ${name.replace("_", " ")} failed twice: ${feedback.join(" ")}`, feedback);
 }
 
-function parseAnswer(response: unknown): unknown {
+function isThrottle(error: unknown): boolean {
+  const name = (error as { name?: unknown }).name;
+  return name === "ThrottlingException" || /throttl|too many requests|rate exceeded/iu.test(error instanceof Error ? error.message : String(error));
+}
+
+function answerText(response: unknown): string | null {
   const content = (response as { output?: { message?: { content?: Array<{ text?: string }> } } }).output?.message?.content ?? [];
-  const text = content.find((block) => typeof block.text === "string" && block.text.trim())?.text;
+  return content.find((block) => typeof block.text === "string" && block.text.trim())?.text ?? null;
+}
+
+function parseAnswer(response: unknown): unknown {
+  const text = answerText(response);
   if (!text) throw new EpisodePlanError("The model returned no answer.");
   // Some models wrap the JSON in a Markdown code fence even when asked for JSON alone.
   const fenced = /^\s*```(?:json)?\s*\n([\s\S]*?)\n?```\s*$/u.exec(text);

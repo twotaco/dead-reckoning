@@ -15,12 +15,13 @@ const CARD_PARTS = new Set(["title", "end_card"]);
 export type KeyedItem =
   | Readonly<{ kind: "moment" }>
   | Readonly<{ kind: "capture"; capture: Capture; cover: boolean }>
-  | Readonly<{ kind: "line"; by: "mate" | "member" | "director" | "card"; speaker?: string; captureKeys: readonly string[] }>
-  | Readonly<{ kind: "thought"; mateKey: string; spoke: boolean; momentCaptureKeys: readonly string[] }>
+  | Readonly<{ kind: "line"; by: "mate" | "member" | "director" | "card"; speaker?: string; text: string; captureKeys: readonly string[];
+      momentCaptures: readonly string[] }>
+  | Readonly<{ kind: "thought"; mateKey: string; spoke: boolean; text: string; momentCaptureKeys: readonly string[]; momentCaptures: readonly string[] }>
   | Readonly<{ kind: "action" }>
   | Readonly<{ kind: "fact" }>
-  | Readonly<{ kind: "belief"; mateKey: string; changedToday: boolean }>
-  | Readonly<{ kind: "memory"; mateKey: string; keptToday: boolean }>;
+  | Readonly<{ kind: "belief"; mateKey: string; changedToday: boolean; text: string }>
+  | Readonly<{ kind: "memory"; mateKey: string; keptToday: boolean; text: string }>;
 
 /** Every key of the Day_Material, and what it names. */
 export function dayKeys(material: DayMaterial): Map<string, KeyedItem> {
@@ -28,11 +29,14 @@ export function dayKeys(material: DayMaterial): Map<string, KeyedItem> {
   for (const moment of material.moments) {
     keys.set(moment.key, { kind: "moment" });
     for (const capture of moment.captures) keys.set(capture.key, { kind: "capture", capture, cover: false });
+    const momentCaptures = moment.captures.map((capture) => capture.key);
     for (const line of moment.lines) {
-      keys.set(line.key, { kind: "line", by: line.by.kind, ...(line.by.key === undefined ? {} : { speaker: line.by.key }), captureKeys: line.captureKeys });
+      keys.set(line.key, { kind: "line", by: line.by.kind, ...(line.by.key === undefined ? {} : { speaker: line.by.key }), text: line.text,
+        captureKeys: line.captureKeys, momentCaptures });
     }
     for (const thought of moment.thoughts) {
-      keys.set(thought.key, { kind: "thought", mateKey: thought.mateKey, spoke: thought.spoke, momentCaptureKeys: moment.began.captureKeys });
+      keys.set(thought.key, { kind: "thought", mateKey: thought.mateKey, spoke: thought.spoke, text: thought.text,
+        momentCaptureKeys: moment.began.captureKeys, momentCaptures });
     }
     for (const action of moment.actions) keys.set(action.key, { kind: "action" });
   }
@@ -40,8 +44,12 @@ export function dayKeys(material: DayMaterial): Map<string, KeyedItem> {
     if (episode.cover !== undefined) keys.set(episode.cover.key, { kind: "capture", capture: episode.cover, cover: true });
   }
   for (const fact of material.facts) keys.set(fact.key, { kind: "fact" });
-  for (const belief of material.beliefs) keys.set(belief.key, { kind: "belief", mateKey: belief.mateKey, changedToday: belief.changedToday });
-  for (const memory of material.memories) keys.set(memory.key, { kind: "memory", mateKey: memory.mateKey, keptToday: memory.keptToday });
+  for (const belief of material.beliefs) {
+    keys.set(belief.key, { kind: "belief", mateKey: belief.mateKey, changedToday: belief.changedToday, text: `${belief.summary} ${belief.before ?? ""}` });
+  }
+  for (const memory of material.memories) {
+    keys.set(memory.key, { kind: "memory", mateKey: memory.mateKey, keptToday: memory.keptToday, text: `${memory.account} ${memory.take}` });
+  }
   return keys;
 }
 
@@ -75,6 +83,57 @@ export function isLineSourceOf(item: KeyedItem | undefined, mateKey: string): bo
     default: return false;
   }
 }
+
+const NUMBER_WORDS: Readonly<Record<string, number>> = {
+  zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
+  thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30,
+  forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, hundred: 100,
+};
+
+/**
+ * The numbers a text states, as values: digits ("61", "06:40" gives 6 and 40, "7.5"), and number words from zero to a
+ * hundred, joined ("sixty-one", "sixty one") or not ("a hundred", "one hundred").
+ */
+export function numbersIn(text: string): Set<number> {
+  const found = new Set<number>();
+  for (const match of text.matchAll(/\d+(?:\.\d+)?/gu)) found.add(Number(match[0]));
+  const words = text.toLowerCase().match(/[a-z]+/gu) ?? [];
+  for (let at = 0; at < words.length; at += 1) {
+    const value = NUMBER_WORDS[words[at]!];
+    if (value === undefined) continue;
+    const next = NUMBER_WORDS[words[at + 1] ?? ""];
+    if (value >= 20 && value < 100 && value % 10 === 0 && next !== undefined && next > 0 && next < 10) {
+      found.add(value + next);
+      at += 1;
+    } else if (value === 1 && words[at + 1] === "hundred") {
+      found.add(100);
+      at += 1;
+    } else {
+      found.add(value);
+    }
+  }
+  return found;
+}
+
+const STOPWORDS = new Set(("the a an and or but of to in on at by for with from into onto over under up down out off is are was were be been "
+  + "being am it its it's this that these those there here then than so as if not no nor too very just only also all any some "
+  + "i me my mine we us our you your he him his she her they them their what which who whom whose when where why how do does did "
+  + "done have has had can could will would shall should may might must about again more most much many such own same now one "
+  + "get got let like still yet even ever never").split(" "));
+
+/** The content words of a text: lower case, no stopwords, a plural's s dropped. */
+export function contentWords(text: string): Set<string> {
+  return new Set((text.toLowerCase().match(/[\p{L}]+/gu) ?? []).filter((word) => word.length > 2 && !STOPWORDS.has(word))
+    .map((word) => (word.length > 3 && word.endsWith("s") && !word.endsWith("ss") ? word.slice(0, -1) : word)));
+}
+
+/** A line's words with whitespace and punctuation trimmed from both ends, for comparing a member's words. */
+function trimmed(text: string): string {
+  return text.trim().replace(/^[\s\p{P}]+|[\s\p{P}]+$/gu, "");
+}
+
+/** A label that marks a line as opinion or fiction, at its start or in brackets (Requirement 4.7). */
+const FICTION_LABEL = /^\s*[[(]?\s*(?:opinion|fiction|fictional|satire|parody|just a story|dramati[sz]ed|not real|for fun)\b|[[(]\s*(?:opinion|fiction|fictional|satire|parody|just a story|dramati[sz]ed|not real|for fun)\b[^)\]]*[)\]]/iu;
 
 /** Words in a line. */
 export function wordCount(line: string): number {
@@ -182,9 +241,20 @@ export function validateEpisodePlan(plan: EpisodePlan, material: DayMaterial, st
           problems.push(`${at}: ${source.key} is not one of ${shot.speaker}'s own lines, Thoughts, Memories kept today or Beliefs changed today.`);
         }
       }
-      if (shot.kind === "said" && sources.some((source) => source.item?.kind === "thought" && !source.item.spoke)) {
-        problems.push(`${at}: it cites a Thought that was never said, so it must be shown as a thought.`);
+      // A Thought is shown as a thought: a said line cites the line the Thought became, never the Thought.
+      if (shot.kind === "said" && sources.some((source) => source.item?.kind === "thought")) {
+        problems.push(`${at}: it cites a Thought, so it is shown as a thought; a said line cites the line the Thought became.`);
       }
+      // Nothing its sources do not hold: every number in the line is in them, and it shares a word with them.
+      const told = sources.flatMap((source) => (source.item !== undefined && "text" in source.item ? [source.item.text] : [])).join(" ");
+      if (words > 0 && told !== "") {
+        const held = numbersIn(told);
+        const added = [...numbersIn(shot.line)].filter((value) => !held.has(value));
+        if (added.length > 0) problems.push(`${at}: the line states ${added.join(", ")}, which its sources do not.`);
+        const shared = contentWords(told);
+        if (![...contentWords(shot.line)].some((word) => shared.has(word))) problems.push(`${at}: the line shares no word with its sources.`);
+      }
+      if (FICTION_LABEL.test(shot.line)) problems.push(`${at}: the line carries an opinion or fiction label.`);
       // A line about a picture shows that picture.
       if (capture !== undefined && capture.capture.kind !== "reading") {
         const pictures = new Set(sources.flatMap((source) => (source.item?.kind === "line" ? source.item.captureKeys
@@ -199,10 +269,19 @@ export function validateEpisodePlan(plan: EpisodePlan, material: DayMaterial, st
       const only = sources.length === 1 ? sources[0]!.item : undefined;
       if (only?.kind !== "line" || only.by !== "member" || only.speaker !== shot.speaker) {
         problems.push(`${at}: member text cites exactly one line, that member's own.`);
+      } else if (trimmed(shot.line) === "" || !only.text.includes(trimmed(shot.line))) {
+        problems.push(`${at}: member text shows the member's own words as they wrote them, not reworded.`);
       }
-      if (words === 0) problems.push(`${at}: member text has no words.`);
     } else {
       problems.push(`${at}: unknown kind of line.`);
+    }
+    // Every captured shot with a line shows a capture of its sources' Moments, when they have any: a line about the deer is
+    // never shown over the battery's card. Sources in a Moment with no capture, and Memories and Beliefs, leave it open.
+    if (capture !== undefined && !capture.cover && shot.kind !== "none") {
+      const own = new Set(sources.flatMap((source) => (source.item?.kind === "line" || source.item?.kind === "thought" ? source.item.momentCaptures : [])));
+      if (own.size > 0 && !own.has(capture.capture.key)) {
+        problems.push(`${at}: its sources are of a Moment that shows ${[...own].join(" or ")}, not ${capture.capture.key}.`);
+      }
     }
     if (shot.kind !== "member_text" && members.has(shot.speaker)) problems.push(`${at}: a member's words are never voiced.`);
     if (words > MAX_LINE_WORDS) problems.push(`${at}: the line has ${words} words; keep it to ${MAX_LINE_WORDS} at most.`);
@@ -211,6 +290,13 @@ export function validateEpisodePlan(plan: EpisodePlan, material: DayMaterial, st
     total += shot.seconds;
   });
 
+  const count = (part: string) => plan.shots.filter((shot) => shot.part === part).length;
+  if (plan.shots.length > 0) {
+    if (count("title") !== 1) problems.push(`The plan has ${count("title")} title cards; it has exactly one.`);
+    if (count("end_card") !== 1) problems.push(`The plan has ${count("end_card")} end cards; it has exactly one.`);
+    if (count("hook") > 1) problems.push(`The plan has ${count("hook")} hooks; it has at most one.`);
+    if (plan.shots.at(-1)!.part !== "end_card") problems.push("The end card is the last shot.");
+  }
   if (plan.shots.length > 0 && (total < MIN_EPISODE_SECONDS || total > MAX_EPISODE_SECONDS)) {
     problems.push(`Shots total ${total.toFixed(1)}s; keep the episode between ${MIN_EPISODE_SECONDS} and ${MAX_EPISODE_SECONDS}s.`);
   }

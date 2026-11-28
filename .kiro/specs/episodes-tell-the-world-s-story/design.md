@@ -69,7 +69,7 @@ type DayMaterial = {
   beliefs: { key: string; storedId: string; mateKey: string; summary: string; disposition: string; changedToday: boolean; before?: string }[];
   memories: { key: string; storedId: string; mateKey: string; account: string; take: string; keptToday: boolean }[];
   moments: Moment[];
-  leftOut: { moments: number; memories: number; beliefs: number; reason: string } | null;
+  leftOut: { moments: number; memories: number; beliefs: number; trimmed: string[]; reason: string } | null;
 };
 type CrewProfile = { identity: string; traits: string[]; voice: string; background: string; sampleLines: string[] };
 type Capture = {
@@ -128,7 +128,7 @@ Where the fields come from:
 3. the highest Thought `importance`;
 4. the most lines.
 
-The size is the JSON the model is sent: the Day_Material without media paths, with the `leftOut` note counted at its longest. Assembly keeps Moments from the top of the ranking, the earlier first on a tie, until the next would not fit. Only then do Memories and Beliefs fill the room left, each while it fits: first those that belong with a kept Moment (one that a kept Moment's Thoughts cite, or whose sources cite a line or capture the Moment holds), then those kept or changed that day, then the newest. A Memory or Belief never pushes out a Moment. Assembly keeps everything in its order and sets `leftOut` with how many Moments, Memories and Beliefs it left out.
+The size is the JSON the model is sent: the Day_Material without media paths or stored ids, with the `leftOut` note counted at its longest. The day's fixed parts (the World, Crew, members, facts, earlier episodes and the summary) are counted first. Only if they alone are over the cap are they trimmed: first the summary, then the oldest earlier episodes, then the facts that no longer hold, each named in `leftOut.trimmed`. Then assembly keeps Moments from the top of the ranking, the earlier first on a tie, until the next would not fit. Only then do Memories and Beliefs fill the room left, each while it fits: first those that belong with a kept Moment (one that a kept Moment's Thoughts cite, or whose sources cite a line or capture the Moment holds), then those kept or changed that day, then the newest: a Memory by when it was kept, a Belief by when it changed or formed, and a Belief with neither by its place in the continuity, below any with a time. Ties go by kind, then key. A Memory or Belief never pushes out a Moment. Assembly keeps everything in its order and sets `leftOut` with how many Moments, Memories and Beliefs it left out. When not one Moment fits, the day is skipped with that reason, never sent empty.
 
 The recorded story day of the Episode_Eval is about 86,000 characters with all 17 of its Moments, which the earlier 60,000 cap cut to 7.
 
@@ -144,6 +144,7 @@ The instructions are generic. They name no World or character, and everything sp
 - **How to tell it.** "Read `world.description` and `world.scenario`. They say what this World is for and how its days feel. When they ask for a story, tell today as the next chapter of that story, in their tone. When they ask for a place to be watched or reported on, make it a plain, warm account of what happened and what matters, with no mystery or stakes. Otherwise do as they ask. Never give the day conflict, mystery or stakes that the material doesn't show." (Requirement 2.3 to 2.5)
 - **What makes it worth watching.** "The story is already in the material. Find what someone wanted or asked for, where they disagreed, where a thought someone kept to themself differs from what they said, what someone misread and whether anyone set them straight, what an action found, and what changed. Choose, order and set real moments side by side. Never invent an event, visitor, reading, action, outcome, conversation, motive or feeling." (Requirement 3.2, 3.6)
 - **Familiar things.** "What earlier episodes, facts and beliefs show has happened before is familiar. Treat it as a return, not a first meeting." (Requirement 3.5)
+- **Stored ids.** The writer is sent no stored id: id fields are dropped by name, and any uuid left in free text is replaced with `[id]` in one pass over the JSON.
 - **Grounding.** The section of the Channel's `HONESTY` passage that says pictures carry the speaker's interpretation applies here too: a `pictureNote` is what the speaker said the picture shows, not a record of it.
 
 ### Call 1: story
@@ -181,7 +182,7 @@ The series name and day number on the title card come from the World. The model 
 
 ### Retries
 
-Each call is retried once on any failure: a model error, JSON that cannot be parsed, or problems found by the checks. The retry carries the problems. When the second answer fails too, the episode ends `failed` with the problems as the reason (Requirement 7.2). Parsing moves inside the retry loop, which fixes the 24 and 25 November failures.
+Each call is retried once on any failure: a model error, JSON that cannot be parsed (an answer wrapped in a Markdown code fence is read), or problems found by the checks. The retry carries the earlier answer and the problems, and after a throttle it waits 5 seconds first. Each call may take at most 170 seconds, so the four calls of the worst case take under 12 minutes; the episode task has no time limit. When the second answer fails too, the episode ends `failed` with the problems as the reason (Requirement 7.2). Parsing moves inside the retry loop, which fixes the 24 and 25 November failures.
 
 ### Model
 
@@ -200,11 +201,14 @@ The eval can try every candidate, because it runs in `apps/api`, where both clie
 - **Parts.** They come in Episode_Shape order. A `title` or `end_card` has no capture, and every other part shows a still, clip or reading from the Day_Material, or an earlier episode's cover for `previously`.
 - **Scope.** A shot shows a capture of a Moment the Day_Story chose (or an earlier cover for `previously`), and cites only those Moments' lines and Thoughts, besides Memories and Beliefs. With no Moment chosen, the whole day is open.
 - **Speaker.**
-  - `said` and `thought`: the speaker is a Crew key, and every source is a line, Thought, Memory or Belief of that same Mate in the Day_Material.
-  - A shot whose sources include an unsaid Thought must be `thought`.
-  - `member_text`: the speaker is a member key, with exactly one source, that member's line, and no voice.
-  - `none`: no line.
-- **Picture match** (Requirement 4.6). When a `said` or `thought` source is a line with captures, or a Thought whose Moment began with captures, and the shot shows a capture, the capture must be one of those.
+  - `said` and `thought`: the speaker is a Crew key, and every source is a Line_Source of that same Mate: its own line or Thought of the day, a Memory kept that day, or a Belief formed or changed that day.
+  - A Thought is always shown as a thought: a shot that cites a Thought, said or unsaid, must be `thought`. A `said` line cites the line the Thought became.
+  - `member_text`: the speaker is a member key, with exactly one source, that member's line, and no voice. Its text is that line's own words, whole or a contiguous part with whitespace and punctuation trimmed at the ends, never reworded.
+  - `none`: no line, no speaker and no sources.
+- **Nothing added** (Requirements 4.2, 3.6). Every number in a `said` or `thought` line, in digits or in words (zero to a hundred, such as "sixty-one"), appears in its sources, and the line shares at least one content word, not a stopword, with them. The check is loose on purpose, so rewording passes.
+- **No labels** (Requirement 4.7). A line that starts with, or holds in brackets, a label such as opinion, fiction, satire, parody or "just a story" is rejected.
+- **Picture match** (Requirement 4.6). When a `said` or `thought` source is a line with a still or clip, or a Thought whose Moment began with one, and the shot shows a still or clip, it must be one of those. And every captured shot with a line shows a capture of its sources' Moments when those Moments hold any: a line about the deer is never shown over the battery's reading card. Sources in a Moment with no capture, and Memories and Beliefs, leave the capture open within the chosen Moments. This is the simplest rule that blocks that case.
+- **Cards.** Exactly one title card and one end card, at most one hook, and the end card last.
 - **Length.** A line has at most 24 words and two sentences. The instructions ask for 4 to 14.
 - **Citations.** The Day_Story's throughline (unless `noThroughline`), each moment, each `changed` and `open` item, and each Open_Question cite at least one key in the Day_Material.
 - **Duration.** Estimated seconds total 20 to 60. The voice length still sets the final length, as today.

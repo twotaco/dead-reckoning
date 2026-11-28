@@ -158,7 +158,12 @@ export type DayMaterial = Readonly<{
   memories: readonly DayMemory[];
   moments: readonly Moment[];
   /** How many whole Moments, Memories and Beliefs were left out to fit the Episode_Writer, or null when nothing was. */
-  leftOut: Readonly<{ moments: number; memories: number; beliefs: number; reason: string }> | null;
+  leftOut: Readonly<{
+    moments: number; memories: number; beliefs: number;
+    /** The day's fixed parts trimmed because they alone were over the budget, in the order they went. */
+    trimmed: readonly string[];
+    reason: string;
+  }> | null;
 }>;
 
 /** The Episode_Shape: the parts of an episode, in order. */

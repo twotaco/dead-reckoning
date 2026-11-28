@@ -1,8 +1,11 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import type { ConverseCommand } from "@aws-sdk/client-bedrock-runtime";
 import { describe, expect, it } from "vitest";
 
 import { fixtureMaterial, fixturePlan } from "./day.fixture.js";
-import { EPISODE_INSTRUCTIONS, EpisodePlanError, scriptSchema, storySchema, writeEpisodePlan } from "./plan.js";
+import { EPISODE_INSTRUCTIONS, EpisodePlanError, SCRIPT_TASK, STORY_TASK, scriptSchema, storySchema, writeEpisodePlan } from "./plan.js";
 
 const material = fixtureMaterial();
 const { story, ...script } = fixturePlan();
@@ -28,7 +31,7 @@ function stub(...answers: readonly (unknown | Error)[]) {
     },
   };
 }
-const config = (client: ReturnType<typeof stub>["client"]) => ({ region: "us-east-1", modelId: "test-model", client });
+const config = (client: ReturnType<typeof stub>["client"], throttleBackoffMs = 0) => ({ region: "us-east-1", modelId: "test-model", client, throttleBackoffMs });
 
 describe("writeEpisodePlan (Requirements 3.1, 7.2)", () => {
   it("settles the Day_Story, then writes the script from it", async () => {
@@ -75,6 +78,21 @@ describe("writeEpisodePlan (Requirements 3.1, 7.2)", () => {
     expect(error).toBeInstanceOf(EpisodePlanError);
     expect((error as EpisodePlanError).problems.join()).toMatch(/m9 is not a Mate of the Crew/u);
     expect(model.asked[2]!.text).toContain("m9 is not a Mate of the Crew");
+    // Asked again, the model sees its earlier answer too.
+    expect(model.asked[2]!.text).toContain(`Your previous answer was:\n${JSON.stringify(bad)}`);
+  });
+
+  it("waits a little before asking again after the model service throttled", async () => {
+    const throttled = Object.assign(new Error("Too many requests, please wait."), { name: "ThrottlingException" });
+    const model = stub(throttled, story, script);
+    const started = Date.now();
+    await writeEpisodePlan(material, config(model.client, 200));
+    expect(Date.now() - started).toBeGreaterThanOrEqual(190);
+    // Any other failure is asked again at once.
+    const other = stub(new Error("bad gateway"), story, script);
+    const quick = Date.now();
+    await writeEpisodePlan(material, config(other.client, 5_000));
+    expect(Date.now() - quick).toBeLessThan(1_000);
   });
 
   it("fails a story that cites nothing twice, before any script is written", async () => {
@@ -109,7 +127,30 @@ describe("writeEpisodePlan (Requirements 3.1, 7.2)", () => {
     expect(enumOf(open, "properties", "captureKey").enum).toEqual(["", "c1", "c2", "c3", "c9"]);
   });
 
-  it("names no World, Mate, member or premise in its instructions", () => {
-    for (const name of ["Fixture World", "Watcher", "Wanderer", "Sam"]) expect(EPISODE_INSTRUCTIONS).not.toContain(name);
+  it("names no World, Mate, device or premise of any workspace in its instructions", () => {
+    // Read the real Worlds at test time: their names, Mates and devices, and the proper nouns of their descriptions and Scenarios.
+    const platform = new Set(["Mate", "Mates", "Director", "World", "Worlds", "Channel", "Scenario", "Body", "Animates"]);
+    const named = readdirSync("workspaces").filter((file) => file.endsWith(".json")).flatMap((file) => {
+      const world = JSON.parse(readFileSync(join("workspaces", file), "utf8")) as {
+        name: string; description?: string; director?: { scenario?: string }; mates?: { name: string }[]; devices?: { alias?: string; name?: string }[];
+      };
+      const prose = `${world.description ?? ""} ${world.director?.scenario ?? ""}`;
+      // A capitalised word that does not start a sentence is a name.
+      const properNouns = [...prose.matchAll(/(?<![.!?:\n]\s)(?<!^)\b([A-Z][a-z]{3,})\b/gu)].map((match) => match[1]!);
+      return [world.name, ...(world.mates ?? []).map((mate) => mate.name),
+        ...(world.devices ?? []).flatMap((device) => [device.alias, device.name].filter((value): value is string => typeof value === "string")),
+        ...properNouns].filter((word) => !platform.has(word));
+    });
+    expect(named.length).toBeGreaterThan(3);
+    const instructions = [EPISODE_INSTRUCTIONS, STORY_TASK, SCRIPT_TASK].join("\n");
+    for (const name of new Set(named)) expect(instructions, name).not.toContain(name);
+  });
+
+  it("sends no stored id, even one quoted in words", async () => {
+    const quoted = { ...material, facts: [{ ...material.facts[0]!, text: "The gate is open, as 4a628c44-4a90-4b74-85a6-77078332bdbd said." }] };
+    const model = stub(story, script);
+    await writeEpisodePlan(quoted, config(model.client));
+    expect(model.asked.map((call) => call.text).join()).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/u);
+    expect(model.asked[0]!.text).toContain("The gate is open, as [id] said.");
   });
 });

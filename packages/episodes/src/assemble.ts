@@ -353,7 +353,22 @@ export async function assembleDay(day: DayRecords, options: AssembleOptions): Pr
   const related = new Map([...memories, ...beliefs].map((item) => [item.key, heldBy
     .filter((moment) => moment.ids.has(item.storedId) || (sourcesOf.get(item.storedId) ?? []).some((id) => moment.ids.has(id)))
     .map((moment) => moment.key)]));
-  const budgeted = withinBudget(base, options.budget ?? DAY_MATERIAL_BUDGET, related);
+  // How new each Memory and Belief is: a Memory by when it was kept, a Belief by when it changed or formed, and a Belief
+  // with neither by its place in the continuity, below any with a time.
+  const time = (iso: string | null) => (iso === null ? Number.NaN : Date.parse(iso));
+  const newest = new Map<string, number>([
+    ...memories.map((memory): [string, number] => [memory.key, time(day.memories.find((item) => item.id === memory.storedId)?.createdAt ?? null)]),
+    ...beliefs.map((belief): [string, number] => {
+      const index = day.beliefs.findIndex((item) => item.id === belief.storedId);
+      const stored = day.beliefs[index];
+      const at = time(stored?.changedAt ?? stored?.formedAt ?? null);
+      return [belief.key, Number.isNaN(at) ? -1e15 + index : at];
+    }),
+  ].map(([key, value]) => [key, Number.isNaN(value) ? -1e15 : value]));
+  const budgeted = withinBudget(base, options.budget ?? DAY_MATERIAL_BUDGET, related, newest);
+  if (budgeted.moments.length === 0 && moments.length > 0) {
+    return { kind: "insufficient", reason: budgeted.leftOut?.reason ?? "Nothing of the day fit the Episode_Writer's budget.", material: budgeted };
+  }
 
   // Only now is any media fetched: that of the captures kept, and the earlier episodes' covers.
   const paths = new Map<string, string>();
@@ -369,8 +384,11 @@ export async function assembleDay(day: DayRecords, options: AssembleOptions): Pr
       ...moment,
       captures: await Promise.all(moment.captures.map((capture) => withPath(capture, mediaOf.get(capture.storedId)))),
     }))),
-    previousEpisodes: await Promise.all(previousEpisodes.map(async ({ episode, media }) => (episode.cover === undefined || media === null
-      ? episode : { ...episode, cover: await withPath(episode.cover, media) }))),
+    // The earlier episodes the budget kept, each with its cover fetched.
+    previousEpisodes: await Promise.all(budgeted.previousEpisodes.map(async (episode) => {
+      const media = previousEpisodes.find((entry) => entry.episode.dayNumber === episode.dayNumber)?.media ?? null;
+      return episode.cover === undefined || media === null ? episode : { ...episode, cover: await withPath(episode.cover, media) };
+    })),
   };
 
   const visuals = new Set(material.moments.flatMap((moment) => moment.captures.map((capture) => capture.key))).size;
@@ -388,27 +406,65 @@ export async function assembleDay(day: DayRecords, options: AssembleOptions): Pr
 /** What the Episode_Writer is never sent: local file paths and stored ids. It names everything by its short key. */
 const NOT_SHOWN = new Set(["mediaPath", "storedId", "observationId", "mateId", "memberId"]);
 
-/** The Day_Material as the Episode_Writer is sent it: everything but local file paths and stored ids. */
+/** A stored id's shape, wherever it appears in words: a uuid. */
+const STORED_ID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/giu;
+
+/**
+ * The Day_Material as the Episode_Writer is sent it: everything but local file paths and stored ids. The id fields are
+ * dropped by name, and any uuid left in free text (a note that quotes one) is replaced, in one pass over the JSON.
+ */
 export function shownMaterial(material: DayMaterial): unknown {
   const strip = (value: unknown): unknown => (Array.isArray(value) ? value.map(strip)
     : value !== null && typeof value === "object"
       ? Object.fromEntries(Object.entries(value).filter(([key]) => !NOT_SHOWN.has(key)).map(([key, item]) => [key, strip(item)]))
       : value);
-  return strip(material);
+  return JSON.parse(JSON.stringify(strip(material)).replace(STORED_ID, "[id]"));
 }
 
+/** What the budget keeps first, when the day's other parts alone are over it: their trims, in order. */
+type Trim = Readonly<{ what: string; apply: (material: DayMaterial) => DayMaterial }>;
+
 /**
- * Keeps the Day_Material within the budget (Requirement 1.6). Moments come first: whole ones, ranked by having an action,
- * then a still or clip, then the most important Thought, then the most lines, the earlier first on a tie, kept from the
- * top until the next would not fit. Memories and Beliefs fill what room is left: first those that belong with a kept Moment
- * (`related`, by item key), then those kept or changed that day, then the newest, each while it fits. A Memory or Belief
- * never pushes out a Moment. What was kept stays in its order; `leftOut` says how much was not.
+ * Keeps the Day_Material within the budget (Requirement 1.6). The day's fixed parts (the World, Crew, members, facts,
+ * earlier episodes and the summary) are counted first; if they alone are over, the summary goes, then the oldest earlier
+ * episodes, then the facts that no longer hold, each named in `leftOut.trimmed`. Moments come next: whole ones, ranked by
+ * having an action, then a still or clip, then the most important Thought, then the most lines, the earlier first on a tie,
+ * kept from the top until the next would not fit. Memories and Beliefs fill what room is left: first those that belong with
+ * a kept Moment (`related`, by item key), then those kept or changed that day, then the newest (`newest`, by item key,
+ * larger is newer), ties by kind and key. A Memory or Belief never pushes out a Moment. When no Moment fits at all,
+ * `leftOut` says so and assembleDay skips the day.
  */
 export function withinBudget(
   material: DayMaterial, budget: number, related: ReadonlyMap<string, readonly string[]> = new Map(),
+  newest: ReadonlyMap<string, number> = new Map(),
 ): DayMaterial {
   const size = (value: unknown) => JSON.stringify(value).length;
   if (size(shownMaterial(material)) <= budget) return material;
+  const longest = { moments: material.moments.length, memories: material.memories.length, beliefs: material.beliefs.length };
+  // The note of what was left out counts too, at its longest.
+  const note = (trimmed: readonly string[]) => ({ ...longest, trimmed, reason: leftOutReason(longest, trimmed) });
+  const fixedSize = (fixed: DayMaterial, trimmed: readonly string[]) =>
+    size(shownMaterial({ ...fixed, moments: [], memories: [], beliefs: [], leftOut: note(trimmed) }));
+
+  // The day's fixed parts first; trimmed only when they alone are over.
+  const trims: Trim[] = [
+    ...(material.summaryAtStart === "" ? [] : [{ what: "the World summary as it stood when the day began", apply: (fixed: DayMaterial) => ({ ...fixed, summaryAtStart: "" }) }]),
+    ...material.previousEpisodes.map((episode): Trim => ({
+      what: `earlier episode Day ${episode.dayNumber}`,
+      apply: (fixed) => ({ ...fixed, previousEpisodes: fixed.previousEpisodes.filter((item) => item.dayNumber !== episode.dayNumber) }),
+    })),
+    ...material.facts.filter((fact) => !fact.holds).map((fact): Trim => ({
+      what: `fact ${fact.key}, which no longer holds`, apply: (fixed) => ({ ...fixed, facts: fixed.facts.filter((item) => item.key !== fact.key) }),
+    })),
+  ];
+  let fixed = material;
+  const trimmed: string[] = [];
+  for (const trim of trims) {
+    if (fixedSize(fixed, trimmed) <= budget) break;
+    fixed = trim.apply(fixed);
+    trimmed.push(trim.what);
+  }
+
   const rank = (moment: Moment) => [
     moment.actions.length > 0 ? 1 : 0,
     moment.captures.some((capture) => capture.kind !== "reading") ? 1 : 0,
@@ -421,12 +477,10 @@ export function withinBudget(
     }
     return left.index - right.index;
   });
-  const empty: DayMaterial = { ...material, moments: [], memories: [], beliefs: [], leftOut: null };
+  const empty: DayMaterial = { ...fixed, moments: [], memories: [], beliefs: [], leftOut: null };
   // Each item adds its JSON and a comma.
   const costOf = (part: Partial<DayMaterial>) => size(shownMaterial({ ...empty, ...part })) - size(shownMaterial(empty)) + 1;
-  // The note of what was left out counts too, at its longest.
-  const longest = { moments: material.moments.length, memories: material.memories.length, beliefs: material.beliefs.length };
-  let used = size(shownMaterial({ ...empty, leftOut: { ...longest, reason: leftOutReason(longest) } }));
+  let used = fixedSize(fixed, trimmed);
   const kept = new Set<number>();
   for (const { moment, index } of ranked) {
     const cost = costOf({ moments: [moment] });
@@ -436,24 +490,25 @@ export function withinBudget(
   }
   const keptMoments = new Set(material.moments.filter((_, index) => kept.has(index)).map((moment) => moment.key));
   const belongs = (key: string) => (related.get(key) ?? []).some((moment) => keptMoments.has(moment));
-  type Item = Readonly<{ kind: "memory" | "belief"; key: string; today: boolean; order: number }>;
+  type Item = Readonly<{ kind: "memory" | "belief"; key: string; today: boolean }>;
   const items: Item[] = [
-    ...material.memories.map((memory, order) => ({ kind: "memory" as const, key: memory.key, today: memory.keptToday, order })),
-    ...material.beliefs.map((belief, order) => ({ kind: "belief" as const, key: belief.key, today: belief.changedToday, order })),
+    ...material.memories.map((memory) => ({ kind: "memory" as const, key: memory.key, today: memory.keptToday })),
+    ...material.beliefs.map((belief) => ({ kind: "belief" as const, key: belief.key, today: belief.changedToday })),
   ];
-  const priority = (item: Item) => [belongs(item.key) ? 1 : 0, item.today ? 1 : 0, item.order];
-  items.sort((left, right) => {
-    const [a, b] = [priority(left), priority(right)];
-    return b[0]! - a[0]! || b[1]! - a[1]! || b[2]! - a[2]! || left.kind.localeCompare(right.kind);
-  });
+  const age = (item: Item) => newest.get(item.key) ?? Number.NEGATIVE_INFINITY;
+  items.sort((left, right) => Number(belongs(right.key)) - Number(belongs(left.key)) || Number(right.today) - Number(left.today)
+    || (age(right) === age(left) ? 0 : age(right) > age(left) ? 1 : -1)
+    || left.kind.localeCompare(right.kind) || left.key.localeCompare(right.key, "en", { numeric: true }));
   const keptItems = new Set<string>();
-  for (const item of items) {
-    const cost = item.kind === "memory"
-      ? costOf({ memories: material.memories.filter((memory) => memory.key === item.key) })
-      : costOf({ beliefs: material.beliefs.filter((belief) => belief.key === item.key) });
-    if (used + cost > budget) continue;
-    used += cost;
-    keptItems.add(item.key);
+  if (keptMoments.size > 0) {
+    for (const item of items) {
+      const cost = item.kind === "memory"
+        ? costOf({ memories: material.memories.filter((memory) => memory.key === item.key) })
+        : costOf({ beliefs: material.beliefs.filter((belief) => belief.key === item.key) });
+      if (used + cost > budget) continue;
+      used += cost;
+      keptItems.add(item.key);
+    }
   }
   const memories = material.memories.filter((memory) => keptItems.has(memory.key));
   const beliefs = material.beliefs.filter((belief) => keptItems.has(belief.key));
@@ -463,18 +518,23 @@ export function withinBudget(
     beliefs: material.beliefs.length - beliefs.length,
   };
   return {
-    ...material,
+    ...fixed,
     moments: material.moments.filter((_, index) => kept.has(index)),
     memories,
     beliefs,
-    leftOut: { ...counts, reason: leftOutReason(counts) },
+    leftOut: { ...counts, trimmed, reason: leftOutReason(counts, trimmed, keptMoments.size === 0 && material.moments.length > 0) },
   };
 }
 
-function leftOutReason(counts: Readonly<{ moments: number; memories: number; beliefs: number }>): string {
+function leftOutReason(counts: Readonly<{ moments: number; memories: number; beliefs: number }>, trimmed: readonly string[], none = false): string {
+  if (none) {
+    return "Nothing of the day fit: the World, its Crew, facts and earlier episodes alone fill the Episode_Writer's budget"
+      + `${trimmed.length > 0 ? `, even without ${trimmed.join(", ")}` : ""}, so every Moment was left out.`;
+  }
   return `The day was more than the Episode_Writer can take at once, so ${counts.moments} whole Moments, ${counts.memories} Memories `
-    + `and ${counts.beliefs} Beliefs were left out. Moments were kept first: those with an action, then a still or clip, then the `
-    + "most important Thoughts, then the most lines. Memories and Beliefs filled what room was left, those of a kept Moment first.";
+    + `and ${counts.beliefs} Beliefs were left out${trimmed.length > 0 ? `, and so were ${trimmed.join(", ")}` : ""}. Moments were kept `
+    + "first: those with an action, then a still or clip, then the most important Thoughts, then the most lines. Memories and "
+    + "Beliefs filled what room was left, those of a kept Moment first.";
 }
 
 const READING_PATTERN = /temp|humid|pressure|lux|light|battery|co2|wind|rain|noise|motion|pixels|percent/iu;

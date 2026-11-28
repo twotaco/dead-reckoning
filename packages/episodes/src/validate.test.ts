@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { fixtureMaterial, fixturePlan } from "./day.fixture.js";
 import type { EpisodePlan, Shot } from "./types.js";
-import { sentenceCount, validateDayStory, validateEpisodePlan } from "./validate.js";
+import { numbersIn, sentenceCount, validateDayStory, validateEpisodePlan } from "./validate.js";
 
 const material = fixtureMaterial();
 /** The fixture plan with shot `index` changed. */
@@ -44,8 +44,56 @@ describe("validateEpisodePlan (Requirement 7.1)", () => {
     expect(problemsOf(withShot(5, { sources: ["b2"] })).join()).toMatch(/b2 is not one of m1's own/u);
   });
 
-  it("rejects a line citing an Unsaid_Thought that is not shown as a Thought", () => {
-    expect(problemsOf(withShot(3, { kind: "said" })).join()).toMatch(/never said, so it must be shown as a thought/u);
+  it("shows a line citing any Thought, said or not, as a thought, and a said line cites the line itself", () => {
+    expect(problemsOf(withShot(3, { kind: "said" })).join()).toMatch(/cites a Thought, so it is shown as a thought/u);
+    // t1 was said: a said line cites l1, the line it became, not t1.
+    expect(problemsOf(withShot(0, { sources: ["t1"] })).join()).toMatch(/cites a Thought, so it is shown as a thought/u);
+    expect(problemsOf(withShot(0, { kind: "thought", sources: ["t1"], line: "A deer, right at the gate." }))).toEqual([]);
+  });
+
+  it("shows a member's words only as they wrote them, trimmed at the ends", () => {
+    expect(problemsOf(withShot(4, { line: "Follow it" }))).toEqual([]);
+    expect(problemsOf(withShot(4, { line: "Please follow it!" })).join()).toMatch(/not reworded/u);
+    expect(problemsOf(withShot(4, { line: "Go after it!" })).join()).toMatch(/not reworded/u);
+  });
+
+  it("rejects a number its sources do not hold, in digits or in words, and a line sharing no word with them", () => {
+    // l3 says sixty-one; the line may say 61 or sixty one, never sixty-two or 40.
+    expect(problemsOf(withShot(6, { line: "Battery's at 61." }))).toEqual([]);
+    expect(problemsOf(withShot(6, { line: "Battery's at sixty one." }))).toEqual([]);
+    expect(problemsOf(withShot(6, { line: "Battery's at sixty-two." })).join()).toMatch(/states 62, which its sources do not/u);
+    expect(problemsOf(withShot(6, { line: "Battery's at 61, down 40." })).join()).toMatch(/states 40/u);
+    expect(problemsOf(withShot(0, { line: "Something strange is happening tonight." })).join()).toMatch(/shares no word with its sources/u);
+    // Rewording passes.
+    expect(problemsOf(withShot(0, { line: "Look, a deer at our gate." }))).toEqual([]);
+  });
+
+  it("reads numbers in digits and in words", () => {
+    expect([...numbersIn("At 06:40, a hundred and twenty-five deer; 7.5 metres; zero left; Ninety nine.")].sort((a, b) => a - b))
+      .toEqual([0, 6, 7.5, 25, 40, 99, 100]);
+  });
+
+  it("rejects an opinion or fiction label", () => {
+    expect(problemsOf(withShot(0, { line: "Opinion: a deer by the gate." })).join()).toMatch(/opinion or fiction label/u);
+    expect(problemsOf(withShot(0, { line: "A deer by the gate (just a story)." })).join()).toMatch(/opinion or fiction label/u);
+    expect(problemsOf(withShot(0, { line: "[Fiction] A deer by the gate." })).join()).toMatch(/opinion or fiction label/u);
+  });
+
+  it("rejects a line shown over a capture of another Moment than its sources'", () => {
+    // l3 is about the battery (k2): it is never shown over the deer (k1), and the deer line never over the battery card.
+    expect(problemsOf(withShot(6, { captureKey: "c1" })).join()).toMatch(/Moment that shows c3, not c1/u);
+    expect(problemsOf(withShot(0, { captureKey: "c3" })).join()).toMatch(/Moment that shows c1 or c2, not c3/u);
+    // A Belief or Memory leaves the capture open.
+    expect(problemsOf(withShot(5, { captureKey: "c3" }))).toEqual([]);
+  });
+
+  it("requires exactly one title card and one end card, at most one hook, and the end card last", () => {
+    const plan = fixturePlan();
+    const without = (part: string) => ({ ...plan, shots: plan.shots.filter((shot) => shot.part !== part) });
+    expect(problemsOf(without("title")).join()).toMatch(/0 title cards/u);
+    expect(problemsOf(without("end_card")).join()).toMatch(/0 end cards[\s\S]*end card is the last shot/u);
+    const twoHooks = { ...plan, shots: [plan.shots[0]!, plan.shots[0]!, ...plan.shots.slice(1)] };
+    expect(problemsOf(twoHooks).join()).toMatch(/2 hooks/u);
   });
 
   it("rejects a member's words given a voice, or member text that is not that member's own line", () => {

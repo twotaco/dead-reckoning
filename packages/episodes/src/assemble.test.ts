@@ -451,6 +451,45 @@ describe("assembleDay: Moments before Memories and Beliefs in the budget", () =>
   });
 });
 
+describe("assembleDay: the budget's order for Beliefs, and the day's fixed parts", () => {
+  const belief = (id: string, changedAt: string | null, formedAt: string | null = null) => ({
+    id, mateId: WATCHER, summary: `${id} ${"y".repeat(1_500)}`, disposition: "believes", formedAt, changedAt, earlier: [],
+    changedToday: false, observationIds: [], lineIds: [],
+  });
+
+  it("keeps the newest Beliefs first, by when they changed or formed, then by their place", async () => {
+    const records = day({ beliefs: [
+      belief("belief-old", "2026-11-01T00:00:00.000Z"), belief("belief-new", "2026-11-18T00:00:00.000Z"),
+      belief("belief-formed", null, "2026-11-10T00:00:00.000Z"), belief("belief-untimed", null),
+    ] });
+    // Room for every Moment and the two newest: changed on the 18th, and formed on the 10th.
+    const two = ready(await assemble(day({ beliefs: [belief("belief-new", "2026-11-18T00:00:00.000Z"), belief("belief-formed", null, "2026-11-10T00:00:00.000Z")] }), 1e9));
+    const material = ready(await assemble(records, JSON.stringify(shownMaterial(two)).length + 700));
+    expect(material.beliefs.map((item) => item.storedId)).toEqual(["belief-new", "belief-formed"]);
+    expect(material.moments).toHaveLength(two.moments.length);
+  });
+
+  it("trims the summary, then the oldest earlier episode, when the fixed parts alone are over, and names what went", async () => {
+    const episode = (dayNumber: number, length: number) => ({ localDate: `2026-11-${10 + dayNumber}`, dayNumber, title: `Day ${dayNumber}`,
+      summary: "z".repeat(length), openQuestions: [], cover: null });
+    const records = day({ summaryAtStart: "s".repeat(20_000), previousEpisodes: [episode(1, 20_000), episode(2, 100)] });
+    const full = ready(await assemble(day({ summaryAtStart: "", previousEpisodes: [episode(2, 100)] })));
+    const material = ready(await assemble(records, JSON.stringify(shownMaterial(full)).length + 600));
+    expect(material.leftOut?.trimmed).toEqual(["the World summary as it stood when the day began", "earlier episode Day 1"]);
+    expect(material.summaryAtStart).toBe("");
+    expect(material.previousEpisodes.map((item) => item.dayNumber)).toEqual([2]);
+    expect(material.moments).toHaveLength(full.moments.length);
+  });
+
+  it("skips the day, saying why, when no Moment fits at all", async () => {
+    const records = day({ facts: Array.from({ length: 30 }, (_, index) => ({
+      id: `fact-${index}`, statement: "f".repeat(500), since: at("08:00"), retiredAt: null, before: null, changedToday: false, observationIds: [], lineIds: [],
+    })) });
+    const result = await assemble(records, 5_000);
+    expect(result).toMatchObject({ kind: "insufficient", reason: expect.stringContaining("every Moment was left out") });
+  });
+});
+
 describe("assembleDay: too little to show (Requirement 21.7)", () => {
   it("reports a day with fewer than two captures instead of padding it", async () => {
     const empty = await assemble(day({ observations: [] }));

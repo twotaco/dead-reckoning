@@ -89,7 +89,7 @@ Rules that hold for every group:
     - "previously" uses the earlier episode's cover;
     - delete `EXPERIENCE_SERIES` from `daily-job.ts`.
     - _Requirements: 2.2, 4.3, 4.4, 5.3, 6.4_
-  - [ ] 7.3 `daily-job.ts`: store the plan with stored ids, the Day_Story, `openQuestions`, `leftOut` and the model id. Add `--plan-only --out DIR` to `cli/daily.ts`, which writes `plan.json` and `day.json` locally and stores and renders nothing.
+  - [ ] 7.3 `daily-job.ts`: store the plan with stored ids, the Day_Story, `openQuestions`, `leftOut` and the model id. An `EpisodePlanError` from the writer ends the episode `failed`, with its problems as the reason (Requirement 7.2). Add `--plan-only --out DIR` to `cli/daily.ts`, which writes `plan.json` and `day.json` locally and stores and renders nothing.
     - _Requirements: 3.8, 6.3, 6.5, 8.6_
   - [ ] 7.4 `apps/mission-control/src/Episodes.tsx`: show reviewers the throughline (or "No story today") and the Open_Questions under the summary.
     - _Requirements: 3.8_
