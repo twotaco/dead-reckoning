@@ -3,6 +3,7 @@
  *
  *   npm run episode:eval -- --record [--day NAME] [--mate MODEL] [--director MODEL]
  *   npm run episode:eval -- --reassemble [--day NAME]
+ *   npm run episode:eval -- --run [--writers A,B] [--judge MODEL] [--runs N] [--live DAY.json]
  *
  * --record plays each day's scene (apps/api/scripts/scenes/day-story-cottage.json, a Story_World, and day-calm-home.json, a
  * Watching_World) once through the scene-test machinery, the real Channel worker against an in-memory World. It turns that
@@ -13,20 +14,32 @@
  * --reassemble makes each recorded day's Day_Material again from its saved DayRecords, with no model call, after a change
  * to assembleDay.
  *
+ * --run makes Episode_Plans for each recorded day, and for a live day when --live names a plan-only run's day.json, with
+ * each writer (`--writers`, Kimi K3 and Gemini 3.8 Flash by default), `--runs` times each (3), without voice or render. It
+ * applies the checks to each and asks the Judge (`--judge`, Claude Opus on Bedrock) to score it, and the before plans too.
+ * A Gemini writer is asked through Vertex AI with the token in GOOGLE_ACCESS_TOKEN (from `gcloud auth print-access-token`).
+ * The fixture days' plans, verdicts and Scorecard go in apps/api/scripts/episodes/after/ and scorecard.md; a live day's go
+ * beside its day.json, in eval/, and never into the repository (Requirements 8.2 to 8.5).
+ *
  * The before plans in apps/api/scripts/episodes/before/ were made with the planner as it was before this story (task 5.2),
  * whose code was deleted afterwards (task 7.6); they stand as the comparison.
  *
- * --record calls hosted models, so it is never part of `npm test`. Pictures are the scenes' fixture JPEGs; no real person's
+ * --record and --run call hosted models, so neither is part of `npm test`. Pictures are the scenes' fixture JPEGs; no real person's
  * words or pictures are recorded.
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 
-import { assembleDay } from "@dead-reckoning/episodes";
+import { BedrockRuntimeClient, type ConverseCommand } from "@aws-sdk/client-bedrock-runtime";
+import {
+  assembleDay, EpisodePlanError, shownMaterial, validateEpisodePlan, writeEpisodePlan, type DayMaterial,
+} from "@dead-reckoning/episodes";
 import type { DayRecords } from "@dead-reckoning/postgres";
 
 import { BROKEN_DAY, dayRecords, describeMaterial, OVERLAY, overlayNote, overlayPictures, withOverlay } from "./episode-days.js";
+import { CRITERIA, judgePlan, scorecardRow, SCORECARD_HEADER, type RunResult } from "./episode-judge.js";
 import { play, type Scene } from "./scene-play.js";
+import { isGeminiModel, VertexChannelClient } from "../src/vertex-channel.js";
 
 const SCENES = "apps/api/scripts/scenes";
 const OUT = "apps/api/scripts/episodes";
@@ -80,7 +93,106 @@ if (flags.has("--record")) {
     }, null, 2)}\n`);
     process.stdout.write(`${day}: ${describeMaterial(assembled.material)} → ${file}\n`);
   }
+} else if (flags.has("--run")) {
+  await runEval();
 } else {
-  process.stderr.write("Usage: npm run episode:eval -- --record | --reassemble  [--day NAME] (see the file's header)\n");
+  process.stderr.write("Usage: npm run episode:eval -- --record | --reassemble | --run  [--day NAME] (see the file's header)\n");
   process.exit(2);
 }
+
+/** The after eval: each writer's plans for each day, checked and judged beside the before plans, and a Scorecard. */
+async function runEval(): Promise<void> {
+  const writers = (value("writers") ?? "global.moonshotai.kimi-k3,gemini-3.8-flash").split(",").map((item) => item.trim()).filter(Boolean);
+  const judgeModel = value("judge") ?? "us.anthropic.claude-opus-4-6-v1";
+  const runs = Number(value("runs") ?? 3);
+  if (!Number.isInteger(runs) || runs < 1) throw new Error(`--runs must be a whole number from 1, not ${value("runs")}`);
+  const bedrock = new BedrockRuntimeClient({ region: REGION });
+  const token = process.env.GOOGLE_ACCESS_TOKEN;
+  if (writers.some(isGeminiModel) && !token) throw new Error("A Gemini writer needs GOOGLE_ACCESS_TOKEN (gcloud auth print-access-token).");
+  const vertex = new VertexChannelClient({
+    project: process.env.GEMINI_GCP_PROJECT ?? "animates-world-1119", tokens: async () => token ?? "",
+    log: (message) => process.stderr.write(`${message}\n`),
+  });
+
+  // The days: the recorded fixture days in the repository, and the live day kept outside it.
+  const live = value("live");
+  const groups = [
+    { title: "Recorded fixture days", out: join(OUT, "after"), scorecard: join(OUT, "scorecard.md"),
+      days: days.map((day) => ({ name: day, dayFile: join(OUT, `${day}.day.json`), beforeDir: join(OUT, "before"), beforePrefix: day })) },
+    ...(live === undefined ? [] : [{ title: "Live day", out: join(dirname(live), "eval"), scorecard: join(dirname(live), "eval", "scorecard.md"),
+      days: [{ name: "live", dayFile: live, beforeDir: join(dirname(live), "before"), beforePrefix: basename(live, ".json") }] }]),
+  ];
+
+  for (const group of groups) {
+    const sections: string[] = [`# Episode_Eval: ${group.title}`, "", `Judge: ${judgeModel}. Runs per writer and day: ${runs}. Made ${new Date().toISOString()}.`, ""];
+    for (const day of group.days) {
+      const material = (JSON.parse(readFileSync(day.dayFile, "utf8")) as { material: DayMaterial }).material;
+      const rows: string[] = [];
+      // Before: the plans the writer made before this story, judged against the material it was given then.
+      const beforeFiles = existsSync(day.beforeDir) ? readdirSync(day.beforeDir).filter((file) => file.startsWith(`${day.beforePrefix}-`) && file.endsWith(".json")) : [];
+      const legacyMaterial = existsSync(join(day.beforeDir, `${day.beforePrefix}.material.json`))
+        ? (JSON.parse(readFileSync(join(day.beforeDir, `${day.beforePrefix}.material.json`), "utf8")) as { material: unknown }).material : material;
+      const before: RunResult[] = [];
+      let beforeWriter = "";
+      for (const file of beforeFiles.sort()) {
+        const saved = JSON.parse(readFileSync(join(day.beforeDir, file), "utf8")) as { ok: boolean; plan?: unknown; writer: string; seconds: number; problems?: string[]; error?: string };
+        beforeWriter = saved.writer;
+        const judged = saved.ok ? await judgeSafely(() => judgePlan(bedrock, judgeModel, legacyMaterial, saved.plan)) : null;
+        before.push({ passed: saved.ok, verdict: judged?.verdict ?? null, seconds: saved.seconds, inputTokens: 0, outputTokens: 0,
+          problems: saved.ok ? [] : [saved.error ?? "failed", ...(saved.problems ?? [])] });
+        writeOut(join(group.out, "before-judged", `${day.name}-${file}`), { file, verdict: judged?.verdict ?? null });
+      }
+      if (before.length > 0) rows.push(scorecardRow(`Before (${beforeWriter}, old writer)`, beforeWriter, before));
+      for (const writer of writers) {
+        const results: RunResult[] = [];
+        for (let run = 1; run <= runs; run += 1) {
+          let inputTokens = 0;
+          let outputTokens = 0;
+          const target = isGeminiModel(writer) ? vertex : bedrock;
+          const client = {
+            send: async (command: ConverseCommand, options?: { abortSignal?: AbortSignal }) => {
+              const response = await target.send(command, options) as { usage?: { inputTokens?: number | null; outputTokens?: number | null } };
+              inputTokens += response.usage?.inputTokens ?? 0;
+              outputTokens += response.usage?.outputTokens ?? 0;
+              return response;
+            },
+          };
+          const started = Date.now();
+          const made = await writeEpisodePlan(material, { region: REGION, modelId: writer, client })
+            .then((plan) => ({ ok: true as const, plan }))
+            .catch((error: unknown) => ({ ok: false as const, error: error instanceof Error ? error.message : String(error),
+              problems: error instanceof EpisodePlanError ? error.problems : [] }));
+          const seconds = (Date.now() - started) / 1000;
+          const judged = made.ok ? await judgeSafely(() => judgePlan(bedrock, judgeModel, shownMaterial(material), made.plan)) : null;
+          const result: RunResult = { passed: made.ok, verdict: judged?.verdict ?? null, seconds, inputTokens, outputTokens,
+            problems: made.ok ? validateEpisodePlan(made.plan, material) : [made.error, ...made.problems] };
+          results.push(result);
+          writeOut(join(group.out, writer.replaceAll(/[^a-z0-9.-]/giu, "_"), `${day.name}-${run}.json`), { writer, run, ...made, ...result });
+          process.stdout.write(`${day.name} ${writer} run ${run}: ${made.ok ? `"${made.plan.title}"` : `failed: ${made.error.slice(0, 160)}`}`
+            + `${judged === null ? "" : `, judged ${CRITERIA.map((criterion) => judged.verdict.scores[criterion]).join("/")}`}\n`);
+        }
+        rows.push(scorecardRow(writer, writer, results));
+      }
+      sections.push(`## ${day.name}`, "", SCORECARD_HEADER, ...rows, "");
+    }
+    sections.push("Scores are the Judge's, 1 to 5, averaged over the plans that passed the checks. \"Lines that add\" counts the lines the Judge quoted as adding what their sources do not hold. Which writer wins, and why, is for task 8.1 to write here.", "");
+    writeOut(group.scorecard, sections.join("\n"), true);
+    process.stdout.write(`Scorecard → ${group.scorecard}\n`);
+  }
+}
+
+/** A Judge that fails is reported and leaves that plan unjudged, so one bad answer does not end the eval. */
+async function judgeSafely<T>(judge: () => Promise<T>): Promise<T | null> {
+  try {
+    return await judge();
+  } catch (error) {
+    process.stderr.write(`The Judge failed on a plan, which stays unjudged: ${error instanceof Error ? error.message : String(error)}\n`);
+    return null;
+  }
+}
+
+function writeOut(path: string, value: unknown, text = false): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text ? String(value) : `${JSON.stringify(value, null, 2)}\n`);
+}
+
