@@ -17,14 +17,14 @@ Nothing the Mates or the Director are given changes. The Channel worker gains on
 |---|---|---|
 | `packages/postgres/src/episode-repository.ts` `loadDay` | Observations, media, `character_turn`, Mate names, last 3 episodes | Adds Channel_Lines, Thoughts, actions, World_Facts, Memories and Beliefs of the day, the Crew's profiles and voices, members' names, the World's description and Scenario, the Summary_Version at the start of the day, and earlier episodes' Open_Questions and covers. Drops `character_turn`. |
 | `packages/episodes/src/assemble.ts` | Flat items from Observations and old turns | `assembleDay(DayRecords, { dayNumber, fetchMedia, budget? })`: Day_Material grouped by Moment, with exclusions and a budget that keeps Moments before Memories and Beliefs. Also exports `withinBudget`, `shownMaterial`, `readingsOf` and `DAY_MATERIAL_BUDGET` |
-| `packages/episodes/src/legacy-assemble.ts`, `legacy-types.ts`, `legacy-plan.ts`, `legacy-validate.ts` | — | The old assembler (`assembleLegacyDay`, Observations only) and the old material, plan and shot types, and the old planner and its checks, kept for the current produce and render and the Episode_Eval's `--before` run until group 7 deletes them |
 | `packages/application/src/short-ids.ts` | Prefixes `m b l r p f` | Adds the `ShortIdPrefix` union with `c t a y e k`, and `ShortIds` is exported from the package. The Channel's keys are unchanged |
 | `packages/episodes/src/plan.ts` | One call, a hard-coded premise and two characters, and no retry on unreadable JSON | Story call and script call, World-driven instructions, schemas built per World, a retry on every failure |
 | `packages/episodes/src/validate.ts` | Visuals, beat order, words ≤ 24, 20 to 60 s | Adds the Requirement 7 checks |
 | `packages/episodes/src/types.ts` | `SPEAKERS = moulder, scullery, none` | Day_Material, Moment, Day_Story, Episode_Plan, Shot, and the stored plan's `StoredShot` and `StoredEpisodePlan`. Speakers are the Crew's keys, and a shot has a `kind` |
 | `packages/episodes/src/voice.ts` | `VOICES` map of two names | `speechVoiceFor` from `@dead-reckoning/application` |
 | `packages/episodes/src/render.ts` | Name from the speaker key, one caption style | Name from the Crew, a Thought style, member text with no voice, and the World's name as the series |
-| `packages/episodes/src/daily-job.ts` | `EXPERIENCE_SERIES` map | The World's name, plus a `--plan-only` run |
+| `packages/episodes/src/daily-job.ts` | `EXPERIENCE_SERIES` map | The World's name. A plan that failed twice ends the episode `failed` with its problems as the reason |
+| `packages/episodes/src/cli/daily.ts` | The daily task | Also `--plan-only --out DIR` (reads the day read-only and plans it) and `--render-only DIR` (renders such a folder's plan to an MP4 on the machine: captures read from the evidence bucket, Polly and ffmpeg, nothing stored or posted) |
 | `apps/mission-control/src/Episodes.tsx` | Title and summary | Adds the Day_Story throughline and the Open_Questions, for reviewers |
 | Migration `1762100000092_episodes_tell_the_world_s_story.sql` | — | Thoughts readable under `episode_write`, plus `app.world_summary_version` and its triggers |
 | `packages/application/src/memory.ts` | — | `stampBeliefs` |
@@ -289,11 +289,11 @@ The migration grants no write to the runtime role and weakens no policy. The mig
 `npm run episode:eval` runs `apps/api/scripts/episode-eval.ts`.
 
 - **Record** (`--record`). It plays `scenes/day-story-cottage.json` (a Story_World) and `scenes/day-calm-home.json` (a Watching_World) once through the scene-test machinery. It turns the in-memory World's rows into `DayRecords`, runs `assembleDay` and saves `apps/api/scripts/episodes/<scene>.day.json`. Pictures are the scene's fixture JPEGs, so no real person's words or pictures are included.
-- **Before.** The same command with `--before` runs today's `generateEpisodePlan` on the old-shaped material converted from the same day. It runs once, before the old planner is removed, and the plans are saved under `apps/api/scripts/episodes/before/`.
 - **Run** (`--writer MODEL --judge MODEL --runs 3`). For each recorded day it makes plans without voice or render, applies `validateEpisodePlan` and asks the Judge. Reports and the Scorecard go to `~/.animates-evals/episodes/`.
 - **Judge.** It scores 1 to 5 for: follows the day's story, fits the World, in character, grounded (quoting each line that adds what its sources don't hold) and easy to follow and worth watching for a newcomer (Requirement 8.3). The Judge gets the Day_Material and the plan, never the Day_Story alone.
 - **Scorecard.** For each day it shows code-check pass rates, Judge averages, cost and time, for the before plans and for each writer model (Requirement 8.4).
-- **Live day.** `node packages/episodes/dist/cli/daily.js --organization … --environment … --date … --plan-only --out DIR` assembles and plans a real day and writes `plan.json` and `day.json` to `DIR`, storing and rendering nothing. The owner runs it on the Mac with the runtime database URL, and the output stays local (Requirement 8.6).
+- **Before.** The before plans were made once, in task 5.2, with the planner as it was. That planner was deleted in task 7.6, and the plans stand as the comparison.
+- **Live day.** `node packages/episodes/dist/cli/daily.js --organization … --environment … [--date …] --plan-only --out DIR` reads a real day with an administrator's connection in one READ ONLY transaction (`loadDayReadOnly`, always rolled back; a role that does not bypass row security is refused), assembles and plans it, and writes `day.json`, `story.json`, `plan.json` and `calls.json` to `DIR`, storing and rendering nothing. `--render-only DIR` then renders that plan to an MP4 on the same machine. The owner runs both on the Mac, and the output stays local (Requirement 8.6).
 
 The eval calls hosted models, so it is never part of `npm test`.
 
