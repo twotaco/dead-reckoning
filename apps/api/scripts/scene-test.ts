@@ -328,6 +328,8 @@ async function play(file: string): Promise<Played> {
         if (at >= 0) worldFacts.splice(at, 1);
         return at >= 0;
       },
+      // No scene seeds clips, so a Mate's own Body has none to share.
+      deviceClips: async () => [],
       worldDecisions: async () => [...worldDecisions],
       addWorldDecision: async (_env: string, decision: { statement: string; status: "open" | "standing"; agreedBy: readonly string[]; sources: readonly unknown[]; importance?: number }) => {
         worldDecisions.push({ id: `decision-${++decisionCount}`, statement: decision.statement, status: decision.status, agreedBy: decision.agreedBy,
