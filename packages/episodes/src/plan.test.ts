@@ -1,0 +1,95 @@
+import type { ConverseCommand } from "@aws-sdk/client-bedrock-runtime";
+import { describe, expect, it } from "vitest";
+
+import { fixtureMaterial, fixturePlan } from "./day.fixture.js";
+import { EPISODE_INSTRUCTIONS, EpisodePlanError, scriptSchema, storySchema, writeEpisodePlan } from "./plan.js";
+
+const material = fixtureMaterial();
+const { story, ...script } = fixturePlan();
+const answer = (value: unknown) => ({ output: { message: { content: [{ text: typeof value === "string" ? value : JSON.stringify(value) }] } } });
+
+/** A stub model with the `send(ConverseCommand)` shape: it answers in turn, and keeps what it was asked. */
+function stub(...answers: readonly (unknown | Error)[]) {
+  const asked: { schema: string; text: string; system: string }[] = [];
+  const queue = [...answers];
+  return {
+    asked,
+    client: {
+      send: async (command: ConverseCommand) => {
+        const input = command.input as unknown as {
+          system: { text: string }[]; messages: { content: { text: string }[] }[];
+          outputConfig: { textFormat: { structure: { jsonSchema: { name: string } } } };
+        };
+        asked.push({ schema: input.outputConfig.textFormat.structure.jsonSchema.name, text: input.messages[0]!.content[0]!.text, system: input.system[0]!.text });
+        const next = queue.shift();
+        if (next instanceof Error) throw next;
+        return answer(next);
+      },
+    },
+  };
+}
+const config = (client: ReturnType<typeof stub>["client"]) => ({ region: "us-east-1", modelId: "test-model", client });
+
+describe("writeEpisodePlan (Requirements 3.1, 7.2)", () => {
+  it("settles the Day_Story, then writes the script from it", async () => {
+    const model = stub(story, script);
+    const plan = await writeEpisodePlan(material, config(model.client));
+    expect(plan).toEqual({ story, ...script });
+    expect(model.asked.map((call) => call.schema)).toEqual(["day_story", "episode_script"]);
+    // The script call is given the Day_Story, the chosen Moment in full and the others as digests, and no file paths.
+    const request = JSON.parse(model.asked[1]!.text) as { dayStory: unknown; moments: { key: string }[]; otherMoments: { key: string; digest: string }[] };
+    expect(request.dayStory).toEqual(story);
+    expect(request.moments.map((moment) => moment.key)).toEqual(["k1"]);
+    expect(request.otherMoments.map((moment) => moment.key)).toEqual(["k2", "k3"]);
+    expect(model.asked.map((call) => call.text).join()).not.toContain("/tmp/");
+  });
+
+  it("asks once more when an answer cannot be read, and uses the second", async () => {
+    const model = stub("{not json", story, script);
+    expect((await writeEpisodePlan(material, config(model.client))).title).toBe(script.title);
+    expect(model.asked[1]!.text).toContain("not valid JSON");
+  });
+
+  it("retries a story call the model failed", async () => {
+    const model = stub(new Error("throttled"), story, script);
+    expect((await writeEpisodePlan(material, config(model.client))).title).toBe(script.title);
+    expect(model.asked.map((call) => call.schema)).toEqual(["day_story", "day_story", "episode_script"]);
+    expect(model.asked[1]!.text).toContain("throttled");
+  });
+
+  it("asks again with the problems found, and fails with the reasons when the second answer fails too", async () => {
+    const bad = { ...script, shots: script.shots.map((shot) => ({ ...shot, speaker: shot.speaker === "m1" ? "m9" : shot.speaker })) };
+    const model = stub(story, bad, bad);
+    const error = await writeEpisodePlan(material, config(model.client)).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(EpisodePlanError);
+    expect((error as EpisodePlanError).problems.join()).toMatch(/m9 is not a Mate of the Crew/u);
+    expect(model.asked[2]!.text).toContain("m9 is not a Mate of the Crew");
+  });
+
+  it("fails a story that cites nothing twice, before any script is written", async () => {
+    const uncited = { ...story, moments: [{ momentKey: "k1", why: "", cites: [] }] };
+    const model = stub(uncited, uncited);
+    await expect(writeEpisodePlan(material, config(model.client))).rejects.toThrow(/day story failed twice/u);
+    expect(model.asked.map((call) => call.schema)).toEqual(["day_story", "day_story"]);
+  });
+
+  it("builds its enums from this day's keys only", () => {
+    const enumOf = (schema: unknown, ...path: string[]) => path.reduce((node: unknown, key) => (node as Record<string, unknown>)[key], schema) as { enum: string[] };
+    const storyShape = storySchema(material);
+    expect(enumOf(storyShape, "properties", "moments", "items", "properties", "momentKey").enum).toEqual(["k1", "k2", "k3"]);
+    expect(enumOf(storyShape, "properties", "centre", "items").enum).toEqual(["m1", "m2"]);
+    // Citations name records of the day, never an earlier episode's cover.
+    const cites = enumOf(storyShape, "properties", "moments", "items", "properties", "cites", "items").enum;
+    expect(cites).toContain("t2");
+    expect(cites).not.toContain("c9");
+    const shot = (scriptSchema(material) as { properties: { shots: { items: unknown } } }).properties.shots.items;
+    expect(enumOf(shot, "properties", "captureKey").enum).toEqual(["", "c1", "c2", "c3", "c9"]);
+    expect(enumOf(shot, "properties", "speaker").enum).toEqual(["", "m1", "m2", "y1"]);
+    // Sources: the Mates' own lines and Thoughts, Memories kept today, Beliefs changed today, and members' lines; never a card.
+    expect(enumOf(shot, "properties", "sources", "items").enum.sort()).toEqual(["b1", "e1", "l1", "l2", "l3", "t1", "t2", "t3"]);
+  });
+
+  it("names no World, Mate, member or premise in its instructions", () => {
+    for (const name of ["Fixture World", "Watcher", "Wanderer", "Sam"]) expect(EPISODE_INSTRUCTIONS).not.toContain(name);
+  });
+});

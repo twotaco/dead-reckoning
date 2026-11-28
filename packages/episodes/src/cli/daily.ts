@@ -1,7 +1,7 @@
 // Makes one world's Daily Episode draft. Runs as a one-off ECS task, started
 // daily by EventBridge Scheduler or on demand from Mission Control.
 // Usage: node packages/episodes/dist/cli/daily.js --organization <id> --environment <id> [--date YYYY-MM-DD]
-// Env: SUPABASE_RUNTIME_DATABASE_URL, EVIDENCE_BUCKET, AWS_REGION, BEDROCK_MODEL_ID
+// Env: SUPABASE_RUNTIME_DATABASE_URL, EVIDENCE_BUCKET, AWS_REGION, EPISODE_MODEL_ID (the Episode_Writer's model)
 import { parseArgs } from "node:util";
 
 import { S3Client } from "@aws-sdk/client-s3";
@@ -41,7 +41,7 @@ try {
     s3: new S3Client({ region }),
     bucket,
     region,
-    modelId: process.env.BEDROCK_MODEL_ID ?? "global.moonshotai.kimi-k3",
+    modelId: process.env.EPISODE_MODEL_ID ?? "global.moonshotai.kimi-k3",
   }, {
     organizationId: values.organization,
     environmentId: values.environment,
