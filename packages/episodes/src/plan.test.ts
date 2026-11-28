@@ -44,12 +44,21 @@ describe("writeEpisodePlan (Requirements 3.1, 7.2)", () => {
     expect(request.dayStory).toEqual(story);
     expect(request.moments.map((moment) => moment.key)).toEqual(["k1", "k2"]);
     expect(request.otherMoments.map((moment) => moment.key)).toEqual(["k3"]);
+    expect((request as unknown as { forTheClose: unknown[] }).forTheClose).toEqual([]);
     // Nor any stored id: the fixture's are all "stored-…", "obs-…", "mate-…", "user-…", "line-…", "thought-…" and the like.
     const sent = model.asked.map((call) => call.text).join();
     expect(sent).not.toContain("/tmp/");
     for (const stored of ["stored-", "obs-", "mate-1", "user-1", "line-1", "thought-1", "action-1", "fact-1", "belief-1", "memory-1"]) {
       expect(sent).not.toContain(stored);
     }
+  });
+
+  it("gives the script what the story's changed and open items cite from other moments, for the close", async () => {
+    const closing = { ...story, moments: [story.moments[0]!], open: [{ text: "Will the battery hold?", cites: ["l3"] }] };
+    const model = stub(closing, script);
+    await writeEpisodePlan(material, config(model.client));
+    const request = JSON.parse(model.asked[1]!.text) as { forTheClose: { key: string; lines: { key: string }[]; captures: { key: string }[] }[] };
+    expect(request.forTheClose).toEqual([expect.objectContaining({ key: "k2", lines: [expect.objectContaining({ key: "l3" })], captures: [expect.objectContaining({ key: "c3" })] })]);
   });
 
   it("asks once more when an answer cannot be read, and uses the second", async () => {
@@ -76,8 +85,8 @@ describe("writeEpisodePlan (Requirements 3.1, 7.2)", () => {
     const model = stub(story, bad, bad);
     const error = await writeEpisodePlan(material, config(model.client)).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(EpisodePlanError);
-    expect((error as EpisodePlanError).problems.join()).toMatch(/m9 is not a Mate of the Crew/u);
-    expect(model.asked[2]!.text).toContain("m9 is not a Mate of the Crew");
+    expect((error as EpisodePlanError).problems.join()).toMatch(/spoken by m9, who is not a Mate of the Crew/u);
+    expect(model.asked[2]!.text).toContain("spoken by m9, who is not a Mate of the Crew");
     // Asked again, the model sees its earlier answer too.
     expect(model.asked[2]!.text).toContain(`Your previous answer was:\n${JSON.stringify(bad)}`);
   });
@@ -121,6 +130,12 @@ describe("writeEpisodePlan (Requirements 3.1, 7.2)", () => {
     const narrowed = (scriptSchema(material, onlyDeer) as { properties: { shots: { items: unknown } } }).properties.shots.items;
     expect(enumOf(narrowed, "properties", "captureKey").enum).toEqual(["", "c1", "c2", "c9"]);
     expect(enumOf(narrowed, "properties", "sources", "items").enum.sort()).toEqual(["b1", "e1", "l1", "l2", "t1", "t2"]);
+    // What the story's changed and open items cite is offered too, for the settled and close shots.
+    const closing = { ...onlyDeer, open: [{ text: "Will the battery hold?", cites: ["l3"] }] };
+    const widened = (scriptSchema(material, closing) as { properties: { shots: { items: unknown } } }).properties.shots.items;
+    expect(enumOf(widened, "properties", "captureKey").enum).toEqual(["", "c1", "c2", "c3", "c9"]);
+    expect(enumOf(widened, "properties", "sources", "items").enum).toContain("l3");
+    expect(enumOf(widened, "properties", "sources", "items").enum).not.toContain("t3");
     // A story with no throughline leaves the whole day open.
     const none = { ...story, noThroughline: true, throughline: "", moments: [] };
     const open = (scriptSchema(material, none) as { properties: { shots: { items: unknown } } }).properties.shots.items;

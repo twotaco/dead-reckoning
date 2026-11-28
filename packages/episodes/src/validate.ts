@@ -59,19 +59,39 @@ export function citableKeys(material: DayMaterial): string[] {
   return [...dayKeys(material)].filter(([, item]) => !(item.kind === "capture" && item.cover)).map(([key]) => key);
 }
 
+/** The parts that tell what settled the day and what changed or is still open. */
+export const CLOSING_PARTS: ReadonlySet<string> = new Set(["settled", "close"]);
+
+/** What a part of the script may show and cite: captures, and lines and Thoughts as sources. */
+export type Scope = Readonly<{ captures: Set<string>; lines: Set<string> }>;
+
 /**
  * What the script may use once the Day_Story has chosen its Moments: their captures, and their lines and Thoughts as
- * sources. Memories, Beliefs and earlier episodes' covers stay open to it. A story with no Moments leaves the whole day open.
+ * sources. The settled and close parts may also use what the story's `changed` and `open` items cite: a cited line or
+ * Thought, a cited capture, and the captures of the Moments those come from. Memories, Beliefs and earlier episodes'
+ * covers stay open to every part. A story with no Moments leaves the whole day open (null).
  */
-export function chosenScope(material: DayMaterial, story: DayStory): Readonly<{ captures: Set<string>; lines: Set<string> }> | null {
+export function chosenScope(material: DayMaterial, story: DayStory): Readonly<{ moments: Scope; closing: Scope }> | null {
   const chosen = new Set(story.moments.map((moment) => moment.momentKey));
   const moments = material.moments.filter((moment) => chosen.has(moment.key));
   if (moments.length === 0) return null;
-  return {
-    captures: new Set(moments.flatMap((moment) => moment.captures.map((capture) => capture.key))),
-    lines: new Set(moments.flatMap((moment) => [...moment.lines.map((line) => line.key), ...moment.thoughts.map((thought) => thought.key)])),
-  };
+  const scopeOf = (from: typeof moments): Scope => ({
+    captures: new Set(from.flatMap((moment) => moment.captures.map((capture) => capture.key))),
+    lines: new Set(from.flatMap((moment) => [...moment.lines.map((line) => line.key), ...moment.thoughts.map((thought) => thought.key)])),
+  });
+  const base = scopeOf(moments);
+  const cited = new Set([...story.changed, ...story.open].flatMap((item) => item.cites));
+  const closing: Scope = { captures: new Set(base.captures), lines: new Set(base.lines) };
+  for (const moment of material.moments) {
+    const items = [...moment.lines, ...moment.thoughts].filter((item) => cited.has(item.key));
+    for (const item of items) closing.lines.add(item.key);
+    const shows = moment.captures.filter((capture) => cited.has(capture.key));
+    for (const capture of shows) closing.captures.add(capture.key);
+    if (cited.has(moment.key) || items.length > 0) for (const capture of moment.captures) closing.captures.add(capture.key);
+  }
+  return { moments: base, closing };
 }
+
 
 /** A Line_Source of a Mate: its own line or Thought of the day, a Memory it kept that day, or a Belief formed or changed that day. */
 export function isLineSourceOf(item: KeyedItem | undefined, mateKey: string): boolean {
@@ -160,26 +180,26 @@ export function validateDayStory(story: DayStory, material: DayMaterial): string
   const citable = new Set(citableKeys(material));
   const crew = new Set(material.crew.map((mate) => mate.key));
   const checkCites = (where: string, cites: readonly string[]) => {
-    if (cites.length === 0) problems.push(`${where} cites nothing; cite the records of the day it rests on.`);
-    for (const key of cites) if (!citable.has(key)) problems.push(`${where} cites ${key}, which is not a record of the day.`);
+    if (cites.length === 0) problems.push(`${where} cites nothing; cite the keys of the records it rests on (lines l…, Thoughts t…, captures c…).`);
+    for (const key of cites) if (!citable.has(key)) problems.push(`${where} cites ${key}, which is not in the day's material; cite only keys you were given.`);
   };
   if (story.noThroughline) {
-    if (story.throughline.trim() !== "") problems.push("A Day_Story with no throughline leaves the throughline empty.");
+    if (story.throughline.trim() !== "") problems.push("The Day_Story says noThroughline but has a throughline; empty the throughline, or set noThroughline to false.");
   } else {
-    if (story.throughline.trim() === "") problems.push("The Day_Story needs a throughline, or noThroughline.");
-    if (story.moments.length === 0) problems.push("The throughline needs one to three Moments that carry it.");
+    if (story.throughline.trim() === "") problems.push("The Day_Story's throughline is empty; write one, or set noThroughline to true if the day has none.");
+    if (story.moments.length === 0) problems.push("The Day_Story has a throughline but names no Moment; name one to three Moments (k…) that carry it.");
   }
   // Every shot but the cards shows a capture of the chosen Moments, so a day with anything to show chooses one that has it.
   const pictured = new Set(material.moments.filter((moment) => moment.captures.length > 0).map((moment) => moment.key));
   if (pictured.size > 0 && story.moments.length > 0 && !story.moments.some((moment) => pictured.has(moment.momentKey))) {
-    problems.push(`None of the chosen Moments has a capture to show; choose at least one of ${[...pictured].join(", ")}.`);
+    problems.push(`None of the chosen Moments has a capture to show, so no shot could show anything; choose at least one of ${[...pictured].join(", ")}.`);
   }
-  if (story.moments.length > MAX_STORY_MOMENTS) problems.push(`The Day_Story names ${story.moments.length} Moments; name at most ${MAX_STORY_MOMENTS}.`);
+  if (story.moments.length > MAX_STORY_MOMENTS) problems.push(`The Day_Story names ${story.moments.length} Moments; keep the ${MAX_STORY_MOMENTS} that carry the throughline best.`);
   story.moments.forEach((moment, index) => {
-    if (keys.get(moment.momentKey)?.kind !== "moment") problems.push(`Story moment ${index + 1}: ${moment.momentKey} is not a Moment of the day.`);
+    if (keys.get(moment.momentKey)?.kind !== "moment") problems.push(`Story moment ${index + 1} names ${moment.momentKey}, which is not a Moment of the day; use a Moment key (k…).`);
     checkCites(`Story moment ${index + 1} (${moment.momentKey})`, moment.cites);
   });
-  for (const key of story.centre) if (!crew.has(key)) problems.push(`The centre names ${key}, which is not a Mate of the Crew.`);
+  for (const key of story.centre) if (!crew.has(key)) problems.push(`The centre names ${key}, which is not a Mate of the Crew; use the keys of the crew (m…).`);
   story.changed.forEach((item, index) => checkCites(`What changed ${index + 1}`, item.cites));
   story.open.forEach((item, index) => checkCites(`What is open ${index + 1}`, item.cites));
   return problems;
@@ -199,11 +219,11 @@ export function validateEpisodePlan(plan: EpisodePlan, material: DayMaterial, st
   const crew = new Set(material.crew.map((mate) => mate.key));
   const members = new Set(material.members.map((member) => member.key));
   const scope = chosenScope(material, story);
-  if (plan.title.trim() === "") problems.push("The plan needs a title.");
-  if (plan.shots.length === 0) problems.push("The plan has no shots.");
+  if (plan.title.trim() === "") problems.push("The title is empty; give the episode a title of 2 to 6 words.");
+  if (plan.shots.length === 0) problems.push("The plan has no shots; write the episode's shots.");
   plan.openQuestions.forEach((question, index) => {
-    if (question.cites.length === 0) problems.push(`Open question ${index + 1} cites nothing; cite what left it open.`);
-    for (const key of question.cites) if (!citable.has(key)) problems.push(`Open question ${index + 1} cites ${key}, which is not a record of the day.`);
+    if (question.cites.length === 0) problems.push(`Open question ${index + 1} cites nothing; cite the keys of what left it open.`);
+    for (const key of question.cites) if (!citable.has(key)) problems.push(`Open question ${index + 1} cites ${key}, which is not in the day's material; cite only keys you were given.`);
   });
 
   let lastPart = -1;
@@ -211,109 +231,110 @@ export function validateEpisodePlan(plan: EpisodePlan, material: DayMaterial, st
   plan.shots.forEach((shot, index) => {
     const at = `Shot ${index + 1} (${shot.part})`;
     const partIndex = PARTS.indexOf(shot.part);
-    if (partIndex < 0) problems.push(`${at}: unknown part.`);
-    else if (partIndex < lastPart) problems.push(`${at}: parts must follow the episode's order (${PARTS.join(", ")}).`);
+    if (partIndex < 0) problems.push(`${at} has an unknown part; use one of ${PARTS.join(", ")}.`);
+    else if (partIndex < lastPart) problems.push(`${at} comes after a later part; put the shots in the episode's order (${PARTS.join(", ")}), moving this one earlier or changing its part.`);
     lastPart = Math.max(lastPart, partIndex);
 
     // What is on screen.
     const shown = shot.captureKey === "" ? undefined : keys.get(shot.captureKey);
     const capture = shown?.kind === "capture" ? shown : undefined;
     if (CARD_PARTS.has(shot.part)) {
-      if (shot.captureKey !== "") problems.push(`${at}: a title or end card shows no capture.`);
+      if (shot.captureKey !== "") problems.push(`${at} shows ${shot.captureKey}, but a title or end card shows no capture; leave its captureKey empty.`);
     } else if (capture === undefined) {
-      problems.push(`${at}: must show a still, clip or reading of the day, not ${shot.captureKey || "nothing"}.`);
+      problems.push(`${at} shows ${shot.captureKey || "nothing"}; every shot but the title and end cards shows a capture (c…) of the day.`);
     } else if (shot.part === "previously" && !capture.cover) {
-      problems.push(`${at}: "previously" shows an earlier episode's cover, not ${shot.captureKey}.`);
+      problems.push(`${at} shows ${shot.captureKey}, but a "previously" shot shows an earlier episode's cover; use the cover's key, or change the part.`);
     } else if (shot.part !== "previously" && capture.cover) {
-      problems.push(`${at}: an earlier episode's cover belongs only in "previously".`);
-    } else if (!capture.cover && scope !== null && !scope.captures.has(capture.capture.key)) {
-      problems.push(`${at}: ${capture.capture.key} is not a capture of the Moments the Day_Story chose.`);
+      problems.push(`${at} shows an earlier episode's cover (${shot.captureKey}); only a "previously" shot shows one, so show a capture of today.`);
+    } else if (!capture.cover && scope !== null && !(CLOSING_PARTS.has(shot.part) ? scope.closing : scope.moments).captures.has(capture.capture.key)) {
+      problems.push(`${at} shows ${capture.capture.key}, which is not a capture of the Moments the Day_Story chose${CLOSING_PARTS.has(shot.part) ? " or of what its changed and open items cite" : ""}; show one of those.`);
     }
 
     // Who speaks, and from what.
     const words = wordCount(shot.line);
     const sources = shot.sources.map((key) => ({ key, item: keys.get(key) }));
     for (const source of sources) {
-      if (source.item === undefined) problems.push(`${at}: source ${source.key} is not in the day's material.`);
-      else if ((source.item.kind === "line" || source.item.kind === "thought") && scope !== null && !scope.lines.has(source.key)) {
-        problems.push(`${at}: ${source.key} is not a line or Thought of the Moments the Day_Story chose.`);
+      if (source.item === undefined) problems.push(`${at} cites ${source.key}, which is not in the day's material; cite only keys you were given.`);
+      else if ((source.item.kind === "line" || source.item.kind === "thought") && scope !== null
+        && !(CLOSING_PARTS.has(shot.part) ? scope.closing : scope.moments).lines.has(source.key)) {
+        problems.push(`${at} cites ${source.key}, which is not a line or Thought of the Moments the Day_Story chose${CLOSING_PARTS.has(shot.part) ? " or of what its changed and open items cite" : ""}; cite one of those, or a Memory or Belief.`);
       }
     }
     if (shot.kind === "none") {
-      if (words > 0 || shot.speaker !== "" || shot.sources.length > 0) problems.push(`${at}: a shot with no line has no speaker and no sources.`);
+      if (words > 0 || shot.speaker !== "" || shot.sources.length > 0) problems.push(`${at} has kind none but a line, speaker or sources; empty them, or give the line a kind and its sources.`);
     } else if (shot.kind === "said" || shot.kind === "thought") {
-      if (!crew.has(shot.speaker)) problems.push(`${at}: the speaker ${shot.speaker || "(none)"} is not a Mate of the Crew.`);
-      if (words === 0) problems.push(`${at}: the speaker has no line.`);
-      if (shot.sources.length === 0) problems.push(`${at}: the line cites no Line_Source.`);
+      if (!crew.has(shot.speaker)) problems.push(`${at} is spoken by ${shot.speaker || "nobody"}, who is not a Mate of the Crew; give it a Mate's key (m…), or make a member's words member_text.`);
+      if (words === 0) problems.push(`${at} has a speaker but no line; write the line, or make the shot kind none.`);
+      if (shot.sources.length === 0) problems.push(`${at} cites no source; cite the speaker's own line, Thought, Memory kept today or Belief changed today that the line comes from.`);
       for (const source of sources) {
         if (source.item !== undefined && !isLineSourceOf(source.item, shot.speaker)) {
-          problems.push(`${at}: ${source.key} is not one of ${shot.speaker}'s own lines, Thoughts, Memories kept today or Beliefs changed today.`);
+          problems.push(`${at} cites ${source.key}, which is not ${shot.speaker}'s own line, Thought, Memory kept today or Belief changed today; cite the speaker's own, or give the line to whoever said or thought it.`);
         }
       }
       // A Thought is shown as a thought: a said line cites the line the Thought became, never the Thought.
       if (shot.kind === "said" && sources.some((source) => source.item?.kind === "thought")) {
-        problems.push(`${at}: it cites a Thought, so it is shown as a thought; a said line cites the line the Thought became.`);
+        problems.push(`${at} is marked said but cites a Thought; mark it thought, or keep it said and cite the Mate's line (l…) instead of the Thought.`);
       }
       // Only a Thought is shown as thinking: a line from what a Mate said is never labelled as its thought.
       if (shot.kind === "thought" && !sources.some((source) => source.item?.kind === "thought")) {
-        problems.push(`${at}: a line shown as a thought cites at least one of the Mate's Thoughts.`);
+        problems.push(`${at} is marked thought but cites no Thought; cite the Mate's Thought (t…), or mark it said and cite their line (l…).`);
       }
       // Nothing its sources do not hold: every number in the line is in them, and it shares a word with them.
       const told = sources.flatMap((source) => (source.item !== undefined && "text" in source.item ? [source.item.text] : [])).join(" ");
       if (words > 0 && told !== "") {
         const held = numbersIn(told);
         const added = [...numbersIn(shot.line)].filter((value) => !held.has(value));
-        if (added.length > 0) problems.push(`${at}: the line states ${added.join(", ")}, which its sources do not.`);
+        if (added.length > 0) problems.push(`${at} says ${added.join(", ")}, which its sources do not; use only the numbers its sources state, or cite the source that states it.`);
         const shared = contentWords(told);
-        if (![...contentWords(shot.line)].some((word) => shared.has(word))) problems.push(`${at}: the line shares no word with its sources.`);
+        if (![...contentWords(shot.line)].some((word) => shared.has(word))) problems.push(`${at} shares no word with its sources, so it does not say what they say; keep their words for things, or cite the source the line comes from.`);
       }
-      if (FICTION_LABEL.test(shot.line)) problems.push(`${at}: the line carries an opinion or fiction label.`);
-      if (CLOCK_TIME.test(shot.line)) problems.push(`${at}: the line says a clock time; the shot's stamp shows the time, so leave it out.`);
+      if (FICTION_LABEL.test(shot.line)) problems.push(`${at} carries a label such as opinion or fiction; take the label out.`);
+      if (CLOCK_TIME.test(shot.line)) problems.push(`${at} says a clock time; the shot's stamp shows the time, so take the time out of the line.`);
       // A line about a picture shows that picture.
       if (capture !== undefined && capture.capture.kind !== "reading") {
         const pictures = new Set(sources.flatMap((source) => (source.item?.kind === "line" ? source.item.captureKeys
           : source.item?.kind === "thought" ? source.item.momentCaptureKeys : []))
           .filter((key) => { const item = keys.get(key); return item?.kind === "capture" && item.capture.kind !== "reading"; }));
         if (pictures.size > 0 && !pictures.has(capture.capture.key)) {
-          problems.push(`${at}: its line is about ${[...pictures].join(" or ")}, so the shot shows that picture, not ${capture.capture.key}.`);
+          problems.push(`${at} shows ${capture.capture.key}, but its line is about ${[...pictures].join(" or ")}; show that picture.`);
         }
       }
     } else if (shot.kind === "member_text") {
-      if (!members.has(shot.speaker)) problems.push(`${at}: member text belongs to a member, not ${shot.speaker || "(none)"}.`);
+      if (!members.has(shot.speaker)) problems.push(`${at} is member_text from ${shot.speaker || "nobody"}, who is not a member; give it the member's key (y…), or make it a Mate's said line.`);
       const only = sources.length === 1 ? sources[0]!.item : undefined;
       if (only?.kind !== "line" || only.by !== "member" || only.speaker !== shot.speaker) {
-        problems.push(`${at}: member text cites exactly one line, that member's own.`);
+        problems.push(`${at} is member_text but does not cite exactly one line of that member; cite only the member's own line (l…).`);
       } else if (trimmed(shot.line) === "" || !only.text.includes(trimmed(shot.line))) {
-        problems.push(`${at}: member text shows the member's own words as they wrote them, not reworded.`);
+        problems.push(`${at} rewords the member's line; show their own words as they wrote them, or a part of them.`);
       }
     } else {
-      problems.push(`${at}: unknown kind of line.`);
+      problems.push(`${at} has an unknown kind; use said, thought, member_text or none.`);
     }
     // Every captured shot with a line shows a capture of its sources' Moments, when they have any: a line about the deer is
     // never shown over the battery's card. Sources in a Moment with no capture, and Memories and Beliefs, leave it open.
     if (capture !== undefined && !capture.cover && shot.kind !== "none") {
       const own = new Set(sources.flatMap((source) => (source.item?.kind === "line" || source.item?.kind === "thought" ? source.item.momentCaptures : [])));
       if (own.size > 0 && !own.has(capture.capture.key)) {
-        problems.push(`${at}: its sources are of a Moment that shows ${[...own].join(" or ")}, not ${capture.capture.key}.`);
+        problems.push(`${at} shows ${capture.capture.key}, but its sources are of a Moment that shows ${[...own].join(" or ")}; show one of those.`);
       }
     }
-    if (shot.kind !== "member_text" && members.has(shot.speaker)) problems.push(`${at}: a member's words are never voiced.`);
-    if (words > MAX_LINE_WORDS) problems.push(`${at}: the line has ${words} words; keep it to ${MAX_LINE_WORDS} at most.`);
-    if (sentenceCount(shot.line) > MAX_LINE_SENTENCES) problems.push(`${at}: the line has more than ${MAX_LINE_SENTENCES} sentences.`);
-    if (!(shot.seconds > 0)) problems.push(`${at}: seconds must be positive.`);
+    if (shot.kind !== "member_text" && members.has(shot.speaker)) problems.push(`${at} gives a member's words a voice; make it member_text.`);
+    if (words > MAX_LINE_WORDS) problems.push(`${at} has ${words} words; shorten it to ${MAX_LINE_WORDS} at most (4 to 14 is best).`);
+    if (sentenceCount(shot.line) > MAX_LINE_SENTENCES) problems.push(`${at} has more than ${MAX_LINE_SENTENCES} sentences; cut it to ${MAX_LINE_SENTENCES} at most.`);
+    if (!(shot.seconds > 0)) problems.push(`${at} has no length; give it seconds above 0.`);
     // The length is estimated as the render times it: a voiced line by its words, a member's words as long as they take to read.
     total += shotSeconds(shot);
   });
 
   const count = (part: string) => plan.shots.filter((shot) => shot.part === part).length;
   if (plan.shots.length > 0) {
-    if (count("title") !== 1) problems.push(`The plan has ${count("title")} title cards; it has exactly one.`);
-    if (count("end_card") !== 1) problems.push(`The plan has ${count("end_card")} end cards; it has exactly one.`);
-    if (count("hook") > 1) problems.push(`The plan has ${count("hook")} hooks; it has at most one.`);
-    if (plan.shots.at(-1)!.part !== "end_card") problems.push("The end card is the last shot.");
+    if (count("title") !== 1) problems.push(`The plan has ${count("title")} title cards; keep exactly one, after the hook.`);
+    if (count("end_card") !== 1) problems.push(`The plan has ${count("end_card")} end cards; keep exactly one, as the last shot.`);
+    if (count("hook") > 1) problems.push(`The plan has ${count("hook")} hooks; keep one at most, the first shot.`);
+    if (plan.shots.at(-1)!.part !== "end_card") problems.push("The last shot is not the end card; end with one end card.");
   }
   if (plan.shots.length > 0 && (total < MIN_EPISODE_SECONDS || total > MAX_EPISODE_SECONDS)) {
-    problems.push(`The shots come to about ${total.toFixed(1)}s as rendered; keep the episode between ${MIN_EPISODE_SECONDS} and ${MAX_EPISODE_SECONDS}s.`);
+    problems.push(`The shots come to about ${total.toFixed(1)}s as rendered; ${total > MAX_EPISODE_SECONDS ? "drop shots or shorten lines" : "add shots or lines"} to land between ${MIN_EPISODE_SECONDS} and ${MAX_EPISODE_SECONDS}s.`);
   }
   return problems;
 }

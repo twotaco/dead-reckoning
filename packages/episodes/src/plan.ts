@@ -35,7 +35,7 @@ export const SCRIPT_TASK = `Write the episode's shots from the Day_Story, in thi
 7 close: what changed and what is still open.
 8 end_card: captureKey empty, kind none.
 
-Every shot except the title and end cards shows one capture by its key, from the moments given in full (or an earlier episode's cover for "previously"). The other moments are for context only. When a line is about a picture, show the picture its source was about.
+Every shot except the title and end cards shows one capture by its key, from the moments given in full (or an earlier episode's cover for "previously"). The settled and close shots may also show and cite what the Day_Story's changed and open items cite, and the captures of their moments. The other moments are for context only. When a line is about a picture, show the picture its source was about.
 Lines. Every spoken line belongs to a Mate of the crew (speaker, its key) and cites in sources one or more of that same Mate's own lines, thoughts, memories kept today or beliefs changed today. A line may shorten, join or reword its sources for speech, in the Mate's own voice: four to fourteen words, at most two sentences. It adds no event, reading, claim or feeling that its sources do not hold: every number in it comes from its sources, and it keeps their own words for things. It carries no labels such as "opinion" or "fiction". A thought is always shown as a thought, never as said: a line that cites a thought, said aloud or not, has kind thought; a said line cites the Mate's line, never the thought behind it. A member's words may appear only as member_text: the member's key as speaker, exactly one source, that member's own line, in their own words as they wrote them (you may leave out the start or the end), never voiced. A shot with a line shows a capture of the same moment as its sources when that moment has one. A shot with nobody speaking has kind none, an empty speaker, an empty line and no sources.
 seconds: about 2.6 words a second of speech plus a short pause. Add up the seconds: the whole episode lasts 20 to 60 seconds, so about eight to twelve shots; choose fewer, stronger lines rather than more.
 Never say a clock time such as 06:40: the shot's time stamp shows it.
@@ -103,9 +103,11 @@ export function storySchema(material: DayMaterial): Record<string, unknown> {
  */
 export function scriptSchema(material: DayMaterial, story: DayStory): Record<string, unknown> {
   const scope = chosenScope(material, story);
+  // One schema serves every part, so it offers what the settled and close parts may use, the widest; the checks hold each
+  // part to its own.
   const keys = new Map([...dayKeys(material)].filter(([key, item]) => scope === null
-    || (item.kind === "capture" ? item.cover || scope.captures.has(key)
-      : item.kind === "line" || item.kind === "thought" ? scope.lines.has(key) : true)));
+    || (item.kind === "capture" ? item.cover || scope.closing.captures.has(key)
+      : item.kind === "line" || item.kind === "thought" ? scope.closing.lines.has(key) : true)));
   const captures = [...keys].filter(([, item]) => item.kind === "capture").map(([key]) => key);
   const speakers = [...material.crew.map((mate) => mate.key), ...material.members.map((member) => member.key)];
   // A source is a Mate's own Line_Source or a member's line.
@@ -165,6 +167,15 @@ export async function writeEpisodePlan(material: DayMaterial, config: WriterConf
     otherMoments: shown.moments.filter((moment) => chosen.size > 0 && !chosen.has(moment.key)).map((moment) => ({
       key: moment.key, localTime: moment.localTime, digest: digestOf(moment),
     })),
+    // For the settled and close shots: what the Day_Story's changed and open items cite from other moments, with those
+    // moments' captures.
+    forTheClose: shown.moments.filter((moment) => chosen.size > 0 && !chosen.has(moment.key)).flatMap((moment) => {
+      const cited = new Set([...story.changed, ...story.open].flatMap((item) => item.cites));
+      const lines = moment.lines.filter((line) => cited.has(line.key));
+      const thoughts = moment.thoughts.filter((thought) => cited.has(thought.key));
+      return cited.has(moment.key) || lines.length > 0 || thoughts.length > 0 || moment.captures.some((capture) => cited.has(capture.key))
+        ? [{ key: moment.key, localTime: moment.localTime, captures: moment.captures, lines, thoughts }] : [];
+    }),
     facts: shown.facts, beliefs: shown.beliefs, memories: shown.memories,
     previousEpisodes: shown.previousEpisodes,
   }, readScript, (value) => validateEpisodePlan({ ...value, story }, material, story));
