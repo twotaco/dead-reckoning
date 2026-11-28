@@ -44,7 +44,25 @@ describeDatabase("Camera detections clip API against PostgreSQL", () => {
     runner = new PgTenantTransactionRunner(pool);
     await cleanup(pool);
     const controllers = new ControllerService(pool, runner, { put: async (key) => { stored.push(key); } });
-    gateways = new GatewayService(pool, controllers);
+    // As in production, the Gateway service's own queries run as the app's role, where row security applies.
+    const asRuntime = {
+      async query<Row extends object>(sql: string, values: readonly unknown[]): Promise<{ rows: Row[] }> {
+        const client = await pool.connect();
+        try {
+          await client.query("BEGIN");
+          await client.query("SET LOCAL ROLE dead_reckoning_runtime");
+          const result = await client.query<Row>(sql, values as unknown[]);
+          await client.query("COMMIT");
+          return { rows: result.rows };
+        } catch (error) {
+          await client.query("ROLLBACK");
+          throw error;
+        } finally {
+          client.release();
+        }
+      },
+    };
+    gateways = new GatewayService(asRuntime, controllers);
   });
 
   afterAll(async () => {

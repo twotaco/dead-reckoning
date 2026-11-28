@@ -185,18 +185,13 @@ export class GatewayService {
     let capturedAt: Date | undefined;
     if (observationId !== undefined) {
       if (!UUID.test(observationId)) throw new ControllerError("invalid_input", "That isn't an observation id.");
-      const result = await this.database.query<{ id: string; received_at: Date | string }>(
-        "SELECT id, received_at FROM app.observation WHERE id = $1 AND provider_id = $2 AND organization_id = $3 AND environment_id = $4",
-        [observationId.toLowerCase(), deviceId.toLowerCase(), scope.context.organizationId, scope.context.environmentIds[0]],
-      );
-      const row = result.rows[0];
+      // Read under the Gateway's own context: the app's database role sees no Observation without it.
+      const receivedAt = await this.controllers.observationArrival(scope, observationId.toLowerCase(), deviceId.toLowerCase());
       // Only the device's own Observation in its own World (Requirement 2.3).
-      if (row === undefined) throw new ControllerError("forbidden", "That observation doesn't belong to this device.");
+      if (receivedAt === null) throw new ControllerError("forbidden", "That observation doesn't belong to this device.");
       // Its first frame by Animates' clock: the detection (its Observation's arrival less the time it took to arrive)
       // plus the delay the Gateway measured.
-      if (row.received_at !== undefined) {
-        capturedAt = new Date(new Date(row.received_at).getTime() + Math.round(((offset ?? 0) - (sentAfter ?? 0)) * 1000));
-      }
+      capturedAt = new Date(receivedAt.getTime() + Math.round(((offset ?? 0) - (sentAfter ?? 0)) * 1000));
     }
     return this.controllers.addClipFor(scope, mp4, observationId?.toLowerCase(), offset, capturedAt);
   }

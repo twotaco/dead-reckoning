@@ -269,6 +269,11 @@ export class ControllerService {
     return mediaId;
   }
 
+  /** When the device's own Observation arrived, read under the Gateway's context so row security applies; null if not its own. */
+  async observationArrival({ context }: DeviceScope, observationId: string, providerId: string): Promise<Date | null> {
+    return this.runner.run(context, (repositories) => repositories.controller.observationArrival(observationId, providerId));
+  }
+
   async addClipFor(
     { context }: DeviceScope, mp4: Uint8Array, observationId?: string, capturedOffsetSeconds?: number, capturedAt = new Date(),
   ): Promise<string> {

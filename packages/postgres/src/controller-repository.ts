@@ -64,6 +64,8 @@ export interface ControllerRepository {
   registerAudio(input: Readonly<{ mediaId: string; objectKey: string; byteSize: number; sha256: string; capturedAt: Date }>): Promise<void>;
   /** Registers a clip the Gateway recorded from the camera's sub-stream; linked to its detection Observation when observationId is provided. */
   registerClip(input: Readonly<{ mediaId: string; objectKey: string; byteSize: number; sha256: string; capturedAt: Date; observationId?: string; capturedOffsetSeconds?: number }>): Promise<void>;
+  /** When the device's own Observation in this World arrived, read under the Gateway's own context; null if it isn't one. */
+  observationArrival(observationId: string, providerId: string): Promise<Date | null>;
 }
 
 type Row = QueryResultRow & Record<string, unknown>;
@@ -139,6 +141,19 @@ export class PgControllerRepository implements ControllerRepository {
       INSERT INTO app.media_object (id, organization_id, environment_id, object_key, media_kind, mime_type, byte_size, sha256, captured_at, status)
       VALUES ($1, $2, $3, $4, 'audio', 'audio/L16', $5, $6, $7, 'available')
     `, [input.mediaId, this.context.organizationId, environmentId, input.objectKey, input.byteSize, input.sha256, input.capturedAt]);
+  }
+
+  async observationArrival(observationId: string, providerId: string): Promise<Date | null> {
+    if (this.context.principalType !== "environment_gateway" || this.context.operation !== "media_upload") {
+      throw new ControllerReportError("Only a paired board can upload clips.");
+    }
+    const [environmentId] = this.context.environmentIds;
+    const result = await this.client.query<{ received_at: Date | string }>(
+      "SELECT received_at FROM app.observation WHERE id = $1 AND provider_id = $2 AND organization_id = $3 AND environment_id = $4",
+      [observationId, providerId, this.context.organizationId, environmentId],
+    );
+    const row = result.rows[0];
+    return row === undefined ? null : new Date(row.received_at);
   }
 
   async registerClip(input: Readonly<{ mediaId: string; objectKey: string; byteSize: number; sha256: string; capturedAt: Date; observationId?: string; capturedOffsetSeconds?: number }>): Promise<void> {

@@ -40,12 +40,13 @@ function gatewayHarness(options: { assigned?: boolean; obsExists?: boolean } = {
           rows: assigned ? [{ principal_id: PRINCIPAL, organization_id: ORG, environment_id: ENV, provider_id: DEVICE }] : [],
         };
       }
-      if (sql.includes("app.observation")) return { rows: obsExists ? [{ id: OBS_ID, received_at: new Date("2026-11-26T10:00:00.000Z") }] : [] };
       throw new Error(`unexpected query: ${sql}`);
     }),
   };
   const controllers: Partial<ControllerService> = {
     addClipFor: vi.fn(async () => "clip-media-1"),
+    // Read under the Gateway's own context, never by the service's own role (where row security hides it).
+    observationArrival: vi.fn(async () => (obsExists ? new Date("2026-11-26T10:00:00.000Z") : null)),
   };
   const gateways = new GatewayService(database as never, controllers as unknown as ControllerService);
   return { database, controllers, gateways };
