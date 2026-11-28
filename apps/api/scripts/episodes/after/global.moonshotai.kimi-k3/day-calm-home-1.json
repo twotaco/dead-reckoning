@@ -1,0 +1,15 @@
+{
+  "writer": "global.moonshotai.kimi-k3",
+  "run": 1,
+  "ok": false,
+  "error": "The episode script failed twice: Shot 10 (close): t23 is not a line or Thought of the Moments the Day_Story chose.",
+  "problems": [
+    "The episode script failed twice: Shot 10 (close): t23 is not a line or Thought of the Moments the Day_Story chose.",
+    "Shot 10 (close): t23 is not a line or Thought of the Moments the Day_Story chose."
+  ],
+  "passed": false,
+  "verdict": null,
+  "seconds": 66.053,
+  "inputTokens": 19246,
+  "outputTokens": 13009
+}

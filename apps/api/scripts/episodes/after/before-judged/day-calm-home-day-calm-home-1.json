@@ -1,0 +1,21 @@
+{
+  "file": "day-calm-home-1.json",
+  "verdict": {
+    "scores": {
+      "story": 4,
+      "fitsWorld": 4,
+      "inCharacter": 5,
+      "grounded": 3,
+      "newcomer": 5
+    },
+    "added": [
+      "\"The tree line is suspiciously quiet.\" — the still description says nothing about anything being suspicious or quiet in a noteworthy way; this adds a paranormal implication not in the records.",
+      "\"I cleaned nothing — remember nothing.\" — the records show a battery drop but never state Moulder cannot recall or that he tried to remember a cleaning run; the plan's summary invents 'no cleaning run he can recall.'",
+      "\"Something in this cottage is drawing power.\" — the records contain no indication Moulder suspects the cottage is drawing his power; this motive/belief is invented.",
+      "\"You are a retired vacuum, Moulder. Old cells discharge sitting still.\" — Scullery's self-discharge explanation is not in the records; it is a plausible inference but still fabricated dialogue and reasoning.",
+      "\"Tomorrow I log hourly readings. Data first, ghosts second.\" — no record shows Scullery planning hourly readings or any future action.",
+      "\"Moulder suspects the cottage itself is drawing power, possibly from him; Scullery reads it as ordinary self-discharge\" — the summary ascribes beliefs and a disagreement not present in the records."
+    ],
+    "notes": "The plan builds a genuinely compelling Day 1 episode with strong character voices — Moulder's paranoid narration vs. Scullery's dry rationalism — and the pacing is tight enough for a short. The biggest problem is grounding: the records only show two battery readings, a deck still, and a chassis still; there is no dialogue, no stated beliefs, no theories, and no planned actions. The entire Moulder-vs-Scullery debate (cottage draining power vs. aging cells) and tomorrow's hourly-logging plan are invented. That said, the inventions are tonally perfect for the World's X-Files–inspired concept, so they hurt accuracy more than feel. A newcomer would immediately understand the premise and want to come back."
+  }
+}

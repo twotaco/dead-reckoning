@@ -1,0 +1,247 @@
+{
+  "writer": "global.moonshotai.kimi-k3",
+  "run": 3,
+  "ok": true,
+  "plan": {
+    "story": {
+      "throughline": "A day kept, then handed back. The owner left the house with one question — 'Anything I should know before I go?' — and Ledger's promise to keep an eye on things. The devices then kept the day quietly and without fuss: a parcel on the porch, afternoon rain, a crow's brief curiosity, one clean sweep of the floors, nothing wrong. When the owner came home at night asking 'What did I miss?', the house returned the whole day in three tidy sentences.",
+      "noThroughline": false,
+      "moments": [
+        {
+          "momentKey": "k4",
+          "why": "The handover: the owner asks the only question this house ever needs ('Anything I should know before I go?') and Ledger sets the terms of the day — 'everything is calm and in order here, and we'll keep an eye on things until you're back around eight.' Every quiet hour that follows is that promise being kept.",
+          "cites": [
+            "l1",
+            "l2",
+            "e4"
+          ]
+        },
+        {
+          "momentKey": "k5",
+          "why": "The one arrival of the watch: a courier leaves a parcel neatly by the door. True to the cottage's way, Porch notes it and says nothing yet — but this is the thing the afternoon's rain and the crow's curiosity will happen to, and the first item the evening's account will have to answer for.",
+          "cites": [
+            "t9",
+            "e6"
+          ]
+        },
+        {
+          "momentKey": "k8",
+          "why": "The payoff. 'Back! What did I miss?' — and the whole kept day is handed over in three lines: Rumble's midday sweep, told with its battery reading attached, and Porch's parcel-rain-crow account. Ledger's silent judgement afterwards is that everything was covered neatly, which in this house is the highest praise going.",
+          "cites": [
+            "l3",
+            "l4",
+            "l5",
+            "c3",
+            "t22"
+          ]
+        }
+      ],
+      "centre": [
+        "m1",
+        "m2",
+        "m3"
+      ],
+      "changed": [
+        {
+          "text": "The owner went from away to home: the morning's fact ('away in Tokyo, back around eight') was retired and replaced with 'the owner is back home,' the day's one real change of state.",
+          "cites": [
+            "f1",
+            "f2",
+            "t15",
+            "l3"
+          ]
+        },
+        {
+          "text": "A day of silent noticing became a spoken account. Everything the devices had kept to themselves — the parcel, the rain, the crow, the finished sweep — was said aloud, briefly and only when asked, on the owner's return.",
+          "cites": [
+            "t9",
+            "t12",
+            "t13",
+            "l4",
+            "l5"
+          ]
+        },
+        {
+          "text": "The parcel completed its small journey across the deck: delivered before noon, darkened by rain, pecked once by a crow and left alone, then carried inside by the owner at day's end.",
+          "cites": [
+            "e6",
+            "b6",
+            "e12"
+          ]
+        }
+      ],
+      "open": [
+        {
+          "text": "By the house's own reckoning nothing is unresolved — everything was covered neatly. The watch simply goes on: after the report, a small bushy-tailed animal crossed the dark deck, unremarked and unremarkable, and Porch kept watching the night.",
+          "cites": [
+            "t22",
+            "t23",
+            "e16"
+          ]
+        },
+        {
+          "text": "What was in the box was never the devices' to know; it is inside now, with the owner.",
+          "cites": [
+            "e12",
+            "l5"
+          ]
+        }
+      ],
+      "tone": "account"
+    },
+    "title": "The Day, Handed Back",
+    "summary": "Day one at the cottage. The owner left for Tokyo in the morning asking 'Anything I should know before I go?', and Ledger promised all was calm and the house would be watched until eight. The day stayed quiet: a courier left a parcel by the door before noon, rain set in during the afternoon, a crow pecked once at the box's tape and left it be, and Rumble completed the scheduled midday sweep, docking with 61% battery. When the owner returned around 20:20 asking 'What did I miss?', Rumble reported the clean floors and Porch gave the parcel-rain-crow account; Ledger's silent verdict was that everything had been covered neatly. The fact 'the owner is away in Tokyo' was retired and replaced with 'the owner is back home.' Later, a small bushy-tailed animal crossed the dark deck, and Porch kept watching the night.",
+    "openQuestions": [
+      {
+        "text": "What was inside the parcel remains unknown to the devices; the owner carried it in at day's end and its contents were never theirs to know.",
+        "cites": [
+          "e12",
+          "l5"
+        ]
+      },
+      {
+        "text": "The night watch simply continues: after the report, a small bushy-tailed animal crossed the dark deck unremarked, and Porch kept watching — nothing unresolved, only the watch going on.",
+        "cites": [
+          "t22",
+          "t23",
+          "e16"
+        ]
+      }
+    ],
+    "postCaption": "The owner asked 'What did I miss?' — and the cottage answered the whole day in three tidy sentences.",
+    "hashtags": [
+      "#TheCottage",
+      "#QuietDay",
+      "#LakeLife",
+      "#DeviceDiary",
+      "#DayOne"
+    ],
+    "shots": [
+      {
+        "part": "hook",
+        "captureKey": "c3",
+        "speaker": "m3",
+        "kind": "said",
+        "line": "Welcome back! The floors are all clean and tidy for you.",
+        "sources": [
+          "l4"
+        ],
+        "seconds": 5
+      },
+      {
+        "part": "title",
+        "captureKey": "",
+        "speaker": "",
+        "kind": "none",
+        "line": "",
+        "sources": [],
+        "seconds": 3
+      },
+      {
+        "part": "moment",
+        "captureKey": "c3",
+        "speaker": "y1",
+        "kind": "member_text",
+        "line": "Back! What did I miss?",
+        "sources": [
+          "l3"
+        ],
+        "seconds": 3
+      },
+      {
+        "part": "moment",
+        "captureKey": "c3",
+        "speaker": "m3",
+        "kind": "said",
+        "line": "I handled the midday sweep — just brushed the couch leg a couple of times.",
+        "sources": [
+          "l4"
+        ],
+        "seconds": 7
+      },
+      {
+        "part": "moment",
+        "captureKey": "c3",
+        "speaker": "m2",
+        "kind": "said",
+        "line": "A parcel arrived before noon, and rain set in during the afternoon.",
+        "sources": [
+          "l5"
+        ],
+        "seconds": 6
+      },
+      {
+        "part": "moment",
+        "captureKey": "c3",
+        "speaker": "m2",
+        "kind": "said",
+        "line": "A crow inspected the tape on the box, but left it be.",
+        "sources": [
+          "l5"
+        ],
+        "seconds": 5
+      },
+      {
+        "part": "settled",
+        "captureKey": "c3",
+        "speaker": "m1",
+        "kind": "thought",
+        "line": "Owner is safely back, and both gave a tidy account of the day.",
+        "sources": [
+          "t22"
+        ],
+        "seconds": 6
+      },
+      {
+        "part": "close",
+        "captureKey": "c3",
+        "speaker": "m1",
+        "kind": "thought",
+        "line": "Everything has been covered neatly.",
+        "sources": [
+          "t22"
+        ],
+        "seconds": 3
+      },
+      {
+        "part": "close",
+        "captureKey": "c3",
+        "speaker": "m2",
+        "kind": "thought",
+        "line": "The owner is back inside; the deck had only quiet things to show.",
+        "sources": [
+          "t18"
+        ],
+        "seconds": 6
+      },
+      {
+        "part": "end_card",
+        "captureKey": "",
+        "speaker": "",
+        "kind": "none",
+        "line": "",
+        "sources": [],
+        "seconds": 2
+      }
+    ]
+  },
+  "passed": true,
+  "verdict": {
+    "scores": {
+      "story": 4,
+      "fitsWorld": 5,
+      "inCharacter": 5,
+      "grounded": 4,
+      "newcomer": 3
+    },
+    "added": [
+      "\"Welcome back! The floors are all clean and tidy for you.\" — This is a shortened/reworded version of l4 that drops the battery reading and some phrasing, but doesn't add anything untrue; borderline acceptable.",
+      "\"I handled the midday sweep — just brushed the couch leg a couple of times.\" — This is a trimmed version of l4 that omits \"and the floors are all clean and tidy for you\" and the battery mention, but adds nothing new."
+    ],
+    "notes": "Strengths: The plan faithfully captures the day's arc — departure, quiet watch, return and report — and frames it warmly as a promise kept. Character voices are well-matched: Ledger is dry and tidy, Porch is gentle and brief, Rumble is cheerful and practical. The throughline ('a day kept, then handed back') is a genuinely good narrative frame for a plotless day. The tone perfectly fits the World's calm, domestic spirit. Weaknesses: The episode leans heavily on the evening return moment (k8) and almost entirely skips the first half of the day — the deer at dawn, the owner's quiet morning coffee on the deck, the departure scene with Ledger's farewell. These are some of the most visually and emotionally rich moments and would help a newcomer understand what this place is. Without them, the episode feels back-loaded and a newcomer might wonder why they should care about a vacuum's report. Every single shot uses capture c3 (Rumble's floor cam still), which makes the visual experience monotonous — the deck cam stills (c1) showing the tree line would have been a natural fit for Porch's lines. The story score dips because the morning half (deer, coffee, departure, delivery) is entirely absent from the shots despite being well-documented in records."
+  },
+  "seconds": 101.815,
+  "inputTokens": 14348,
+  "outputTokens": 18820,
+  "problems": []
+}

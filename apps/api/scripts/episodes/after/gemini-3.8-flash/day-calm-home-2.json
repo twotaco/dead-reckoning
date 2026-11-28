@@ -1,0 +1,240 @@
+{
+  "writer": "gemini-3.8-flash",
+  "run": 2,
+  "ok": true,
+  "plan": {
+    "story": {
+      "throughline": "The crew keeps a quiet watch over the cottage while the Owner spends the day in Tokyo, reporting their tidy indoor and outdoor day upon their return.",
+      "noThroughline": false,
+      "moments": [
+        {
+          "momentKey": "k1",
+          "why": "Establishes the early morning calm at the lakeside cottage with a quiet wildlife visitor captured on the deck cam.",
+          "cites": [
+            "k1",
+            "c1",
+            "t1",
+            "b3",
+            "e1"
+          ]
+        },
+        {
+          "momentKey": "k7",
+          "why": "Rumble completes the scheduled cleaning sweep during the Owner's absence, leaving the floors clean and docking securely.",
+          "cites": [
+            "k7",
+            "c3",
+            "c4",
+            "t11",
+            "b10",
+            "e8"
+          ]
+        },
+        {
+          "momentKey": "k8",
+          "why": "The Owner returns home in the evening, and Rumble and Porch give their warm, concise reports of the day.",
+          "cites": [
+            "k8",
+            "l3",
+            "l4",
+            "l5",
+            "c3",
+            "t16",
+            "t20",
+            "t22",
+            "f2",
+            "b1",
+            "b8",
+            "b11"
+          ]
+        }
+      ],
+      "centre": [
+        "m2",
+        "m3"
+      ],
+      "changed": [
+        {
+          "text": "The owner returned home safely from Tokyo, finding the floors swept and the delivered box waiting at the door.",
+          "cites": [
+            "f1",
+            "f2",
+            "b1",
+            "b8",
+            "b11",
+            "l3",
+            "l4",
+            "l5"
+          ]
+        },
+        {
+          "text": "Rumble completed the scheduled midday sweep, returning to the dock with 61% battery.",
+          "cites": [
+            "b10",
+            "k7",
+            "c3",
+            "t11",
+            "e8"
+          ]
+        }
+      ],
+      "open": [
+        {
+          "text": "Night falls over the lakeside deck as local wildlife quietly visits the empty boards.",
+          "cites": [
+            "k13",
+            "t23",
+            "b9",
+            "e16"
+          ]
+        }
+      ],
+      "tone": "account"
+    },
+    "title": "Quiet Cottage Watch",
+    "summary": "While the owner spent the day in Tokyo, Rumble performed the scheduled midday cleaning run and docked with 61% battery. Outside, Porch watched over the deck through quiet morning wildlife, a parcel arrival, afternoon rain, and an inquisitive crow before welcoming the owner home.",
+    "openQuestions": [
+      {
+        "text": "What nocturnal wildlife continues to pass across the deck after dark?",
+        "cites": [
+          "k13",
+          "t23",
+          "b9",
+          "e16"
+        ]
+      }
+    ],
+    "postCaption": "A calm day watching the lake while the cottage stays neat and tidy.",
+    "hashtags": [
+      "#cottagelife",
+      "#smarthome",
+      "#quietdays",
+      "#robotvacuum",
+      "#naturewatch"
+    ],
+    "shots": [
+      {
+        "part": "hook",
+        "captureKey": "c1",
+        "speaker": "m2",
+        "kind": "thought",
+        "line": "A deer stopped by the east rail in the early quiet.",
+        "sources": [
+          "t1"
+        ],
+        "seconds": 4.5
+      },
+      {
+        "part": "title",
+        "captureKey": "",
+        "speaker": "",
+        "kind": "none",
+        "line": "",
+        "sources": [],
+        "seconds": 2.5
+      },
+      {
+        "part": "moment",
+        "captureKey": "c4",
+        "speaker": "m3",
+        "kind": "thought",
+        "line": "Finished the scheduled run and docked neatly after forty-five minutes.",
+        "sources": [
+          "t11"
+        ],
+        "seconds": 4.5
+      },
+      {
+        "part": "moment",
+        "captureKey": "c3",
+        "speaker": "m3",
+        "kind": "thought",
+        "line": "Floors are swept, and battery is holding nicely at sixty-one percent.",
+        "sources": [
+          "t11"
+        ],
+        "seconds": 4.5
+      },
+      {
+        "part": "moment",
+        "captureKey": "c3",
+        "speaker": "y1",
+        "kind": "member_text",
+        "line": "Back! What did I miss?",
+        "sources": [
+          "l3"
+        ],
+        "seconds": 2.5
+      },
+      {
+        "part": "settled",
+        "captureKey": "c3",
+        "speaker": "m3",
+        "kind": "said",
+        "line": "Welcome back! I handled the scheduled sweep around midday.",
+        "sources": [
+          "l4"
+        ],
+        "seconds": 4
+      },
+      {
+        "part": "settled",
+        "captureKey": "c3",
+        "speaker": "m3",
+        "kind": "said",
+        "line": "The floors are all clean and tidy for you.",
+        "sources": [
+          "l4"
+        ],
+        "seconds": 3.5
+      },
+      {
+        "part": "close",
+        "captureKey": "c3",
+        "speaker": "m2",
+        "kind": "said",
+        "line": "A parcel arrived before noon, and rain set in during the afternoon.",
+        "sources": [
+          "l5"
+        ],
+        "seconds": 4.5
+      },
+      {
+        "part": "close",
+        "captureKey": "c3",
+        "speaker": "m2",
+        "kind": "said",
+        "line": "A crow came down to inspect the tape on the box.",
+        "sources": [
+          "l5"
+        ],
+        "seconds": 4.5
+      },
+      {
+        "part": "end_card",
+        "captureKey": "",
+        "speaker": "",
+        "kind": "none",
+        "line": "",
+        "sources": [],
+        "seconds": 2.5
+      }
+    ]
+  },
+  "passed": true,
+  "verdict": {
+    "scores": {
+      "story": 4,
+      "fitsWorld": 5,
+      "inCharacter": 5,
+      "grounded": 5,
+      "newcomer": 3
+    },
+    "added": [],
+    "notes": "Strengths: Every line is well-sourced from the records—thoughts and dialogue are directly traceable. The tone is perfectly calm and domestic, matching the World's description. Characters sound like themselves: Porch is spare and observant, Rumble is cheerful and practical. The plan captures the arc of the day (morning quiet → owner departs → chores → owner returns). Weaknesses: The plan leans heavily on Rumble's sweep and the return debrief while omitting several charming story beats that would help a newcomer understand the full day—the owner's morning coffee by the lake, the departure scene with Ledger's farewell, the rain falling, dusk settling, and the late-night animal visit. Only two visual captures are used (c1, c3/c4), and c3 (a battery reading) is reused across six shots, making the video visually monotonous. A newcomer doesn't get introduced to Ledger at all despite Ledger being the household organiser, and there's no context given about who these devices are or that the owner is away—the departure moment (k4) with its dialogue would have set the scene much better. The story score is good but not excellent because the throughline is there yet feels incomplete without the owner's morning, the departure, and the rain/crow sequence shown in real time rather than only reported at the end."
+  },
+  "seconds": 15.215,
+  "inputTokens": 22292,
+  "outputTokens": 2531,
+  "problems": []
+}

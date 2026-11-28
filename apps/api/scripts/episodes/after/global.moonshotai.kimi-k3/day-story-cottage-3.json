@@ -1,0 +1,15 @@
+{
+  "writer": "global.moonshotai.kimi-k3",
+  "run": 3,
+  "ok": false,
+  "error": "The episode script failed twice: Shot 11 (close): a line shown as a thought cites at least one of the Mate's Thoughts.",
+  "problems": [
+    "The episode script failed twice: Shot 11 (close): a line shown as a thought cites at least one of the Mate's Thoughts.",
+    "Shot 11 (close): a line shown as a thought cites at least one of the Mate's Thoughts."
+  ],
+  "passed": false,
+  "verdict": null,
+  "seconds": 109.191,
+  "inputTokens": 34063,
+  "outputTokens": 19786
+}

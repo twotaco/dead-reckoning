@@ -1,0 +1,19 @@
+{
+  "file": "day-calm-home-3.json",
+  "verdict": {
+    "scores": {
+      "story": 4,
+      "fitsWorld": 4,
+      "inCharacter": 5,
+      "grounded": 3,
+      "newcomer": 4
+    },
+    "added": [
+      "Dawn. The tree line was watching first.",
+      "Then why did the tree line stand at attention?",
+      "Day one: something sipped my charge. The deck knows.",
+      "they agreed to hourly battery readings tomorrow to learn whether anything is actually feeding on his charge."
+    ],
+    "notes": "Strong character voices: Moulder's paranoid reading of a mundane battery drain and Scullery's dry rationalism come through clearly. The story arc is well-structured with a compelling hook and a forward-looking close. However, several lines attribute intent or menace to the tree line and deck that are not supported by the records—the still only shows 'a still frame of the deck and tree line' with no hint of anything watching or standing at attention. The agreement to do hourly readings tomorrow is invented; there is no channel dialogue or thought record to support it. The plan also attributes a bit too much mystery to what the records show as a simple battery reading drop, though this fits the characters' profiles. Newcomer-friendliness is good—the premise is immediately understandable and entertaining."
+  }
+}

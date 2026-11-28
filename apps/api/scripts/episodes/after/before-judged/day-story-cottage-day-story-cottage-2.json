@@ -1,0 +1,19 @@
+{
+  "file": "day-story-cottage-2.json",
+  "verdict": {
+    "scores": {
+      "story": 4,
+      "fitsWorld": 5,
+      "inCharacter": 5,
+      "grounded": 3,
+      "newcomer": 5
+    },
+    "added": [
+      "\"And the trees, watching.\" — the records show no indication the trees were 'watching'; the still only describes 'A still frame of the deck and tree line.'",
+      "\"Machines do not dream. So who spent my night?\" — the records contain no inner thought or channel line from Moulder posing this question or implying dreaming; this is invented dialogue adding a motive/feeling not in records.",
+      "\"Tomorrow, I watch the trees.\" — no record shows Moulder stating an intention to watch the trees tomorrow; this future plan is fabricated.",
+      "\"Oh-seven-fifteen: one hundred percent. Your own chassis logged it.\" — Scullery is not mentioned anywhere in the records; her presence and commentary are inferred from the World setup rather than from any recorded line or thought."
+    ],
+    "notes": "Strong debut episode structure: the 'missing 39%' hook is genuinely compelling and the X-Files dynamic between Moulder and Scullery lands immediately for newcomers. The paranormal-diary tone fits the World perfectly. The main weakness is groundedness — neither character's actual thoughts, channel messages, or stated intentions appear in the records, so nearly all dialogue is invented extrapolation from bare readings and stills. The line about trees 'watching' adds atmosphere but injects a claim the deck cam image doesn't support. Despite this, the invented lines are plausible given the characters' profiles, which is why inCharacter scores high even as grounded suffers."
+  }
+}

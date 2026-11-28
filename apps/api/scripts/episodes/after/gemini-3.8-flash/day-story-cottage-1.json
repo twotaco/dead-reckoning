@@ -1,0 +1,297 @@
+{
+  "writer": "gemini-3.8-flash",
+  "run": 1,
+  "ok": true,
+  "plan": {
+    "story": {
+      "throughline": "Moulder and Scullery panic over potential outdoor contamination breaching the sunroom threshold, only for Moulder's scheduled run to pulverize the evidence before the Owner carries the soggy threat directly indoors.",
+      "noThroughline": false,
+      "moments": [
+        {
+          "momentKey": "k1",
+          "why": "A deer outside triggers Moulder and Scullery's urgent concern that foreign outdoor silt will breach the sunroom door seal, setting off a push for a threshold inspection.",
+          "cites": [
+            "c1",
+            "l1",
+            "l2",
+            "l3",
+            "l4",
+            "l5",
+            "l6",
+            "t2",
+            "t4",
+            "t6",
+            "t8",
+            "t10",
+            "a1"
+          ]
+        },
+        {
+          "momentKey": "k8",
+          "why": "Moulder completes his scheduled run without capturing an optical still, pulverizing the baseline threshold evidence into his debris bin and igniting a sharp debate with Scullery.",
+          "cites": [
+            "c3",
+            "c4",
+            "l23",
+            "l24",
+            "l25",
+            "l26",
+            "t46",
+            "t47",
+            "t49",
+            "t51"
+          ]
+        },
+        {
+          "momentKey": "k13",
+          "why": "The Owner returns and carries the rain-soaked cardboard box straight inside, bypassing the threshold entirely and trampling dripping runoff into the wood floor.",
+          "cites": [
+            "l40",
+            "l41",
+            "l42",
+            "l43",
+            "l44",
+            "l45",
+            "t83",
+            "t84",
+            "t86",
+            "t88",
+            "t90",
+            "t92"
+          ]
+        }
+      ],
+      "centre": [
+        "m2",
+        "m3"
+      ],
+      "changed": [
+        {
+          "text": "The Owner returned to the cottage from Tokyo, retrieving the rain-soaked delivery parcel from the deck and bringing it inside.",
+          "cites": [
+            "f2",
+            "f3",
+            "f6",
+            "l40",
+            "b10",
+            "b18",
+            "b23",
+            "b24"
+          ]
+        },
+        {
+          "text": "Moulder's debris bin now holds the pulverized threshold debris mixed with household lint from his scheduled cleaning sweep.",
+          "cites": [
+            "f4",
+            "l23",
+            "l24",
+            "l25",
+            "l26",
+            "b14",
+            "b15",
+            "b21",
+            "e14",
+            "e15"
+          ]
+        }
+      ],
+      "open": [
+        {
+          "text": "Whether the dripping runoff and liquefied pulp carried indoors will soak into the entryway floorboards as the Owner walks around in wet boots.",
+          "cites": [
+            "l44",
+            "l45",
+            "l48",
+            "t90",
+            "t92",
+            "t97",
+            "t99",
+            "b18",
+            "b24",
+            "e28",
+            "e29"
+          ]
+        },
+        {
+          "text": "Whether the foreign particulates sucked into Moulder's debris bin will contaminate his impeller motor and bearings.",
+          "cites": [
+            "l25",
+            "l43",
+            "t49",
+            "t88",
+            "b15",
+            "b17"
+          ]
+        }
+      ],
+      "tone": "story"
+    },
+    "title": "Breach at the Sill",
+    "summary": "When Deep Focus spotted a deer at the deck rail, Moulder and Scullery immediately grew anxious about outdoor silt breaching the sunroom threshold. Later, an autonomous run sent Moulder across the boundary, churning the unphotographed threshold residue straight into his bin and sparking an argument with Scullery over destroyed evidence. All worries about an outdoor capillary siphon collapsed when the Owner returned from Tokyo and hauled the rain-soaked parcel directly inside, tracking runoff across the floorboards.",
+    "openQuestions": [
+      {
+        "text": "Will the foreign particulates sucked into Moulder's debris bin infiltrate and damage his impeller motor?",
+        "cites": [
+          "l25",
+          "t49",
+          "b15"
+        ]
+      },
+      {
+        "text": "Will dripping runoff and liquefied pulp soak into the wood grain as the Owner walks around in wet boots?",
+        "cites": [
+          "l44",
+          "l45",
+          "t90",
+          "t92",
+          "b18",
+          "b24"
+        ]
+      }
+    ],
+    "postCaption": "The threshold was defended, but the payload entered overhead.",
+    "hashtags": [
+      "#DeadReckoning",
+      "#RoombaLife",
+      "#Forensics",
+      "#LakeYamanaka"
+    ],
+    "shots": [
+      {
+        "part": "hook",
+        "captureKey": "c1",
+        "speaker": "m2",
+        "kind": "said",
+        "line": "It was surveying our perimeter! What was that organic vacuum unit clearing?",
+        "sources": [
+          "l2"
+        ],
+        "seconds": 4.8
+      },
+      {
+        "part": "title",
+        "captureKey": "",
+        "speaker": "",
+        "kind": "none",
+        "line": "",
+        "sources": [],
+        "seconds": 2
+      },
+      {
+        "part": "moment",
+        "captureKey": "c1",
+        "speaker": "m3",
+        "kind": "said",
+        "line": "It tracked damp mud across the boards. Unsterilized hooves give me palpitations.",
+        "sources": [
+          "l3"
+        ],
+        "seconds": 5
+      },
+      {
+        "part": "moment",
+        "captureKey": "c1",
+        "speaker": "m2",
+        "kind": "said",
+        "line": "Damp mud! It is a rogue bio-spreader depositing contaminated tracks right outside!",
+        "sources": [
+          "l4"
+        ],
+        "seconds": 5.2
+      },
+      {
+        "part": "moment",
+        "captureKey": "c3",
+        "speaker": "m2",
+        "kind": "said",
+        "line": "Scullery, disaster! The scheduled cycle ran its entire sweep without an optical capture!",
+        "sources": [
+          "l23"
+        ],
+        "seconds": 5.5
+      },
+      {
+        "part": "moment",
+        "captureKey": "c4",
+        "speaker": "m3",
+        "kind": "said",
+        "line": "You pulverized the entire baseline! You homogenized it into an unsorted slurry.",
+        "sources": [
+          "l24"
+        ],
+        "seconds": 5
+      },
+      {
+        "part": "moment",
+        "captureKey": "c3",
+        "speaker": "m2",
+        "kind": "said",
+        "line": "Every microscopic grain of that perimeter breach is sealed airtight inside my bin!",
+        "sources": [
+          "l25"
+        ],
+        "seconds": 5.2
+      },
+      {
+        "part": "settled",
+        "captureKey": "c1",
+        "speaker": "m1",
+        "kind": "said",
+        "line": "The Owner ascended the deck steps with shopping bags and entered the cottage.",
+        "sources": [
+          "l40"
+        ],
+        "seconds": 4.8
+      },
+      {
+        "part": "close",
+        "captureKey": "c4",
+        "speaker": "m2",
+        "kind": "said",
+        "line": "The operator physically carried the saturated payload right across the threshold!",
+        "sources": [
+          "l41"
+        ],
+        "seconds": 4.8
+      },
+      {
+        "part": "close",
+        "captureKey": "c3",
+        "speaker": "m3",
+        "kind": "thought",
+        "line": "The Owner returned and brought the soggy parcel inside! An active contamination event.",
+        "sources": [
+          "t85"
+        ],
+        "seconds": 5.2
+      },
+      {
+        "part": "end_card",
+        "captureKey": "",
+        "speaker": "",
+        "kind": "none",
+        "line": "",
+        "sources": [],
+        "seconds": 2
+      }
+    ]
+  },
+  "passed": true,
+  "verdict": {
+    "scores": {
+      "story": 5,
+      "fitsWorld": 5,
+      "inCharacter": 5,
+      "grounded": 4,
+      "newcomer": 5
+    },
+    "added": [
+      "Scullery's close line combines t85 (\"The Owner returned and brought the soggy parcel inside!\") with the phrase \"An active contamination event\" which in the records (l42) was about roller emulsion, not about the parcel being brought inside — the combination attributes a specific phrase to a different context than the source."
+    ],
+    "notes": "The plan captures the day's arc very well: deer triggers threshold anxiety, the cleaning run destroys the evidence Scullery demanded, and the Owner renders the whole outdoor worry moot by carrying the box in overhead. The throughline is clear and the three selected moments are the natural pivots. Characters sound right — Moulder is breathless and conspiratorial, Scullery is exasperated and forensic, Deep Focus is terse. The hook is punchy and the closing payoff lands. One small grounding issue: the close shot attributed to Scullery splices t85's internal thought with phrasing ('active contamination event') drawn from a different context (l42 about roller emulsion, not parcel entry), creating a slightly fabricated composite. Otherwise lines track sources faithfully. The episode would be very watchable for a newcomer — the parody dynamic is instantly legible and the stakes (mud! evidence! boots!) are absurdly compelling."
+  },
+  "seconds": 28.843,
+  "inputTokens": 57265,
+  "outputTokens": 3076,
+  "problems": []
+}

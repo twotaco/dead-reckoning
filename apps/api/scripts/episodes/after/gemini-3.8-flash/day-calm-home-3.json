@@ -1,0 +1,202 @@
+{
+  "writer": "gemini-3.8-flash",
+  "run": 3,
+  "ok": true,
+  "plan": {
+    "story": {
+      "throughline": "While Owner spends the day in Tokyo, the cottage devices quietly keep watch and tend to the house until welcoming them home in the evening.",
+      "noThroughline": false,
+      "moments": [
+        {
+          "momentKey": "k1",
+          "why": "Establishes the calm, quiet morning by the lake before Owner departs.",
+          "cites": [
+            "k1",
+            "c1",
+            "t1",
+            "e1",
+            "b3"
+          ]
+        },
+        {
+          "momentKey": "k7",
+          "why": "Rumble completes the scheduled midday sweep, leaving the floors clean for Owner's return.",
+          "cites": [
+            "k7",
+            "c3",
+            "c4",
+            "t11",
+            "e8",
+            "b10"
+          ]
+        },
+        {
+          "momentKey": "k8",
+          "why": "Owner returns home in the evening, and the devices provide a calm, tidy report of what occurred during the day.",
+          "cites": [
+            "k8",
+            "l3",
+            "l4",
+            "l5",
+            "t16",
+            "t18",
+            "t20",
+            "f2",
+            "b1",
+            "b8",
+            "b11"
+          ]
+        }
+      ],
+      "centre": [
+        "m2",
+        "m3"
+      ],
+      "changed": [
+        {
+          "text": "Owner returned home safely from Tokyo, and the day's events—floors swept, parcel delivered, afternoon rain, and visiting crow—were reported.",
+          "cites": [
+            "f1",
+            "f2",
+            "b1",
+            "b2",
+            "b8",
+            "b10",
+            "b11",
+            "l4",
+            "l5",
+            "e13",
+            "e14",
+            "e15"
+          ]
+        }
+      ],
+      "open": [
+        {
+          "text": "Night falls over the lake as nocturnal wildlife passes quietly across the deck.",
+          "cites": [
+            "k13",
+            "t23",
+            "b9",
+            "e16"
+          ]
+        }
+      ],
+      "tone": "account"
+    },
+    "title": "Quiet Watch at the Cottage",
+    "summary": "While Owner traveled to Tokyo for the day, the cottage devices quietly minded the home. In the morning, a deer lingered by the east rail before drifting back into the woods. Rumble executed the scheduled midday sweep, docking neatly with clean floors. Upon Owner's return in the evening, Rumble and Porch shared a brief, tidy account of the day's events—including clean floors, an arrived parcel, afternoon rain, and an inquisitive crow.",
+    "openQuestions": [
+      {
+        "text": "What nocturnal wildlife continues to pass through across the quiet deck at night?",
+        "cites": [
+          "k13",
+          "t23",
+          "b9",
+          "e16"
+        ]
+      }
+    ],
+    "postCaption": "A calm day lakeside while Owner is away, kept neat and watched over until evening.",
+    "hashtags": [
+      "#CottageLife",
+      "#SmartHome",
+      "#DailyRoutines",
+      "#QuietMoments"
+    ],
+    "shots": [
+      {
+        "part": "hook",
+        "captureKey": "c1",
+        "speaker": "m2",
+        "kind": "thought",
+        "line": "A deer stopped by the east rail in the early quiet.",
+        "sources": [
+          "t1"
+        ],
+        "seconds": 4.5
+      },
+      {
+        "part": "title",
+        "captureKey": "",
+        "speaker": "",
+        "kind": "none",
+        "line": "",
+        "sources": [],
+        "seconds": 2
+      },
+      {
+        "part": "moment",
+        "captureKey": "c4",
+        "speaker": "m3",
+        "kind": "thought",
+        "line": "Finished the scheduled run and docked neatly after forty-five minutes. Floors are swept.",
+        "sources": [
+          "t11"
+        ],
+        "seconds": 5.2
+      },
+      {
+        "part": "moment",
+        "captureKey": "c3",
+        "speaker": "y1",
+        "kind": "member_text",
+        "line": "Back! What did I miss?",
+        "sources": [
+          "l3"
+        ],
+        "seconds": 3
+      },
+      {
+        "part": "settled",
+        "captureKey": "c3",
+        "speaker": "m3",
+        "kind": "said",
+        "line": "Welcome back! I handled the scheduled sweep around midday, and floors are tidy.",
+        "sources": [
+          "l4"
+        ],
+        "seconds": 5
+      },
+      {
+        "part": "close",
+        "captureKey": "c3",
+        "speaker": "m2",
+        "kind": "said",
+        "line": "A parcel arrived before noon, and rain set in during the afternoon.",
+        "sources": [
+          "l5"
+        ],
+        "seconds": 4.8
+      },
+      {
+        "part": "end_card",
+        "captureKey": "",
+        "speaker": "",
+        "kind": "none",
+        "line": "",
+        "sources": [],
+        "seconds": 2
+      }
+    ]
+  },
+  "passed": true,
+  "verdict": {
+    "scores": {
+      "story": 4,
+      "fitsWorld": 5,
+      "inCharacter": 4,
+      "grounded": 4,
+      "newcomer": 4
+    },
+    "added": [
+      "Rumble's line in the 'settled' shot says \"and floors are tidy\" — a shortened paraphrase, but the actual spoken line (l4) also mentioned brushing the couch leg, which is omitted; this is a trim, not an invention.",
+      "Porch's close line omits the crow detail that was part of the original spoken line (l5), but adds nothing new."
+    ],
+    "notes": "Strengths: The plan captures the arc of the day well — quiet morning, midday sweep, owner's return — and fits the cottage's gentle, undramatic tone. Characters sound like themselves; Porch is spare and observant, Rumble is cheerful and practical. The hook with the deer is inviting. Weaknesses: The episode is quite short at ~26 seconds across 7 shots, and several rich moments (the owner's morning coffee by the lake, the crow inspecting the box, the rain obscuring the lake) are left out entirely despite being memorable story beats. The owner's departure scene (k4) with Ledger's farewell is skipped, so Ledger — the household organiser — has no presence in the episode at all despite being a central character. The throughline of 'devices keeping watch while owner is away' would land better if we actually saw the departure. The crow especially feels like a missed opportunity for charm. The closing line from Porch is truncated, losing the crow detail that made the original line delightful. Still, nothing is fabricated, and the plan is coherent and watchable for a newcomer."
+  },
+  "seconds": 13.534,
+  "inputTokens": 21944,
+  "outputTokens": 1964,
+  "problems": []
+}
