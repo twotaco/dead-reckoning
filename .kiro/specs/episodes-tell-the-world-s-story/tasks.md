@@ -104,12 +104,12 @@ Rules that hold for every group:
     - the tests still on the old path: `daily.test.ts` (it tests `assembleLegacyDay`), `episodes.test.ts` and `social/daily-drafts.test.ts` (types from `legacy-types.js`), rewritten with fixture Crews in 7.5.
   - [ ] 7.7 Open the pull request. It lists each changed test and the requirement that replaces it.
 
-- [ ] 8. Choose the model (by hand: calls models)
-  - [ ] 8.1 Run `npm run episode:eval -- --runs 3 --judge <judge>` for each candidate writer: Kimi K3, a Claude model on Bedrock and a Gemini model on Vertex. Save the Scorecard beside the before plans, as `apps/api/scripts/episodes/scorecard.md`, and say which model wins and why.
+- [x] 8. Choose the model (by hand: calls models)
+  - [x] 8.1 Run `npm run episode:eval -- --runs 3 --judge <judge>` for each candidate writer: Kimi K3, a Claude model on Bedrock and a Gemini model on Vertex. Save the Scorecard beside the before plans, as `apps/api/scripts/episodes/scorecard.md`, and say which model wins and why.
     - _Requirements: 8.2–8.5_
-  - [ ] 8.2 Set `EPISODE_MODEL_ID` for the `animates-episodes` task in `infra/aws/deploy.sh`, replacing its `BEDROCK_MODEL_ID`.
+  - [x] 8.2 Set `EPISODE_MODEL_ID` for the `animates-episodes` task in `infra/aws/deploy.sh`, replacing its `BEDROCK_MODEL_ID`.
     - _Requirements: 8.5_
-  - [ ] 8.3 Only if 8.1 chose a Gemini model:
+  - [x] 8.3 Only if 8.1 chose a Gemini model (not needed: 8.1 chose Kimi K3):
     - move `VertexChannelClient` and `googleTokens` to `packages/application`, with `apps/api` importing them from there;
     - give the episode CLI the same client for `gemini-` ids;
     - add `animates-episodes-task` to the Google Workload Identity binding the web task role has. The owner applies that binding change.
