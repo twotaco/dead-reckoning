@@ -45,10 +45,10 @@ The `RtspOnvifDriver` already calls `_on_detection_start` when a detection fires
 **ffmpeg command for clip recording:**
 ```
 ffmpeg -y -rtsp_transport tcp -i rtsp://USERNAME:PASSWORD@ADDRESS:STREAMPORT/CLIPSTREAMPATH
-       -t 5×CLIP_SECONDS -fs 0.95×MAX_CLIP_BYTES -c copy -movflags +faststart CONFIG_DIR/clips/clip-DEVICE_ID-RANDOM.mp4
+       -t 5×CLIP_SECONDS -fs 0.95×MAX_CLIP_BYTES -c:v copy -c:a aac -movflags +faststart CONFIG_DIR/clips/clip-DEVICE_ID-RANDOM.mp4
 ```
 
-- `-c copy`: no re-encode (Requirement 1.2).
+- `-c:v copy -c:a aac`: the video is not re-encoded; the sound is, because a camera's G.711 sound (A-law or mu-law) can't be stored in an MP4 as it is, and ffmpeg would refuse the whole clip (Requirement 1.2).
 - `-movflags +faststart`: places the MP4 index at the front so playback starts quickly.
 - `-t 5×CLIP_SECONDS`: the longest a clip may run once extended (Requirement 1.4); the watchdog asks ffmpeg to finish (`q`) at the recording's end time, then terminates and at last kills it if it won't. It polls ffmpeg every second: a process that ended by itself is finished at once and never extended, and one that ended with a non-zero code is discarded.
 - `-fs`: ffmpeg stops itself at 95% of Max_Clip_Megabytes, so the finished file stays under the cap and under Animates' own 100 MiB limit (Requirements 1.5, 3.4); the Gateway logs that the clip stopped at its size limit.

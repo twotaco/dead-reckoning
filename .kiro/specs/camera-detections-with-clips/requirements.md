@@ -30,7 +30,7 @@ This story builds on, and does not redefine:
 #### Acceptance Criteria
 
 1. WHEN a detection fires and no Clip_Recording is open for that camera, THE Gateway SHALL start a Clip_Recording for that camera at once, unless the daily Clip_Megabytes_Per_Day budget for that camera has already been reached, in which case the detection is still reported with its still but no clip is started.
-2. THE Clip_Recording SHALL be recorded with ffmpeg from the camera's Clip_Stream_Path using `-c copy` (no re-encoding).
+2. THE Clip_Recording SHALL be recorded with ffmpeg from the camera's Clip_Stream_Path with its video copied unchanged (`-c:v copy`, no re-encoding), and its sound re-encoded to AAC (`-c:a aac`), since a camera's G.711 sound can't be stored in an MP4 as it is.
 3. THE Clip_Recording SHALL run for Clip_Seconds, measured from when it starts.
 4. IF a detection fires while a Clip_Recording is already open for that camera, THEN THE Gateway SHALL extend the recording end to Clip_Seconds from that new detection's time, up to 5 × Clip_Seconds from the first detection; a new Clip_Recording is not started.
 5. WHEN a Clip_Recording reaches Max_Clip_Megabytes before its time expires, THE Gateway SHALL stop it at once and upload what it has, noting the size limit in its log.

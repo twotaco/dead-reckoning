@@ -46,7 +46,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = "0.5.9"
+VERSION = "0.5.10"
 DEVICE_LOOP_SECONDS = 300
 # How often the gateway looks for a changed login between passes, so rerunning
 # `login` (say, after a camera moves to a new address) reconnects it in seconds.
@@ -830,7 +830,10 @@ class ClipRecorder:
                 ["ffmpeg", "-y", "-rtsp_transport", "tcp",
                  "-i", rtsp_url, "-t", str(5 * self._clip_seconds),
                  "-fs", str(self._fs_bytes()),
-                 "-c", "copy", "-movflags", "+faststart", path],
+                 # The picture is copied unchanged. Network cameras often send their sound as G.711 (A-law or
+                 # mu-law), which an MP4 can't hold, so ffmpeg would refuse the whole clip: the sound alone is
+                 # re-encoded to AAC, which costs little at a camera's 8 kHz.
+                 "-c:v", "copy", "-c:a", "aac", "-movflags", "+faststart", path],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,

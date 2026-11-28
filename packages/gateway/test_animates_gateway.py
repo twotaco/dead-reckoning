@@ -4115,7 +4115,10 @@ class TestClipTiming(unittest.TestCase):
     def test_ffmpeg_records_the_sub_stream_unchanged_with_its_index_first_and_stops_below_the_cap(self):
         self.recorder.detection(None, time.time())
         args = self.procs[0].args
-        self.assertEqual(args[args.index("-c") + 1], "copy")
+        self.assertEqual(args[args.index("-c:v") + 1], "copy")
+        # A Tapo camera's G.711 sound can't go in an MP4 as it is; only the sound is re-encoded (Requirement 1.2).
+        self.assertEqual(args[args.index("-c:a") + 1], "aac")
+        self.assertNotIn("-c", args)
         self.assertEqual(args[args.index("-movflags") + 1], "+faststart")
         self.assertEqual(args[args.index("-t") + 1], "50")
         # Below the cap, so the finished file and Animates' own limit both leave room (Requirement 3.4).
