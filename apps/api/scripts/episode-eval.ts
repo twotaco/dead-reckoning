@@ -2,7 +2,7 @@
  * Episode_Eval (Episodes tell the World's story, Requirement 8): makes Episode_Plans for fixed days and compares them.
  *
  *   npm run episode:eval -- --record [--day NAME] [--mate MODEL] [--director MODEL]
- *   npm run episode:eval -- --before [--day NAME] [--writer MODEL] [--runs N]
+ *   npm run episode:eval -- --before [--day NAME | --day-file DAY.json] [--writer MODEL] [--runs N]
  *   npm run episode:eval -- --reassemble [--day NAME]
  *
  * --record plays each day's scene (apps/api/scripts/scenes/day-story-cottage.json, a Story_World, and day-calm-home.json, a
@@ -22,7 +22,7 @@
  * words or pictures are recorded.
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 import { assembleDay, assembleLegacyDay, generateLegacyEpisodePlan } from "@dead-reckoning/episodes";
 import type { DayRecords } from "@dead-reckoning/postgres";
@@ -88,16 +88,21 @@ if (flags.has("--record")) {
   const writer = value("writer") ?? TODAYS_WRITER;
   const runs = Number(value("runs") ?? 3);
   if (!Number.isInteger(runs) || runs < 1) throw new Error(`--runs must be a whole number from 1, not ${value("runs")}`);
-  mkdirSync(join(OUT, "before"), { recursive: true });
-  for (const day of days) {
-    const saved = JSON.parse(readFileSync(join(OUT, `${day}.day.json`), "utf8")) as { records: DayRecords };
+  // --day-file plans another saved day, such as a plan-only run's day.json from a live World; its plans go beside it.
+  const dayFile = value("day-file");
+  const targets = dayFile === undefined
+    ? days.map((day) => ({ day, file: join(OUT, `${day}.day.json`), dir: join(OUT, "before") }))
+    : [{ day: basename(dayFile, ".json"), file: dayFile, dir: join(dirname(dayFile), "before") }];
+  for (const { day, file: source, dir } of targets) {
+    mkdirSync(dir, { recursive: true });
+    const saved = JSON.parse(readFileSync(source, "utf8")) as { records: DayRecords };
     const { records } = saved;
     // What loadDay read before this story, and the daily job's series name then (its EXPERIENCE_SERIES).
     const series = day === "day-story-cottage" ? "Dead Reckoning" : records.environment.name;
     const assembled = await assembleLegacyDay(records, {
       series, localDate: records.day.localDate, dayNumber: 1, fetchMedia: async (media) => media.objectKey,
     });
-    writeFileSync(join(OUT, "before", `${day}.material.json`), `${JSON.stringify(assembled, null, 2)}\n`);
+    writeFileSync(join(dir, `${day}.material.json`), `${JSON.stringify(assembled, null, 2)}\n`);
     if (assembled.kind === "insufficient") {
       process.stdout.write(`${day}: the old pipeline skips this day: ${assembled.reason}\n`);
       continue;
@@ -110,7 +115,7 @@ if (flags.has("--record")) {
           ok: false as const, error: error instanceof Error ? error.message : String(error),
           problems: (error as { problems?: readonly string[] }).problems ?? [],
         }));
-      const file = join(OUT, "before", `${day}-${run}.json`);
+      const file = join(dir, `${day}-${run}.json`);
       writeFileSync(file, `${JSON.stringify({ day, run, writer, seconds: (Date.now() - started) / 1000, ...result }, null, 2)}\n`);
       process.stdout.write(`${day} run ${run}: ${result.ok ? `"${result.plan.title}", ${result.plan.shots.length} shots` : `failed: ${result.error}`} → ${file}\n`);
     }

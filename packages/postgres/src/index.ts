@@ -116,6 +116,7 @@ export {
   EpisodeConflictError,
   PgEpisodeRepository,
   citedIds,
+  loadDayReadOnly,
   dayContinuity,
   type DayAction,
   type DayBelief,

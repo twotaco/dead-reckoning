@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Pool } from "pg";
 
-import { PgEpisodeRepository, type DayRecords } from "./episode-repository.js";
+import { Client } from "pg";
+
+import { loadDayReadOnly, PgEpisodeRepository, type DayRecords } from "./episode-repository.js";
 import type { RepositoryTransactionClient } from "./repositories.js";
 import { establishContext, type VerifiedPrincipalContext } from "./transaction-runner.js";
 
@@ -374,5 +376,26 @@ describeDatabase("PostgreSQL: loading a World's day for its episode", () => {
     expect(day.citedMemories).toEqual([{ id: "mem-unrelated", observationIds: [ids.lastWeek], lineIds: [] }]);
     // Earlier lines are read only to judge them: they are not among the day's lines.
     expect(day.lines.map((line) => line.id)).not.toContain(ids.earlierLineC);
+  });
+
+  it("reads the same day with an administrator's connection in a read-only transaction, and writes nothing", async () => {
+    const asAgent = await loadDay(agent("episode_write"));
+    const client = new Client({ connectionString: databaseUrl });
+    await client.connect();
+    try {
+      const asAdministrator = await loadDayReadOnly(client, seed.organization, ids.world, DAY);
+      expect(asAdministrator).toEqual(asAgent);
+      // The session stays read-only afterwards: no write can follow on this connection.
+      await expect(client.query("INSERT INTO app.world_summary (organization_id, environment_id, summary, through_sequence) VALUES ($1, $2, 'x', 1)",
+        [seed.organization, ids.otherWorld])).rejects.toThrow(/read-only transaction/u);
+      // With no date, the World's today so far.
+      expect((await loadDayReadOnly(client, seed.organization, ids.world))?.day.localDate)
+        .toBe((await pool.query<{ day: string }>("SELECT (now() AT TIME ZONE 'Asia/Tokyo')::date::text AS day")).rows[0]!.day);
+      // A role that does not bypass row security would read nothing, so it is refused.
+      await client.query("SET ROLE dead_reckoning_runtime");
+      await expect(loadDayReadOnly(client, seed.organization, ids.world, DAY)).rejects.toThrow(/does not bypass row security/u);
+    } finally {
+      await client.end();
+    }
   });
 });

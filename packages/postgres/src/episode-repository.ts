@@ -1,4 +1,4 @@
-import type { QueryResultRow } from "pg";
+import type { PoolClient, QueryResultRow } from "pg";
 
 import { NOT_HEARD_SQL } from "./voice-repository.js";
 import type { RepositoryTransactionClient } from "./repositories.js";
@@ -489,7 +489,9 @@ export class PgEpisodeRepository implements EpisodeRepository {
       ORDER BY display_name, user_id
     `, [org, environmentId])).rows.map((row) => ({ userId: String(row.user_id), name: String(row.display_name) }));
 
-    const version = await this.client.query<Row>(`
+    // A database without migration 092 keeps no versions yet: the summary as it stands now is the only one there is.
+    const kept = (await this.client.query<Row>("SELECT to_regclass('app.world_summary_version') IS NOT NULL AS kept")).rows[0]?.kept === true;
+    const version = !kept ? { rows: [] as Row[] } : await this.client.query<Row>(`
       SELECT summary FROM app.world_summary_version
       WHERE organization_id = $1 AND environment_id = $2 AND saved_at < ($3::date)::timestamp AT TIME ZONE $4
       ORDER BY saved_at DESC, id DESC LIMIT 1
@@ -723,6 +725,39 @@ export function dayContinuity(input: Readonly<{
   }
   memories.sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
   return { memories, beliefs, citedMemories };
+}
+
+/**
+ * Reads one World's day for a plan-only episode run with an administrator's connection, in a single READ ONLY transaction
+ * that is always rolled back, so nothing can be written. It runs `loadDay` itself: every query names the World, and the
+ * heard and hidden filters are in its SQL, so the same day is read as under the runtime role, without relying on row
+ * security (a database before migration 092 has no policy that lets the runtime role read Thoughts for an episode). The
+ * role must bypass row security; one that does not is refused, since it would read nothing. With no date, the World's
+ * today so far.
+ */
+export async function loadDayReadOnly(
+  client: Pick<PoolClient, "query">, organizationId: string, environmentId: string, localDate?: string,
+): Promise<DayRecords | null> {
+  await client.query("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY");
+  await client.query("BEGIN TRANSACTION READ ONLY");
+  try {
+    const readOnly = await client.query<Row>("SHOW transaction_read_only");
+    if (readOnly.rows[0]?.transaction_read_only !== "on") throw new Error("The transaction is not read-only; nothing was read.");
+    const role = await client.query<Row>("SELECT rolsuper OR rolbypassrls AS bypasses FROM pg_roles WHERE rolname = current_user");
+    if (role.rows[0]?.bypasses !== true) throw new Error("This connection's role does not bypass row security; use the administrator's URL.");
+    const today = await client.query<Row>(`
+      SELECT (now() AT TIME ZONE time_zone)::date::text AS today FROM app.environment WHERE organization_id = $1 AND id = $2
+    `, [organizationId, environmentId]);
+    const date = localDate ?? (today.rows[0]?.today === undefined ? undefined : String(today.rows[0].today));
+    if (date === undefined) return null;
+    const context: VerifiedPrincipalContext = {
+      principalId: "00000000-0000-0000-0000-000000000000", principalType: "background_agent", organizationId,
+      environmentIds: [environmentId], operation: "episode_write",
+    };
+    return await new PgEpisodeRepository(client as unknown as RepositoryTransactionClient, context).loadDay(environmentId, date);
+  } finally {
+    await client.query("ROLLBACK");
+  }
 }
 
 function toEpisode(row: Row): EpisodeRecord {

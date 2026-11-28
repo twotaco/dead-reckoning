@@ -8,6 +8,7 @@ export * from "./assemble.js";
 export { generateEpisodePlan as generateLegacyEpisodePlan } from "./legacy-plan.js";
 export { assembleLegacyDay, type LegacyAssembledDay, type LegacyDayInput, type LegacyMediaFetcher } from "./legacy-assemble.js";
 export * from "./daily-job.js";
+export * from "./plan-only.js";
 export * from "./social/platforms.js";
 export * from "./social/caption.js";
 export * from "./social/platform.js";

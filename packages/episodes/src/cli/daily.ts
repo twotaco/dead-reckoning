@@ -2,6 +2,10 @@
 // daily by EventBridge Scheduler or on demand from Mission Control.
 // Usage: node packages/episodes/dist/cli/daily.js --organization <id> --environment <id> [--date YYYY-MM-DD]
 // Env: SUPABASE_RUNTIME_DATABASE_URL, EVIDENCE_BUCKET, AWS_REGION, EPISODE_MODEL_ID (the Episode_Writer's model)
+//
+// Plan only (the live day, Requirement 8.6): add --plan-only --out DIR. It reads the day in one READ ONLY transaction with an
+// administrator's connection (SUPABASE_MIGRATION_DATABASE_URL), plans it, and writes day.json, story.json, plan.json and
+// calls.json to DIR; it stores, renders and posts nothing. --date defaults to the World's today so far.
 import { parseArgs } from "node:util";
 
 import { S3Client } from "@aws-sdk/client-s3";
@@ -9,14 +13,32 @@ import { PgTenantTransactionRunner } from "@dead-reckoning/postgres";
 import pg from "pg";
 
 import { runDailyEpisode } from "../daily-job.js";
+import { runPlanOnly } from "../plan-only.js";
 
 const { values } = parseArgs({
   options: {
     organization: { type: "string" },
     environment: { type: "string" },
     date: { type: "string" },
+    "plan-only": { type: "boolean" },
+    out: { type: "string" },
   },
 });
+
+if (values["plan-only"] === true) {
+  const adminUrl = process.env.SUPABASE_MIGRATION_DATABASE_URL;
+  if (!values.organization || !values.environment || !values.out || !adminUrl) {
+    console.error("Plan only needs --organization, --environment, --out and SUPABASE_MIGRATION_DATABASE_URL.");
+    process.exit(2);
+  }
+  const result = await runPlanOnly({
+    databaseUrl: adminUrl, organizationId: values.organization, environmentId: values.environment,
+    ...(values.date ? { localDate: values.date } : {}),
+    region: process.env.AWS_REGION ?? "us-east-1", modelId: process.env.EPISODE_MODEL_ID ?? "global.moonshotai.kimi-k3", outDir: values.out,
+  });
+  console.log(JSON.stringify(result));
+  process.exit(result.status === "failed" ? 1 : 0);
+}
 const databaseUrl = process.env.SUPABASE_RUNTIME_DATABASE_URL;
 const bucket = process.env.EVIDENCE_BUCKET;
 if (!values.organization || !values.environment || !databaseUrl || !bucket) {
