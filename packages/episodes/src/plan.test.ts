@@ -39,8 +39,8 @@ describe("writeEpisodePlan (Requirements 3.1, 7.2)", () => {
     // The script call is given the Day_Story, the chosen Moment in full and the others as digests, and no file paths.
     const request = JSON.parse(model.asked[1]!.text) as { dayStory: unknown; moments: { key: string }[]; otherMoments: { key: string; digest: string }[] };
     expect(request.dayStory).toEqual(story);
-    expect(request.moments.map((moment) => moment.key)).toEqual(["k1"]);
-    expect(request.otherMoments.map((moment) => moment.key)).toEqual(["k2", "k3"]);
+    expect(request.moments.map((moment) => moment.key)).toEqual(["k1", "k2"]);
+    expect(request.otherMoments.map((moment) => moment.key)).toEqual(["k3"]);
     // Nor any stored id: the fixture's are all "stored-…", "obs-…", "mate-…", "user-…", "line-…", "thought-…" and the like.
     const sent = model.asked.map((call) => call.text).join();
     expect(sent).not.toContain("/tmp/");
@@ -87,11 +87,20 @@ describe("writeEpisodePlan (Requirements 3.1, 7.2)", () => {
     const cites = enumOf(storyShape, "properties", "moments", "items", "properties", "cites", "items").enum;
     expect(cites).toContain("t2");
     expect(cites).not.toContain("c9");
-    const shot = (scriptSchema(material) as { properties: { shots: { items: unknown } } }).properties.shots.items;
+    const shot = (scriptSchema(material, story) as { properties: { shots: { items: unknown } } }).properties.shots.items;
     expect(enumOf(shot, "properties", "captureKey").enum).toEqual(["", "c1", "c2", "c3", "c9"]);
     expect(enumOf(shot, "properties", "speaker").enum).toEqual(["", "m1", "m2", "y1"]);
     // Sources: the Mates' own lines and Thoughts, Memories kept today, Beliefs changed today, and members' lines; never a card.
     expect(enumOf(shot, "properties", "sources", "items").enum.sort()).toEqual(["b1", "e1", "l1", "l2", "l3", "t1", "t2", "t3"]);
+    // A story that chose only k1 offers only k1's captures, lines and Thoughts, with the earlier cover, Memories and Beliefs.
+    const onlyDeer = { ...story, moments: [story.moments[0]!] };
+    const narrowed = (scriptSchema(material, onlyDeer) as { properties: { shots: { items: unknown } } }).properties.shots.items;
+    expect(enumOf(narrowed, "properties", "captureKey").enum).toEqual(["", "c1", "c2", "c9"]);
+    expect(enumOf(narrowed, "properties", "sources", "items").enum.sort()).toEqual(["b1", "e1", "l1", "l2", "t1", "t2"]);
+    // A story with no throughline leaves the whole day open.
+    const none = { ...story, noThroughline: true, throughline: "", moments: [] };
+    const open = (scriptSchema(material, none) as { properties: { shots: { items: unknown } } }).properties.shots.items;
+    expect(enumOf(open, "properties", "captureKey").enum).toEqual(["", "c1", "c2", "c3", "c9"]);
   });
 
   it("names no World, Mate, member or premise in its instructions", () => {

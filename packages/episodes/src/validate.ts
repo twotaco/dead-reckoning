@@ -50,6 +50,20 @@ export function citableKeys(material: DayMaterial): string[] {
   return [...dayKeys(material)].filter(([, item]) => !(item.kind === "capture" && item.cover)).map(([key]) => key);
 }
 
+/**
+ * What the script may use once the Day_Story has chosen its Moments: their captures, and their lines and Thoughts as
+ * sources. Memories, Beliefs and earlier episodes' covers stay open to it. A story with no Moments leaves the whole day open.
+ */
+export function chosenScope(material: DayMaterial, story: DayStory): Readonly<{ captures: Set<string>; lines: Set<string> }> | null {
+  const chosen = new Set(story.moments.map((moment) => moment.momentKey));
+  const moments = material.moments.filter((moment) => chosen.has(moment.key));
+  if (moments.length === 0) return null;
+  return {
+    captures: new Set(moments.flatMap((moment) => moment.captures.map((capture) => capture.key))),
+    lines: new Set(moments.flatMap((moment) => [...moment.lines.map((line) => line.key), ...moment.thoughts.map((thought) => thought.key)])),
+  };
+}
+
 /** A Line_Source of a Mate: its own line or Thought of the day, a Memory it kept that day, or a Belief formed or changed that day. */
 export function isLineSourceOf(item: KeyedItem | undefined, mateKey: string): boolean {
   if (item === undefined) return false;
@@ -116,6 +130,7 @@ export function validateEpisodePlan(plan: EpisodePlan, material: DayMaterial, st
   const citable = new Set(citableKeys(material));
   const crew = new Set(material.crew.map((mate) => mate.key));
   const members = new Set(material.members.map((member) => member.key));
+  const scope = chosenScope(material, story);
   if (plan.title.trim() === "") problems.push("The plan needs a title.");
   if (plan.shots.length === 0) problems.push("The plan has no shots.");
   plan.openQuestions.forEach((question, index) => {
@@ -143,12 +158,19 @@ export function validateEpisodePlan(plan: EpisodePlan, material: DayMaterial, st
       problems.push(`${at}: "previously" shows an earlier episode's cover, not ${shot.captureKey}.`);
     } else if (shot.part !== "previously" && capture.cover) {
       problems.push(`${at}: an earlier episode's cover belongs only in "previously".`);
+    } else if (!capture.cover && scope !== null && !scope.captures.has(capture.capture.key)) {
+      problems.push(`${at}: ${capture.capture.key} is not a capture of the Moments the Day_Story chose.`);
     }
 
     // Who speaks, and from what.
     const words = wordCount(shot.line);
     const sources = shot.sources.map((key) => ({ key, item: keys.get(key) }));
-    for (const source of sources) if (source.item === undefined) problems.push(`${at}: source ${source.key} is not in the day's material.`);
+    for (const source of sources) {
+      if (source.item === undefined) problems.push(`${at}: source ${source.key} is not in the day's material.`);
+      else if ((source.item.kind === "line" || source.item.kind === "thought") && scope !== null && !scope.lines.has(source.key)) {
+        problems.push(`${at}: ${source.key} is not a line or Thought of the Moments the Day_Story chose.`);
+      }
+    }
     if (shot.kind === "none") {
       if (words > 0 || shot.speaker !== "" || shot.sources.length > 0) problems.push(`${at}: a shot with no line has no speaker and no sources.`);
     } else if (shot.kind === "said" || shot.kind === "thought") {

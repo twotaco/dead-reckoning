@@ -55,6 +55,17 @@ describe("validateEpisodePlan (Requirement 7.1)", () => {
     expect(problemsOf(withShot(4, { speaker: "m1" })).join()).toMatch(/member text belongs to a member/u);
   });
 
+  it("rejects a capture or a cite from outside the Moments the Day_Story chose", () => {
+    const plan = fixturePlan();
+    const onlyDeer = { ...plan, story: { ...plan.story, moments: [plan.story.moments[0]!] } };
+    const problems = problemsOf(onlyDeer).join();
+    // The close shows c3 and cites l3, both of k2, which this story did not choose.
+    expect(problems).toMatch(/c3 is not a capture of the Moments the Day_Story chose/u);
+    expect(problems).toMatch(/l3 is not a line or Thought of the Moments the Day_Story chose/u);
+    // Earlier covers, Memories and Beliefs stay open: no other problem.
+    expect(problemsOf(onlyDeer)).toHaveLength(2);
+  });
+
   it("rejects a line about a picture shown over a different picture", () => {
     expect(problemsOf(withShot(0, { captureKey: "c2" })).join()).toMatch(/about c1, so the shot shows that picture, not c2/u);
     // A Thought whose Moment began with a picture is about that picture too.

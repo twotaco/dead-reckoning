@@ -175,6 +175,8 @@ Output schema per shot:
 
 The plan around the shots adds `title`, `summary`, `openQuestions` (each with `cites`), `postCaption` and `hashtags`. The `speaker`, `captureKey` and `sources` enums are built per World and day from the keys. `member_text` is allowed only for member keys, and `said` and `thought` only for Mate keys.
 
+The script may use only what it was shown in full. Its `captureKey` enum holds the captures of the Moments the Day_Story chose, plus earlier episodes' covers for "previously". Its `sources` enum holds those Moments' lines and Thoughts, plus the day's Memories and Beliefs. The other Moments come only as one-line digests, for context. A Day_Story with no throughline chooses no Moments, and then the whole day is given in full and open to the script. The checks reject a shot that shows or cites anything outside that scope.
+
 The series name and day number on the title card come from the World. The model never writes them.
 
 ### Retries
@@ -196,6 +198,7 @@ The eval can try every candidate, because it runs in `apps/api`, where both clie
 `validateEpisodePlan(plan, material, story)` returns a list of problems:
 
 - **Parts.** They come in Episode_Shape order. A `title` or `end_card` has no capture, and every other part shows a still, clip or reading from the Day_Material, or an earlier episode's cover for `previously`.
+- **Scope.** A shot shows a capture of a Moment the Day_Story chose (or an earlier cover for `previously`), and cites only those Moments' lines and Thoughts, besides Memories and Beliefs. With no Moment chosen, the whole day is open.
 - **Speaker.**
   - `said` and `thought`: the speaker is a Crew key, and every source is a line, Thought, Memory or Belief of that same Mate in the Day_Material.
   - A shot whose sources include an unsaid Thought must be `thought`.

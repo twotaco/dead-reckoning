@@ -75,7 +75,7 @@ export function fixturePlan(): EpisodePlan {
   return {
     story: {
       throughline: "The Watcher spotted a deer and turned to follow it.", noThroughline: false,
-      moments: [{ momentKey: "k1", why: "The deer and the turn.", cites: ["l1", "a1"] }],
+      moments: [{ momentKey: "k1", why: "The deer and the turn.", cites: ["l1", "a1"] }, { momentKey: "k2", why: "The battery after.", cites: ["l3"] }],
       centre: ["m1"], changed: [{ text: "The camera now faces left.", cites: ["a1"] }], open: [{ text: "Will it come back?", cites: ["t2"] }],
       tone: "story",
     },

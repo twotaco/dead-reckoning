@@ -2,7 +2,7 @@ import { BedrockRuntimeClient, ConverseCommand } from "@aws-sdk/client-bedrock-r
 
 import { shownMaterial } from "./assemble.js";
 import { LINE_KINDS, PARTS, type Cited, type DayMaterial, type DayStory, type EpisodePlan, type LineKind, type Part, type Shot } from "./types.js";
-import { citableKeys, dayKeys, isLineSourceOf, MAX_STORY_MOMENTS, validateDayStory, validateEpisodePlan } from "./validate.js";
+import { chosenScope, citableKeys, dayKeys, isLineSourceOf, MAX_STORY_MOMENTS, validateDayStory, validateEpisodePlan } from "./validate.js";
 
 /**
  * The Episode_Writer's instructions. They name no World, Mate, member, premise or cast: everything about a World arrives
@@ -33,7 +33,7 @@ const SCRIPT_TASK = `Write the episode's shots from the Day_Story, in this order
 7 close: what changed and what is still open.
 8 end_card: captureKey empty, kind none.
 
-Every shot except the title and end cards shows one capture by its key. When a line is about a picture, show the picture its source was about.
+Every shot except the title and end cards shows one capture by its key, from the moments given in full (or an earlier episode's cover for "previously"). The other moments are for context only. When a line is about a picture, show the picture its source was about.
 Lines. Every spoken line belongs to a Mate of the crew (speaker, its key) and cites in sources one or more of that same Mate's own lines, thoughts, memories kept today or beliefs changed today. A line may shorten, join or reword its sources for speech, in the Mate's own voice: four to fourteen words, at most two sentences. It adds no event, reading, claim or feeling that its sources do not hold, and carries no labels such as "opinion" or "fiction". kind is said for a line the Mate said, and thought for one that cites a thought it never said aloud: a thought is shown as a thought. A member's words may appear only as member_text: the member's key as speaker, exactly one source, that member's own line, never voiced. A shot with nobody speaking has kind none, an empty speaker, an empty line and no sources.
 seconds: about 2.6 words a second of speech plus a short pause; the whole episode lasts 20 to 60 seconds.
 Also write the title (2 to 6 words), a one-paragraph summary remembered for later episodes, the open questions the day left (each citing what in the material left it open), a one-line post caption and a few hashtags.`;
@@ -89,9 +89,15 @@ export function storySchema(material: DayMaterial): Record<string, unknown> {
   };
 }
 
-/** The script call's schema, its enums built from this day's keys. */
-export function scriptSchema(material: DayMaterial): Record<string, unknown> {
-  const keys = dayKeys(material);
+/**
+ * The script call's schema, its enums built from this day's keys: the captures, lines and Thoughts of the Moments the
+ * Day_Story chose (all of the day's when it chose none), today's Memories and Beliefs, and earlier episodes' covers.
+ */
+export function scriptSchema(material: DayMaterial, story: DayStory): Record<string, unknown> {
+  const scope = chosenScope(material, story);
+  const keys = new Map([...dayKeys(material)].filter(([key, item]) => scope === null
+    || (item.kind === "capture" ? item.cover || scope.captures.has(key)
+      : item.kind === "line" || item.kind === "thought" ? scope.lines.has(key) : true)));
   const captures = [...keys].filter(([, item]) => item.kind === "capture").map(([key]) => key);
   const speakers = [...material.crew.map((mate) => mate.key), ...material.members.map((member) => member.key)];
   // A source is a Mate's own Line_Source or a member's line.
@@ -138,16 +144,17 @@ export async function writeEpisodePlan(material: DayMaterial, config: WriterConf
   }, readStory, (value) => validateDayStory(value, material));
 
   const chosen = new Set(story.moments.map((moment) => moment.momentKey));
-  const script = await ask(client, config.modelId, "episode_script", scriptSchema(material), {
+  const script = await ask(client, config.modelId, "episode_script", scriptSchema(material, story), {
     task: SCRIPT_TASK,
     world: shown.world,
     crew: shown.crew.map(({ key, name, profile, body }) => ({ key, name, profile, body })),
     members: shown.members.map(({ key, name }) => ({ key, name })),
     dayStory: story,
-    // The Moments that carry the story in full; the rest as one line each, with their captures so a shot may show them.
-    moments: shown.moments.filter((moment) => chosen.has(moment.key)),
-    otherMoments: shown.moments.filter((moment) => !chosen.has(moment.key)).map((moment) => ({
-      key: moment.key, localTime: moment.localTime, digest: digestOf(moment), captures: moment.captures,
+    // The Moments that carry the story in full, and the rest as one line each, for context only: a shot shows and cites
+    // only what the chosen Moments hold. With no Moment chosen, the whole day is given in full.
+    moments: chosen.size === 0 ? shown.moments : shown.moments.filter((moment) => chosen.has(moment.key)),
+    otherMoments: shown.moments.filter((moment) => chosen.size > 0 && !chosen.has(moment.key)).map((moment) => ({
+      key: moment.key, localTime: moment.localTime, digest: digestOf(moment),
     })),
     facts: shown.facts, beliefs: shown.beliefs, memories: shown.memories,
     previousEpisodes: shown.previousEpisodes,
