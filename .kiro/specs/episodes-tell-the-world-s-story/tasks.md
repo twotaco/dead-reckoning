@@ -67,16 +67,16 @@ Rules that hold for every group:
   - [x] 5.2 Add `--before`, which runs the planner as it is today on what today's `loadDay` would return for the same day: the Observations and no Channel. That is exactly what production does now. Run it three times per day and save the plans under `apps/api/scripts/episodes/before/`. Commit the day files and the before plans. They are fixture data with no real person in them.
     - _Requirements: 8.4_
 
-- [ ] 6. The Episode_Writer
-  - [ ] 6.1 Rewrite `packages/episodes/src/plan.ts`. Write the generic instructions in the design's Instructions section, with no premise or name. Add the story call and the script call, each with schemas whose enums are built from the day's keys, and parse inside the retry loop. Each call gets one retry carrying the problems, and the episode fails with the reasons after that. `EPISODE_MODEL_ID` selects the model.
+- [x] 6. The Episode_Writer
+  - [x] 6.1 Rewrite `packages/episodes/src/plan.ts`. Write the generic instructions in the design's Instructions section, with no premise or name. Add the story call and the script call, each with schemas whose enums are built from the day's keys, and parse inside the retry loop. Each call gets one retry carrying the problems, and the episode fails with the reasons after that. `EPISODE_MODEL_ID` selects the model.
     - _Requirements: 2.1–2.5, 3.1–3.8, 4.1–4.7, 6.2, 6.3, 7.2_
-  - [ ] 6.2 Rewrite `packages/episodes/src/validate.ts` with every check in the design's checks section.
+  - [x] 6.2 Rewrite `packages/episodes/src/validate.ts` with every check in the design's checks section.
     - _Requirements: 3.3, 3.4, 4.1–4.6, 7.1, 7.3_
-  - [ ] 6.3 Tests:
+  - [x] 6.3 Tests:
     - `validate.test.ts`: a passing plan, and a failing plan for each rule;
     - `plan.test.ts`: unparseable then valid gives a plan; invalid twice fails with reasons; a story-call failure is retried; enums hold only the day's keys.
     - _Requirements: 7.1–7.3_
-  - [ ] 6.4 Move `plan.ts` and `validate.ts` off the old types that groups 1 to 4 kept in `legacy-types.ts`, once task 5.2's `--before` run has been run with the old planner. `legacy-types.ts` itself is deleted in 7.6, because `render.ts`, `produce.ts`, `voice.ts` and `daily-job.ts` still use it until then.
+  - [x] 6.4 Move `plan.ts` and `validate.ts` off the old types that groups 1 to 4 kept in `legacy-types.ts`, once task 5.2's `--before` run has been run with the old planner. `legacy-types.ts` itself is deleted in 7.6, because `render.ts`, `produce.ts`, `voice.ts` and `daily-job.ts` still use it until then.
 
 - [ ] 7. Voice, render, store and review
   - [ ] 7.1 `voice.ts`: drop `VOICES` and choose the voice with `speechVoiceFor(profile.speechVoice, speechVoicesFor("generative"))`. `@dead-reckoning/application` is already a dependency of `packages/episodes` (group 4), and `assembleDay` already sets each Crew member's `voice` this way.
@@ -97,6 +97,7 @@ Rules that hold for every group:
     - _Requirements: 2.2, 5.2, 7.3_
   - [ ] 7.6 Delete the old path that groups 1 to 4 kept:
     - `packages/episodes/src/legacy-types.ts`: the old `EpisodeMaterial`, `MaterialItem`, `MaterialKind`, `PreviousEpisode`, `SPEAKERS`, `Speaker`, `BEATS`, `Beat`, `Shot` and `EpisodePlan`;
+    - `packages/episodes/src/legacy-plan.ts` (the old `generateEpisodePlan`, exported as `generateLegacyEpisodePlan`) and `legacy-validate.ts` (the old checks and `visualItems`), which `produce.ts`, `render.ts` and the Episode_Eval's `--before` still use until then;
     - `packages/episodes/src/legacy-assemble.ts` (`assembleLegacyDay`, `LegacyDayInput`, `LegacyAssembledDay`, `LegacyMediaFetcher`) and its export from `packages/episodes/src/index.ts`;
     - in `daily-job.ts`, the `assembleLegacyDay` call, the old `EpisodeMaterial` type and `EXPERIENCE_SERIES`, moving the job to `assembleDay` and Day_Material;
     - `render.ts`, `produce.ts` and `voice.ts` imports from `./legacy-types.js`;

@@ -17,7 +17,7 @@ Nothing the Mates or the Director are given changes. The Channel worker gains on
 |---|---|---|
 | `packages/postgres/src/episode-repository.ts` `loadDay` | Observations, media, `character_turn`, Mate names, last 3 episodes | Adds Channel_Lines, Thoughts, actions, World_Facts, Memories and Beliefs of the day, the Crew's profiles and voices, members' names, the World's description and Scenario, the Summary_Version at the start of the day, and earlier episodes' Open_Questions and covers. Drops `character_turn`. |
 | `packages/episodes/src/assemble.ts` | Flat items from Observations and old turns | `assembleDay(DayRecords, { dayNumber, fetchMedia, budget? })`: Day_Material grouped by Moment, with exclusions and a budget that keeps Moments before Memories and Beliefs. Also exports `withinBudget`, `shownMaterial`, `readingsOf` and `DAY_MATERIAL_BUDGET` |
-| `packages/episodes/src/legacy-assemble.ts`, `legacy-types.ts` | — | The old assembler (`assembleLegacyDay`, Observations only) and the old material, plan and shot types, kept for the current planner and the Episode_Eval's `--before` run until groups 6 and 7 delete them |
+| `packages/episodes/src/legacy-assemble.ts`, `legacy-types.ts`, `legacy-plan.ts`, `legacy-validate.ts` | — | The old assembler (`assembleLegacyDay`, Observations only) and the old material, plan and shot types, and the old planner and its checks, kept for the current produce and render and the Episode_Eval's `--before` run until group 7 deletes them |
 | `packages/application/src/short-ids.ts` | Prefixes `m b l r p f` | Adds the `ShortIdPrefix` union with `c t a y e k`, and `ShortIds` is exported from the package. The Channel's keys are unchanged |
 | `packages/episodes/src/plan.ts` | One call, a hard-coded premise and two characters, and no retry on unreadable JSON | Story call and script call, World-driven instructions, schemas built per World, a retry on every failure |
 | `packages/episodes/src/validate.ts` | Visuals, beat order, words ≤ 24, 20 to 60 s | Adds the Requirement 7 checks |
@@ -183,7 +183,7 @@ Each call is retried once on any failure: a model error, JSON that cannot be par
 
 ### Model
 
-The model is set by the episode task's `EPISODE_MODEL_ID`, which replaces its `BEDROCK_MODEL_ID`. The Episode_Eval chooses it (Requirement 8.5). Candidates:
+The model is set by the episode task's `EPISODE_MODEL_ID`, which replaces its `BEDROCK_MODEL_ID`. The episode CLI reads `EPISODE_MODEL_ID`, with today's model as its default until task 8.2 sets it in the deploy. The Episode_Eval chooses it (Requirement 8.5). Candidates:
 
 - Kimi K3 on Bedrock, the model today;
 - Claude on Bedrock, for which one call a day per World is nothing against the shared limit;
