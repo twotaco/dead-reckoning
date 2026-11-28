@@ -6,6 +6,10 @@
 // Plan only (the live day, Requirement 8.6): add --plan-only --out DIR. It reads the day in one READ ONLY transaction with an
 // administrator's connection (SUPABASE_MIGRATION_DATABASE_URL), plans it, and writes day.json, story.json, plan.json and
 // calls.json to DIR; it stores, renders and posts nothing. --date defaults to the World's today so far.
+//
+// Render only: --render-only DIR renders that folder's plan.json and day.json into DIR/render/day-NNN.mp4 on this machine.
+// It reads the shown captures from EVIDENCE_BUCKET (read only), voices the lines with Polly and renders with ffmpeg. It stores
+// and posts nothing.
 import { parseArgs } from "node:util";
 
 import { S3Client } from "@aws-sdk/client-s3";
@@ -14,6 +18,7 @@ import pg from "pg";
 
 import { runDailyEpisode } from "../daily-job.js";
 import { runPlanOnly } from "../plan-only.js";
+import { runRenderOnly } from "../render-only.js";
 
 const { values } = parseArgs({
   options: {
@@ -22,8 +27,21 @@ const { values } = parseArgs({
     date: { type: "string" },
     "plan-only": { type: "boolean" },
     out: { type: "string" },
+    "render-only": { type: "string" },
   },
 });
+
+if (values["render-only"] !== undefined) {
+  const evidence = process.env.EVIDENCE_BUCKET;
+  if (!evidence) {
+    console.error("Render only needs EVIDENCE_BUCKET to read the captures from.");
+    process.exit(2);
+  }
+  const region = process.env.AWS_REGION ?? "us-east-1";
+  const rendered = await runRenderOnly({ dir: values["render-only"], s3: new S3Client({ region }), bucket: evidence, region });
+  console.log(JSON.stringify({ path: rendered.path, seconds: rendered.seconds, shots: rendered.shots }));
+  process.exit(0);
+}
 
 if (values["plan-only"] === true) {
   const adminUrl = process.env.SUPABASE_MIGRATION_DATABASE_URL;

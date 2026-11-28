@@ -16,7 +16,7 @@ export type Capture = Readonly<{
   at: string;
   /** Wall-clock time in the World, e.g. "07:14", for on-screen stamps. */
   localTime: string;
-  /** The device it came from, e.g. "Deck cam". */
+  /** The device it came from, as its World names it. */
   source: string;
   /** What it shows, in plain words, as the device reported it. */
   text: string;

@@ -5,9 +5,10 @@ import { join } from "node:path";
 import { GetObjectCommand, PutObjectCommand, type S3Client } from "@aws-sdk/client-s3";
 import type { TenantRepositories, TenantTransactionRunner, VerifiedPrincipalContext } from "@dead-reckoning/postgres";
 
-import { assembleLegacyDay } from "./legacy-assemble.js";
+import { assembleDay } from "./assemble.js";
+import { EpisodePlanError } from "./plan.js";
 import { produceEpisode, type ProduceOptions, type ProducedEpisode } from "./produce.js";
-import type { EpisodeMaterial } from "./legacy-types.js";
+import type { DayMaterial } from "./types.js";
 import { draftPost } from "./social/caption.js";
 import { PLATFORMS, PLATFORM_NAMES } from "./social/platforms.js";
 
@@ -20,7 +21,7 @@ export type DailyJobDependencies = Readonly<{
   region: string;
   modelId: string;
   now?: () => Date;
-  produce?: (material: EpisodeMaterial, options: ProduceOptions) => Promise<ProducedEpisode>;
+  produce?: (material: DayMaterial, options: ProduceOptions) => Promise<ProducedEpisode>;
 }>;
 
 export type DailyJobRequest = Readonly<{
@@ -39,13 +40,11 @@ export type DailyJobResult = Readonly<{
   seconds?: number;
 }>;
 
-const EXPERIENCE_SERIES: Readonly<Record<string, string>> = { dead_reckoning: "Dead Reckoning" };
-
 /**
- * Makes one world's Daily Episode: load the day, assemble real material,
- * render, store the files privately in S3, and leave a draft for review.
- * A day without enough material is recorded as skipped; any error leaves a
- * failed draft with the reason. Nothing is posted anywhere.
+ * Makes one world's Daily Episode: load the day, assemble its Day_Material, write the plan, voice and render it, store
+ * the files privately in S3, and leave a draft for review. A day without enough to show is recorded as skipped; a plan the
+ * Episode_Writer could not get right twice, or any other error, leaves a failed draft with the reasons (Requirement 7.2).
+ * Nothing is posted anywhere. The World's name is the series.
  */
 export async function runDailyEpisode(deps: DailyJobDependencies, request: DailyJobRequest): Promise<DailyJobResult> {
   const agentId = await deps.resolveAgent(request.organizationId, request.environmentId);
@@ -61,7 +60,6 @@ export async function runDailyEpisode(deps: DailyJobDependencies, request: Daily
   const workspace = await run((repositories) => repositories.world.loadWorkspace(request.environmentId));
   if (workspace === null) throw new Error("The world is not available to its character agent.");
   const localDate = request.localDate ?? yesterdayIn(workspace.environment.timeZone, deps.now?.() ?? new Date());
-  const series = EXPERIENCE_SERIES[workspace.environment.experience ?? ""] ?? workspace.environment.name;
 
   const episodeId = await run((repositories) => repositories.episodes.beginEpisode(request.environmentId, localDate));
   const workDir = await mkdtemp(join(tmpdir(), "animates-episode-"));
@@ -70,9 +68,7 @@ export async function runDailyEpisode(deps: DailyJobDependencies, request: Daily
     if (day === null) throw new Error("The day's records could not be read.");
     const mediaDir = join(workDir, "media");
     await mkdir(mediaDir, { recursive: true });
-    const assembled = await assembleLegacyDay(day, {
-      series,
-      localDate,
+    const assembled = await assembleDay(day, {
       dayNumber: (day.previousEpisodes.at(-1)?.dayNumber ?? 0) + 1,
       fetchMedia: async (media) => {
         const extension = media.mimeType === "video/mp4" ? "mp4" : media.mimeType === "image/png" ? "png" : "jpg";
@@ -115,7 +111,10 @@ export async function runDailyEpisode(deps: DailyJobDependencies, request: Daily
     }));
     return { episodeId, localDate, status: "draft", title: saved.title ?? produced.plan.title, seconds: produced.seconds };
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
+    // A plan that failed its checks twice ends the episode failed, with every problem found as the reason.
+    const reason = error instanceof EpisodePlanError && error.problems.length > 0
+      ? `${error.message.split(":")[0]}: ${error.problems.join(" ")}`
+      : error instanceof Error ? error.message : String(error);
     await run((repositories) => repositories.episodes.endEpisode(request.environmentId, episodeId, "failed", reason))
       .catch(() => undefined);
     return { episodeId, localDate, status: "failed", reason };

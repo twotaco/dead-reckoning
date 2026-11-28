@@ -1,57 +1,12 @@
-
-import type { EpisodeRepository, TenantRepositories, TenantTransactionRunner } from "@dead-reckoning/postgres";
+import type { DayRecords, EpisodeRepository, TenantRepositories, TenantTransactionRunner } from "@dead-reckoning/postgres";
 import { describe, expect, it, vi } from "vitest";
 
-import { assembleLegacyDay, type LegacyDayInput } from "./legacy-assemble.js";
 import { runDailyEpisode, yesterdayIn } from "./daily-job.js";
-import type { EpisodePlan } from "./legacy-types.js";
+import { EpisodePlanError } from "./plan.js";
+import { fixtureRecords, fixtureStoredPlan as plan } from "./records.fixture.js";
+import type { DayMaterial } from "./types.js";
 
-function day(overrides: Partial<LegacyDayInput> = {}): LegacyDayInput {
-  return {
-    environment: { name: "Yamanakako cottage", timeZone: "Asia/Tokyo" },
-    observations: [
-      {
-        id: "o1", at: "2026-11-05T22:14:00.000Z", providerAlias: "Deck cam", observationType: "frame_change",
-        fact: { summary: "Something crossed the deck.", changedPixels: 418 },
-        media: [{ id: "m1", kind: "still", mimeType: "image/jpeg", objectKey: "org/x/env/y/media/m1", capturedAt: "2026-11-05T22:14:00.000Z" }],
-      },
-      {
-        id: "o2", at: "2026-11-06T03:00:00.000Z", providerAlias: "Sunroom sensor", observationType: "reading",
-        fact: { temperature: 7.25, humidity: 81, battery_note: "ok" },
-        media: [],
-      },
-    ],
-    previousEpisodes: [{ dayNumber: 2, title: "The Wet Footprint", summary: "A print by the door." }],
-    ...overrides,
-  };
-}
-
-describe("assembleLegacyDay", () => {
-  it("builds material from captures and readings only, in local time", async () => {
-    const fetchMedia = vi.fn(async () => "/tmp/m1.jpg");
-    const result = await assembleLegacyDay(day(), { series: "Dead Reckoning", localDate: "2026-11-06", dayNumber: 3, fetchMedia });
-    expect(result.kind).toBe("ready");
-    const { items } = result.material;
-    expect(items.map((item) => [item.kind, item.source, item.localTime])).toEqual([
-      ["still", "Deck cam", "07:14"],
-      ["reading", "Deck cam", "07:14"],
-      ["reading", "Sunroom sensor", "12:00"],
-      ["reading", "Sunroom sensor", "12:00"],
-    ]);
-    expect(items.find((item) => item.kind === "still")?.mediaPath).toBe("/tmp/m1.jpg");
-    expect(items.filter((item) => item.kind === "reading").map((item) => item.text)).toEqual([
-      "Changed pixels: 418", "Temperature: 7.3", "Humidity: 81",
-    ]);
-    expect(result.material.previousEpisodes).toEqual([{ dayNumber: 2, title: "The Wet Footprint", summary: "A print by the door." }]);
-  });
-
-  it("reports a day with too little to show instead of padding it", async () => {
-    const result = await assembleLegacyDay(day({ observations: [] }), {
-      series: "Dead Reckoning", localDate: "2026-11-06", dayNumber: 3, fetchMedia: async () => "",
-    });
-    expect(result).toMatchObject({ kind: "insufficient", reason: expect.stringContaining("Nothing was captured") });
-  });
-});
+const day = fixtureRecords;
 
 describe("yesterdayIn", () => {
   it("uses the world's local date", () => {
@@ -62,9 +17,7 @@ describe("yesterdayIn", () => {
 });
 
 describe("runDailyEpisode", () => {
-  const plan: EpisodePlan = { title: "The Deer Question", summary: "A deer, or not.", postCaption: "Day 3.", hashtags: ["deadreckoning"], shots: [] };
-
-  function harness(input: LegacyDayInput) {
+  function harness(input: DayRecords) {
     const episodes = {
       beginEpisode: vi.fn(async () => "e1"),
       loadDay: vi.fn(async () => input),
@@ -93,7 +46,7 @@ describe("runDailyEpisode", () => {
 
   it("renders a draft as the world's character agent and stores it privately", async () => {
     const { episodes, runner, s3, sent, contexts } = harness(day());
-    const produce = vi.fn(async (_material, options: { outDir: string }) => {
+    const produce = vi.fn(async (_material: DayMaterial, options: { outDir: string }) => {
       const { mkdir, writeFile } = await import("node:fs/promises");
       await mkdir(options.outDir, { recursive: true });
       await writeFile(`${options.outDir}/day.mp4`, "video");
@@ -109,12 +62,13 @@ describe("runDailyEpisode", () => {
 
     expect(result).toMatchObject({ status: "draft", localDate: "2026-11-06", seconds: 34 });
     expect(contexts[0]).toMatchObject({ principalType: "background_agent", operation: "episode_write", environmentIds: ["env-1"] });
-    expect(produce.mock.calls[0]?.[0]).toMatchObject({ series: "Dead Reckoning", dayNumber: 3 });
+    // The series is the World's name, from its Day_Material; the day number follows the earlier episodes.
+    expect(produce.mock.calls[0]?.[0].world).toMatchObject({ name: "Fixture World", dayNumber: 3, localDate: "2026-11-06" });
     const keys = sent.map((command) => command.input.Key);
     expect(keys).toContain("org/x/env/y/media/m1");
     expect(keys).toContain("org/org-1/env/env-1/episodes/2026-11-06/e1/episode.mp4");
     expect(episodes.finishEpisode).toHaveBeenCalledWith("env-1", "e1", expect.objectContaining({
-      title: "The Deer Question", postText: "Day 3.\n", videoKey: "org/org-1/env/env-1/episodes/2026-11-06/e1/episode.mp4",
+      title: "The Gate at Night", postText: "Day 3.\n", plan, videoKey: "org/org-1/env/env-1/episodes/2026-11-06/e1/episode.mp4",
     }));
   });
 
@@ -135,5 +89,16 @@ describe("runDailyEpisode", () => {
     }, { organizationId: "o", environmentId: "e", localDate: "2026-11-06" });
     expect(failed).toMatchObject({ status: "failed", reason: "ffmpeg exited 1" });
     expect(broken.episodes.endEpisode).toHaveBeenCalledWith("e", "e1", "failed", "ffmpeg exited 1");
+  });
+
+  it("ends the episode failed with the writer's problems as the reason when its plan failed twice (Requirement 7.2)", async () => {
+    const writer = harness(day());
+    const failed = await runDailyEpisode({
+      runner: writer.runner, s3: writer.s3 as never, bucket: "b", region: "r", modelId: "m",
+      resolveAgent: async () => "agent",
+      produce: async () => { throw new EpisodePlanError("The episode script failed twice: Shot 3 is wrong.", ["Shot 3 is wrong.", "Shots total 70s."]); },
+    }, { organizationId: "o", environmentId: "e", localDate: "2026-11-06" });
+    expect(failed).toMatchObject({ status: "failed", reason: "The episode script failed twice: Shot 3 is wrong. Shots total 70s." });
+    expect(writer.episodes.endEpisode).toHaveBeenCalledWith("e", "e1", "failed", "The episode script failed twice: Shot 3 is wrong. Shots total 70s.");
   });
 });

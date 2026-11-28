@@ -1,95 +1,79 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { SynthesizeSpeechCommand } from "@aws-sdk/client-polly";
 import { describe, expect, it } from "vitest";
 
-import { generateEpisodePlan } from "./legacy-plan.js";
-import { wrap } from "./render.js";
-import type { EpisodeMaterial, EpisodePlan, Shot } from "./legacy-types.js";
-import { validateEpisodePlan } from "./legacy-validate.js";
+import { fixtureMaterial, fixturePlan } from "./day.fixture.js";
+import { produceEpisode, storedPlan } from "./produce.js";
+import { memberTextSeconds, speakerName, wrap } from "./render.js";
+import type { DayMaterial } from "./types.js";
+import { mateVoice } from "./voice.js";
 
-const material: EpisodeMaterial = {
-  series: "Dead Reckoning",
-  environmentName: "Test cottage",
-  localDate: "2026-11-02",
-  dayNumber: 3,
-  items: [
-    { id: "clip", kind: "clip", capturedAt: "2026-11-01T22:14:05Z", localTime: "07:14", source: "Deck cam", text: "A deer grazes.", mediaPath: "/x.mp4" },
-    { id: "said", kind: "exchange", capturedAt: "2026-11-01T22:15:00Z", localTime: "07:15", source: "Moulder", speaker: "moulder", text: "No dock." },
-    { id: "temp", kind: "reading", capturedAt: "2026-11-02T03:00:00Z", localTime: "12:00", source: "Sunroom", text: "Temperature.", reading: { label: "Temperature", value: "9", unit: "°C" } },
-  ],
-  previousEpisodes: [{
-    dayNumber: 2,
-    title: "The Web",
-    summary: "A web appeared.",
-    coverItem: { id: "cover", kind: "still", capturedAt: "2026-10-31T23:05:00Z", localTime: "08:05", source: "Sunroom cam", text: "A web.", mediaPath: "/w.jpg" },
-  }],
-};
+const hasFfmpeg = (() => {
+  try {
+    execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+})();
 
-const shot = (beat: Shot["beat"], materialId: string | null, line = "", seconds = 4): Shot => ({
-  beat,
-  materialId,
-  speaker: line ? "moulder" : "none",
-  line,
-  seconds,
-});
-
-const goodPlan: EpisodePlan = {
-  title: "No Dock",
-  summary: "A deer came.",
-  postCaption: "It has no dock.",
-  hashtags: ["DeadReckoning"],
-  shots: [
-    shot("cold_open", "clip", "It is consuming the ground itself.", 3),
-    shot("title", null, "", 2),
-    shot("previously", "cover", "Yesterday's web is still unexplained.", 4),
-    shot("case", "clip", "No dock. No supervisor.", 6),
-    shot("evidence", "temp", "Nine degrees. It does not care.", 4),
-    shot("diary_close", "clip", "Where does it go when it leaves?", 4),
-    shot("end_card", null, "", 2),
-  ],
-};
-
-describe("validateEpisodePlan", () => {
-  it("accepts a plan built from captured material and earlier covers", () => {
-    expect(validateEpisodePlan(goodPlan, material)).toEqual([]);
+describe("voices (Requirements 5.1 to 5.4)", () => {
+  it("speaks each Mate in the voice its setting names, the default when it has none or the voice lacks the engine, and never a member", () => {
+    const material = fixtureMaterial();
+    expect(mateVoice(material, "m1")).toBe("Amy");
+    expect(mateVoice(material, "m2")).toBe("Matthew");
+    const unset: DayMaterial = { ...material, crew: material.crew.map((mate) => ({ ...mate, voice: mate.key === "m1" ? "Nobody" : "" })) };
+    expect(mateVoice(unset, "m1")).toBe("Matthew");
+    expect(mateVoice(unset, "m2")).toBe("Matthew");
+    expect(mateVoice(material, "y1")).toBeUndefined();
   });
 
-  it("rejects shots that show anything other than a captured still, clip, or reading", () => {
-    const plan = { ...goodPlan, shots: goodPlan.shots.map((s) => (s.beat === "case" ? { ...s, materialId: "said" } : s)) };
-    const invented = { ...goodPlan, shots: goodPlan.shots.map((s) => (s.beat === "case" ? { ...s, materialId: "owl-photo" } : s)) };
-    expect(validateEpisodePlan(plan, material).join()).toContain("must show a captured");
-    expect(validateEpisodePlan(invented, material).join()).toContain("owl-photo");
-  });
-
-  it("enforces template order, speakers, line length, and total length", () => {
-    const reordered = { ...goodPlan, shots: [goodPlan.shots[3]!, goodPlan.shots[0]!, ...goodPlan.shots.slice(4)] };
-    expect(validateEpisodePlan(reordered, material).join()).toContain("template order");
-    const silent = { ...goodPlan, shots: [{ ...goodPlan.shots[0]!, line: "" }, ...goodPlan.shots.slice(1)] };
-    expect(validateEpisodePlan(silent, material).join()).toContain("no line");
-    const long = { ...goodPlan, shots: [{ ...goodPlan.shots[0]!, line: "word ".repeat(30) }, ...goodPlan.shots.slice(1)] };
-    expect(validateEpisodePlan(long, material).join()).toContain("30 words");
-    const short = { ...goodPlan, shots: goodPlan.shots.slice(0, 2) };
-    expect(validateEpisodePlan(short, material).join()).toContain("between 20 and 60");
+  it("shows each speaker's name as the World names it, and a member's words for as long as they take to read", () => {
+    const material = fixtureMaterial();
+    expect(speakerName(material, "m2")).toBe("Wanderer");
+    expect(speakerName(material, "y1")).toBe("Sam");
+    expect(memberTextSeconds("Follow it!")).toBe(2);
+    expect(memberTextSeconds("one two three four five six seven eight nine")).toBe(4.2);
+    expect(memberTextSeconds("word ".repeat(30))).toBe(5);
   });
 });
 
-describe("generateEpisodePlan", () => {
-  it("regenerates once with the problems, then returns a valid plan", async () => {
-    const requests: string[] = [];
-    const bad = { ...goodPlan, shots: goodPlan.shots.map((s) => (s.beat === "case" ? { ...s, materialId: "owl-photo" } : s)) };
-    const replies = [bad, { ...goodPlan, shots: goodPlan.shots.map((s) => ({ ...s, materialId: s.materialId ?? "" })) }];
-    const plan = await generateEpisodePlan(material, {
-      region: "us-east-1",
-      modelId: "example.model",
-      client: {
-        send: async (command) => {
-          requests.push(String(command.input.messages?.[0]?.content?.[0]?.text));
-          return { output: { message: { content: [{ text: JSON.stringify(replies.shift()) }] } } };
-        },
-      },
-    });
-    expect(plan.shots[1]?.materialId).toBeNull();
-    expect(requests).toHaveLength(2);
-    expect(requests[0]).not.toContain("/x.mp4");
-    expect(requests[1]).toContain("owl-photo");
+describe("the stored plan (Requirements 3.8, 6.5)", () => {
+  it("keeps the stored id of every capture and source beside its key, with the Day_Story, what was left out and the model", () => {
+    const material = fixtureMaterial();
+    const stored = storedPlan(fixturePlan(), material, "test-model");
+    expect(stored.shots[0]).toMatchObject({ captureKey: "c1", captureId: "stored-c1", sources: ["l1"], sourceIds: ["line-1"] });
+    expect(stored.shots[1]).toMatchObject({ captureKey: "", captureId: null, sourceIds: [] });
+    expect(stored.shots[2]).toMatchObject({ captureKey: "c9", captureId: "stored-c9", sourceIds: ["memory-1"] });
+    expect(stored).toMatchObject({ story: fixturePlan().story, openQuestions: fixturePlan().openQuestions, leftOut: null, modelId: "test-model" });
+  });
+});
+
+describe("no World is named in the episode code (Requirement 2.2)", () => {
+  it("names no World, Mate, device or premise of any workspace outside tests and fixtures", () => {
+    const platform = new Set(["Mate", "Mates", "Director", "World", "Worlds", "Channel", "Scenario", "Body", "Animates"]);
+    const named = new Set(readdirSync("workspaces").filter((file) => file.endsWith(".json")).flatMap((file) => {
+      const world = JSON.parse(readFileSync(join("workspaces", file), "utf8")) as {
+        name: string; description?: string; director?: { scenario?: string }; mates?: { name: string }[]; devices?: { alias?: string; name?: string }[];
+      };
+      const prose = `${world.description ?? ""} ${world.director?.scenario ?? ""}`;
+      return [world.name, ...(world.mates ?? []).map((mate) => mate.name),
+        ...(world.devices ?? []).flatMap((device) => [device.alias, device.name].filter((value): value is string => typeof value === "string")),
+        ...[...prose.matchAll(/(?<![.!?:\n]\s)(?<!^)\b([A-Z][a-z]{3,})\b/gu)].map((match) => match[1]!)].filter((word) => !platform.has(word));
+    }));
+    const sources = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory()
+      ? sources(join(dir, entry.name))
+      : entry.name.endsWith(".ts") && !entry.name.endsWith(".test.ts") && !entry.name.endsWith(".fixture.ts") ? [join(dir, entry.name)] : []));
+    const files = sources("packages/episodes/src");
+    expect(files.length).toBeGreaterThan(5);
+    for (const file of files) {
+      const text = readFileSync(file, "utf8");
+      for (const name of named) expect(text, `${file} names ${name}`).not.toContain(name);
+    }
   });
 });
 
@@ -97,4 +81,39 @@ describe("wrap", () => {
   it("wraps captions at word boundaries", () => {
     expect(wrap("It is consuming the ground itself and the hedge", 18)).toBe("It is consuming\nthe ground itself\nand the hedge");
   });
+});
+
+describe.runIf(hasFfmpeg)("rendering an episode with ffmpeg", () => {
+  it("voices each Mate in its own voice, a Thought as a thought, and shows a member's words unvoiced", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "episode-render-"));
+    const picture = join(dir, "still.jpg");
+    const speech = join(dir, "speech.mp3");
+    execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=gray:s=640x360", "-frames:v", "1", picture]);
+    execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-ar", "24000", speech]);
+    const base = fixtureMaterial();
+    const material: DayMaterial = {
+      ...base,
+      moments: base.moments.map((moment) => ({ ...moment, captures: moment.captures.map((capture) => (capture.kind === "reading" ? capture : { ...capture, mediaPath: picture })) })),
+      previousEpisodes: base.previousEpisodes.map((episode) => ({ ...episode, cover: { ...episode.cover!, mediaPath: picture } })),
+    };
+    const voiced: { voice: string; text: string }[] = [];
+    const voiceClient = {
+      send: async (command: SynthesizeSpeechCommand) => {
+        voiced.push({ voice: String(command.input.VoiceId), text: String(command.input.Text) });
+        return { AudioStream: { transformToByteArray: async () => new Uint8Array(readFileSync(speech)) } };
+      },
+    };
+    const produced = await produceEpisode(material, { region: "us-east-1", modelId: "test-model", outDir: join(dir, "out"), plan: fixturePlan(), voiceClient });
+    expect(existsSync(produced.path)).toBe(true);
+    expect(produced.shots).toBe(fixturePlan().shots.length);
+    // The said lines and the Thought are voiced in their Mates' voices; the member's words are not voiced at all.
+    expect(voiced.map((call) => call.voice).sort()).toEqual(["Amy", "Amy", "Amy", "Matthew", "Matthew"]);
+    expect(voiced.some((call) => call.text === "Follow it!")).toBe(false);
+    // The labels: a Mate's name, a Thought's "NAME · THINKING", and the member's name.
+    const labels = readdirSync(join(dir, "out", "work")).filter((name) => name.endsWith("-speaker.txt"))
+      .map((name) => readFileSync(join(dir, "out", "work", name), "utf8"));
+    expect(labels).toEqual(expect.arrayContaining(["WATCHER", "WANDERER · THINKING", "SAM"]));
+    // The series on the title card is the World's name.
+    expect(readFileSync(join(dir, "out", "work", "1-series.txt"), "utf8")).toBe("FIXTURE WORLD");
+  }, 60_000);
 });
