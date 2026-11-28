@@ -45,7 +45,7 @@ Rules that hold for every group:
     - _Requirements: 6.1, 6.3_
     - The four API tests pass with their fixtures public from the World's creation. Three other tests read a World as a visitor and needed the same, as fixture changes under Requirement 1.3, approved by the owner: `animates-world.test.ts` "reads the workspace as a read-only observer of the configured environment", and two in `real-path.integration.test.ts` that set the seed World public for their run and put it back after.
 
-- [ ] 3. The web app and the docs
+- [x] 3. The web app and the docs
   - [x] 3.1 Show the Channel tab to a visitor when `channelPublic` is true, read-only.
     - _Requirements: 3.7_
     - A view from an older server that doesn't say is taken as private.
@@ -56,10 +56,12 @@ Rules that hold for every group:
     - _Requirements: 3.7, 6.1, 6.2, 6.3_
     - The shared visitor fixture carries `channelPublic: true`; nothing the two tests assert changed. The time zone tests pass on a machine in another zone.
   - [x] 3.4 Set the story's line in `docs/epics/world-management.md` to built, with the pull request number. Group 4 stays the owner's to tick.
-  - [ ] 3.5 Open the pull request for groups 1 to 3.
-    - Left for the owner to open. The epic's line says "PR pending" until then.
+  - [x] 3.5 Open the pull request for groups 1 to 3.
+    - Done: #167, merged 28 November 2026 after main was merged in and the migration renumbered to 095.
 
-- [ ] 4. Owner: turn it on for the live World (needs the owner)
-  - [ ] 4.1 Merge, deploy and apply the migration. Check in a private window that the live World shows no Channel tab.
-  - [ ] 4.2 In Settings, turn the Channel public and choose the time the test lines end. Check in a private window that the Channel shows only lines from that time, that paging back stops there, that a still from an earlier line answers Not found, and that only approved episodes from that day on are listed.
+- [x] 4. Owner: turn it on for the live World (needs the owner)
+  - [x] 4.1 Merge, deploy and apply the migration. Check in a private window that the live World shows no Channel tab.
+    - Done 28 November 2026: migration 095 applied and deployed. Signed out, the live World gave no Channel lines, earlier turns, episodes or Searches, paging back gave none, and an unknown still answered Not found.
+  - [x] 4.2 In Settings, turn the Channel public and choose the time the test lines end. Check in a private window that the Channel shows only lines from that time, that paging back stops there, that a still from an earlier line answers Not found, and that only approved episodes from that day on are listed.
     - _Requirements: 3.1, 3.2, 3.6, 3.7, 4.1_
+    - Done 28 November 2026: the owner turned the Channel public from 27 November and checked it signed out. The public World then gave 50 lines, the earliest at 04:00 UTC on 27 November, and no episodes, since none was approved.
