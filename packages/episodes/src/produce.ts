@@ -2,8 +2,10 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { writeEpisodePlan, type WriterConfig } from "./plan.js";
-import { renderEpisode, type RenderedEpisode } from "./render.js";
+import { mediaSeconds, renderEpisode, type RenderedEpisode } from "./render.js";
+import { shotSeconds } from "./timing.js";
 import type { DayMaterial, EpisodePlan, StoredEpisodePlan } from "./types.js";
+import { MAX_EPISODE_SECONDS, MIN_EPISODE_SECONDS } from "./validate.js";
 import { mateVoice, synthesizeLine, type VoiceClient } from "./voice.js";
 
 export type ProduceOptions = Readonly<{
@@ -15,6 +17,7 @@ export type ProduceOptions = Readonly<{
   voiceClient?: VoiceClient;
   /** Render this plan instead of writing one, e.g. to render a plan made earlier. */
   plan?: EpisodePlan;
+  ffprobe?: string;
 }>;
 
 export type ProducedEpisode = RenderedEpisode & Readonly<{ plan: StoredEpisodePlan; planPath: string; postPath: string }>;
@@ -70,6 +73,17 @@ export async function produceEpisode(material: DayMaterial, options: ProduceOpti
     });
     voices.set(index, path);
   }));
+
+  // The real length, once voiced, by the same timing the render uses; outside 20 to 60 seconds nothing is rendered or trimmed.
+  let total = 0;
+  for (const [index, shot] of plan.shots.entries()) {
+    const voice = voices.get(index);
+    total += voice === undefined ? shotSeconds({ ...shot, kind: shot.kind === "member_text" ? "member_text" : "none" })
+      : shotSeconds(shot, await mediaSeconds(options.ffprobe ?? "ffprobe", voice));
+  }
+  if (total < MIN_EPISODE_SECONDS || total > MAX_EPISODE_SECONDS) {
+    throw new Error(`Voiced, the episode would last ${total.toFixed(1)}s; it is kept between ${MIN_EPISODE_SECONDS} and ${MAX_EPISODE_SECONDS}s, so it was not rendered.`);
+  }
 
   const slug = `day-${String(material.world.dayNumber).padStart(3, "0")}`;
   const rendered = await renderEpisode(plan, material, {

@@ -1,3 +1,4 @@
+import { shotSeconds } from "./timing.js";
 import { PARTS, type Capture, type DayMaterial, type DayStory, type EpisodePlan } from "./types.js";
 
 /** The shortest and longest an episode may be, in seconds (Requirement 7.1). */
@@ -253,6 +254,10 @@ export function validateEpisodePlan(plan: EpisodePlan, material: DayMaterial, st
       if (shot.kind === "said" && sources.some((source) => source.item?.kind === "thought")) {
         problems.push(`${at}: it cites a Thought, so it is shown as a thought; a said line cites the line the Thought became.`);
       }
+      // Only a Thought is shown as thinking: a line from what a Mate said is never labelled as its thought.
+      if (shot.kind === "thought" && !sources.some((source) => source.item?.kind === "thought")) {
+        problems.push(`${at}: a line shown as a thought cites at least one of the Mate's Thoughts.`);
+      }
       // Nothing its sources do not hold: every number in the line is in them, and it shares a word with them.
       const told = sources.flatMap((source) => (source.item !== undefined && "text" in source.item ? [source.item.text] : [])).join(" ");
       if (words > 0 && told !== "") {
@@ -296,7 +301,8 @@ export function validateEpisodePlan(plan: EpisodePlan, material: DayMaterial, st
     if (words > MAX_LINE_WORDS) problems.push(`${at}: the line has ${words} words; keep it to ${MAX_LINE_WORDS} at most.`);
     if (sentenceCount(shot.line) > MAX_LINE_SENTENCES) problems.push(`${at}: the line has more than ${MAX_LINE_SENTENCES} sentences.`);
     if (!(shot.seconds > 0)) problems.push(`${at}: seconds must be positive.`);
-    total += shot.seconds;
+    // The length is estimated as the render times it: a voiced line by its words, a member's words as long as they take to read.
+    total += shotSeconds(shot);
   });
 
   const count = (part: string) => plan.shots.filter((shot) => shot.part === part).length;
@@ -307,7 +313,7 @@ export function validateEpisodePlan(plan: EpisodePlan, material: DayMaterial, st
     if (plan.shots.at(-1)!.part !== "end_card") problems.push("The end card is the last shot.");
   }
   if (plan.shots.length > 0 && (total < MIN_EPISODE_SECONDS || total > MAX_EPISODE_SECONDS)) {
-    problems.push(`Shots total ${total.toFixed(1)}s; keep the episode between ${MIN_EPISODE_SECONDS} and ${MAX_EPISODE_SECONDS}s.`);
+    problems.push(`The shots come to about ${total.toFixed(1)}s as rendered; keep the episode between ${MIN_EPISODE_SECONDS} and ${MAX_EPISODE_SECONDS}s.`);
   }
   return problems;
 }

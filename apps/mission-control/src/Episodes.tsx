@@ -227,7 +227,7 @@ export function EpisodeReview({ environmentId, canReview, isOwner = false }: Rea
               </p>
               <h3>{episode.title ?? "Untitled"}</h3>
               {episode.summary !== null && <p>{episode.summary}</p>}
-              {episode.story != null && <EpisodeStory story={episode.story} />}
+              {canReview && episode.story != null && <EpisodeStory story={episode.story} />}
               {episode.statusReason !== null && <p className="muted">{episode.statusReason}</p>}
               {episode.hasVideo && (
                 <EpisodePlayer link={(download) =>

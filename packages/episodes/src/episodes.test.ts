@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { fixtureMaterial, fixturePlan } from "./day.fixture.js";
 import { produceEpisode, storedPlan } from "./produce.js";
 import { memberTextSeconds, speakerName, wrap } from "./render.js";
+import { runRenderOnly } from "./render-only.js";
 import type { DayMaterial } from "./types.js";
 import { mateVoice } from "./voice.js";
 
@@ -89,7 +90,7 @@ describe.runIf(hasFfmpeg)("rendering an episode with ffmpeg", () => {
     const picture = join(dir, "still.jpg");
     const speech = join(dir, "speech.mp3");
     execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=gray:s=640x360", "-frames:v", "1", picture]);
-    execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-ar", "24000", speech]);
+    execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=3", "-ar", "24000", speech]);
     const base = fixtureMaterial();
     const material: DayMaterial = {
       ...base,
@@ -116,4 +117,28 @@ describe.runIf(hasFfmpeg)("rendering an episode with ffmpeg", () => {
     // The series on the title card is the World's name.
     expect(readFileSync(join(dir, "out", "work", "1-series.txt"), "utf8")).toBe("FIXTURE WORLD");
   }, 60_000);
+
+  it("fails an episode whose real voiced length is over 60 seconds, rendering and trimming nothing", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "episode-long-"));
+    const speech = join(dir, "long.mp3");
+    execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=14", "-ar", "24000", speech]);
+    const voiceClient = { send: async () => ({ AudioStream: { transformToByteArray: async () => new Uint8Array(readFileSync(speech)) } }) };
+    await expect(produceEpisode(fixtureMaterial(), { region: "us-east-1", modelId: "m", outDir: join(dir, "out"), plan: fixturePlan(), voiceClient }))
+      .rejects.toThrow(/Voiced, the episode would last \d+(\.\d+)?s; it is kept between 20 and 60s, so it was not rendered/u);
+    expect(readdirSync(join(dir, "out")).filter((name) => name.endsWith(".mp4"))).toEqual([]);
+  }, 60_000);
+});
+
+describe("rendering a plan-only run's plan", () => {
+  it("fetches and voices nothing for a plan that fails its checks", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "render-only-"));
+    const bad = { ...fixturePlan(), shots: fixturePlan().shots.map((shot, index) => (index === 0 ? { ...shot, speaker: "m9" } : shot)) };
+    writeFileSync(join(dir, "plan.json"), JSON.stringify(bad));
+    writeFileSync(join(dir, "day.json"), JSON.stringify({ material: fixtureMaterial() }));
+    const fetched: unknown[] = [];
+    const s3 = { send: async (command: unknown) => { fetched.push(command); return {}; } };
+    await expect(runRenderOnly({ dir, s3: s3 as never, bucket: "b", region: "us-east-1" })).rejects.toThrow(/fails its checks, so it is not rendered/u);
+    expect(fetched).toEqual([]);
+    expect(existsSync(join(dir, "render", "work"))).toBe(false);
+  });
 });

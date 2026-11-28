@@ -1085,8 +1085,11 @@ export class UserWorldsService {
       return records.map((record) => {
         const mine = posts.filter((post) => post.episodeId === record.id)
           .map((post) => projectPost(post, post.accountId === null ? undefined : accounts.get(post.accountId)));
+        // The Day_Story is for reviewers: an observer sees the episode without it.
+        const reviews = membership.role === "administrator" || membership.role === "operator";
+        const view = reviews ? projectEpisode(record) : { ...projectEpisode(record), story: null };
         // An episode with no post shows none, so the list is as it was for a World with no account.
-        return mine.length === 0 ? projectEpisode(record) : { ...projectEpisode(record), posts: mine };
+        return mine.length === 0 ? view : { ...view, posts: mine };
       });
     });
   }

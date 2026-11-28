@@ -455,6 +455,9 @@ describe("signed-in makers", () => {
     const listed = await api.inject({ method: "GET", url: `/api/worlds/${OWNED}/episodes`, headers: auth });
     expect(listed.json().episodes[0]).toMatchObject({ id: "ep-1", status: "draft", hasVideo: true,
       story: { throughline: "A deer came to the gate.", noThroughline: false, openQuestions: ["Will it come back?"] } });
+    // The Day_Story is for reviewers: an observer of a World sees the episode without it.
+    const observed = await api.inject({ method: "GET", url: `/api/worlds/${SHARED}/episodes`, headers: auth });
+    expect(observed.json().episodes[0]).toMatchObject({ id: "ep-1", story: null });
     expect(JSON.stringify(listed.json())).not.toContain("episode.mp4");
 
     const video = await api.inject({ method: "GET", url: `/api/worlds/${SHARED}/episodes/ep-1/video?download=1`, headers: auth });

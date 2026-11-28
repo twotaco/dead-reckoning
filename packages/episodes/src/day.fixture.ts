@@ -86,13 +86,13 @@ export function fixturePlan(): EpisodePlan {
     hashtags: ["gate"],
     shots: [
       shot("hook", "c1", "m1", "said", "A deer, right by the gate.", ["l1"], 3),
-      shot("title", "", "", "none", "", [], 2),
+      shot("title", "", "", "none", "", [], 4),
       shot("previously", "c9", "m1", "said", "A deer came, like before.", ["e1"], 3),
       shot("moment", "c1", "m2", "thought", "I would chase it.", ["t2"], 3),
       shot("moment", "c2", "y1", "member_text", "Follow it!", ["l2"], 3),
       shot("action", "c2", "m1", "said", "The deer comes at dawn.", ["b1"], 3),
       shot("close", "c3", "m2", "said", "Battery's at sixty-one.", ["l3"], 3),
-      shot("end_card", "", "", "none", "", [], 2),
+      shot("end_card", "", "", "none", "", [], 4),
     ],
   };
 }

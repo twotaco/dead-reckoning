@@ -161,10 +161,20 @@ describe("validateEpisodePlan (Requirement 7.1)", () => {
     expect(problemsOf({ ...fixturePlan(), story })).toEqual([]);
   });
 
-  it("rejects an episode shorter than 20 seconds or longer than 60", () => {
+  it("times the episode as the render will, not by the model's seconds, and rejects one under 20 or over 60", () => {
     const plan = fixturePlan();
-    expect(problemsOf({ ...plan, shots: plan.shots.map((shot) => ({ ...shot, seconds: 1 })) }).join()).toMatch(/between 20 and 60s/u);
-    expect(problemsOf({ ...plan, shots: plan.shots.map((shot) => ({ ...shot, seconds: 9 })) }).join()).toMatch(/between 20 and 60s/u);
+    // The model's own seconds do not count for a voiced line: claiming 1 second each changes nothing.
+    expect(problemsOf({ ...plan, shots: plan.shots.map((shot) => (shot.kind === "said" ? { ...shot, seconds: 1 } : shot)) })).toEqual([]);
+    // Too short: the cards and one line.
+    const short = { ...plan, shots: [plan.shots[0]!, plan.shots[1]!, plan.shots.at(-1)!] };
+    expect(problemsOf(short).join()).toMatch(/about \d+(\.\d)?s as rendered; keep the episode between 20 and 60s/u);
+    // Too long: the same lines many times over, though the model says 2 seconds each.
+    const moments = Array.from({ length: 30 }, () => ({ ...plan.shots[6]!, part: "close" as const, seconds: 2 }));
+    expect(problemsOf({ ...plan, shots: [...plan.shots.slice(0, -1), ...moments, plan.shots.at(-1)!] }).join()).toMatch(/keep the episode between 20 and 60s/u);
+  });
+
+  it("shows a line as a thought only when it cites one of the Mate's Thoughts", () => {
+    expect(problemsOf(withShot(0, { kind: "thought" })).join()).toMatch(/shown as a thought cites at least one of the Mate's Thoughts/u);
   });
 
   it("rejects a shot with no speaker that has a line", () => {

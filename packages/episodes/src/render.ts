@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import type { Capture, DayMaterial, EpisodePlan, Shot } from "./types.js";
+import { shotSeconds } from "./timing.js";
 import { dayKeys } from "./validate.js";
 
 const run = promisify(execFile);
@@ -12,15 +13,17 @@ const run = promisify(execFile);
 export const WIDTH = 1080;
 export const HEIGHT = 1920;
 const FPS = 30;
-const PAUSE_AFTER_LINE = 0.45;
 const MEDIA_TOP = 230;
 const MEDIA_HEIGHT = 1000;
 const ACCENT = "0xF28C28"; // pumpkin
 const BACKGROUND = "0x0D0F12";
+export { memberTextSeconds, PAUSE_AFTER_LINE, shotSeconds, SPEECH_WORDS_PER_SECOND } from "./timing.js";
+
 /** A Thought's label and caption: grey, on a box at half the opacity of a said line's. */
 const THOUGHT_GREY = "0xB8BEC6";
 const CAPTION_BOX = "black@0.55";
 const THOUGHT_BOX = "black@0.28";
+const LABEL_BOX = "black@0.7";
 
 const DEFAULT_FONTS = fileURLToPath(new URL("../assets/fonts/", import.meta.url));
 
@@ -36,11 +39,7 @@ export type RenderOptions = Readonly<{
 
 export type RenderedEpisode = Readonly<{ path: string; seconds: number; shots: number }>;
 
-/** How long a member's words stay on screen with no voice: 1.2 seconds plus a third of a second a word, 2 to 5 in all. */
-export function memberTextSeconds(line: string): number {
-  const words = line.trim() === "" ? 0 : line.trim().split(/\s+/u).length;
-  return round(Math.min(5, Math.max(2, 1.2 + words / 3)));
-}
+
 
 /** The name a shot's speaker shows under, as the World names it: a Mate of the Crew or a member. */
 export function speakerName(material: DayMaterial, speaker: string): string | undefined {
@@ -73,10 +72,7 @@ export async function renderEpisode(
   let total = 0;
   for (const [index, shot] of plan.shots.entries()) {
     const voice = options.voices.get(index);
-    const voiceSeconds = voice ? await mediaSeconds(ffprobe, voice) : 0;
-    const seconds = round(voice
-      ? Math.max(voiceSeconds + PAUSE_AFTER_LINE, 1.5)
-      : shot.kind === "member_text" ? memberTextSeconds(shot.line) : Math.min(Math.max(shot.seconds, 1.2), 4));
+    const seconds = voice ? shotSeconds(shot, await mediaSeconds(ffprobe, voice)) : shotSeconds({ ...shot, kind: shot.kind === "member_text" ? "member_text" : "none" });
     const item = shot.captureKey === "" ? undefined : captureOf(shot.captureKey);
     const text = (name: string, value: string) => writeText(options.workDir, `${index}-${name}.txt`, value);
 
@@ -113,7 +109,8 @@ export async function renderEpisode(
       const label = await text("speaker", thought ? `${named} · THINKING` : named);
       const caption = await text("caption", wrap(shot.line, 22));
       const color = thought ? THOUGHT_GREY : shot.kind === "member_text" ? "white" : ACCENT;
-      layers.push(`${base}${drawText(label, fontCard, 44, color, "(w-text_w)/2", "1290")}[named]`);
+      // The speaker's name, large and on a dark backing so it reads over any picture.
+      layers.push(`${base}${drawText(label, fontCard, 60, color, "(w-text_w)/2", "1262", LABEL_BOX)}[named]`);
       layers.push(`[named]${drawText(caption, fontCaption, 72, "white", "(w-text_w)/2", "1360", thought ? THOUGHT_BOX : CAPTION_BOX, "C")}[captioned]`);
       base = "[captioned]";
     }
@@ -271,7 +268,8 @@ async function writeText(dir: string, name: string, value: string): Promise<stri
   return path;
 }
 
-async function mediaSeconds(ffprobe: string, path: string): Promise<number> {
+/** A media file's length in seconds, by ffprobe. */
+export async function mediaSeconds(ffprobe: string, path: string): Promise<number> {
   const { stdout } = await run(ffprobe, ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path]);
   return Number.parseFloat(stdout.trim());
 }
