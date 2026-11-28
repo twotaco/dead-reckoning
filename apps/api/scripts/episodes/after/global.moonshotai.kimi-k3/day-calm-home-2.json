@@ -1,15 +1,270 @@
 {
   "writer": "global.moonshotai.kimi-k3",
   "run": 2,
-  "ok": false,
-  "error": "The episode script failed twice: Shot 10 (close): t23 is not a line or Thought of the Moments the Day_Story chose.",
-  "problems": [
-    "The episode script failed twice: Shot 10 (close): t23 is not a line or Thought of the Moments the Day_Story chose.",
-    "Shot 10 (close): t23 is not a line or Thought of the Moments the Day_Story chose."
-  ],
-  "passed": false,
-  "verdict": null,
-  "seconds": 77.816,
-  "inputTokens": 14643,
-  "outputTokens": 15198
+  "ok": true,
+  "plan": {
+    "story": {
+      "throughline": "The owner handed the cottage over for the day — \"Anything I should know before I go?\" — and the household kept it quietly: floors swept on schedule, a parcel noted at the door, rain watched through the afternoon. When the owner came home asking \"What did I miss?\", the devices gave a tidy answer: everything worth knowing, and nothing more. A day of minding the house, closed out exactly as promised.",
+      "noThroughline": false,
+      "moments": [
+        {
+          "momentKey": "k4",
+          "why": "The charge. The owner leaves for Tokyo and asks if anything needs attention; Ledger answers that all is calm and they'll keep an eye on things until eight. This sets the day's job — the whole episode is the household keeping, then reporting back on, this promise.",
+          "cites": [
+            "l1",
+            "l2",
+            "t5",
+            "e4"
+          ]
+        },
+        {
+          "momentKey": "k7",
+          "why": "The keeping. Midday, with the cottage quiet, Rumble finishes its scheduled 45-minute sweep and docks neatly at 61% battery — the day's one deliberate act of house-keeping, done and recorded. This moment holds the captures (battery reading, a still from its camera) that anchor the day's work.",
+          "cites": [
+            "c3",
+            "c4",
+            "t11",
+            "e8",
+            "b10"
+          ]
+        },
+        {
+          "momentKey": "k8",
+          "why": "The homecoming report. \"Back! What did I miss?\" — and the morning's promise is paid off: Rumble tells the clean floors, Porch tells the parcel before noon, the afternoon rain, and the crow that inspected the box and left it be. The quiet day's events, folded into a short, calm answer.",
+          "cites": [
+            "l3",
+            "l4",
+            "l5",
+            "t18",
+            "t22",
+            "e13",
+            "e14"
+          ]
+        }
+      ],
+      "centre": [
+        "m1",
+        "m2",
+        "m3"
+      ],
+      "changed": [
+        {
+          "text": "The owner's day away became the owner home: the morning fact that they were in Tokyo until evening was retired, and by nightfall they were back inside with their bags and the box from the deck.",
+          "cites": [
+            "f1",
+            "f2",
+            "t15",
+            "l3",
+            "e12"
+          ]
+        },
+        {
+          "text": "Plans became done: the scheduled midday sweep was completed and docked, the parcel that arrived before noon was carried indoors, and the household's expectation of a return around eight settled into beliefs of a safe return just past eight.",
+          "cites": [
+            "b10",
+            "e6",
+            "e12",
+            "b1",
+            "b8",
+            "b11"
+          ]
+        },
+        {
+          "text": "Ledger's running picture of the day filled in: parcel, rain, completed sweep — the quiet record it exists to keep, ready and neat by the owner's return.",
+          "cites": [
+            "b2",
+            "e14",
+            "t22"
+          ]
+        }
+      ],
+      "open": [
+        {
+          "text": "The parcel is safely inside but its contents are unknown to the household — the crow only tapped the tape and left it be, and no record shows the box opened.",
+          "cites": [
+            "e6",
+            "e12",
+            "t13",
+            "l5"
+          ]
+        },
+        {
+          "text": "The night watch goes on: late in the dark a small bushy-tailed animal crossed the deck under night vision, unidentified — nothing wrong, just the ordinary night passing through while the cottage sleeps.",
+          "cites": [
+            "k13",
+            "t23",
+            "e16",
+            "b9"
+          ]
+        }
+      ],
+      "tone": "account"
+    },
+    "title": "What Did I Miss?",
+    "summary": "Day one at the cottage. At 09:30 the owner left for Tokyo asking if anything needed attention; Ledger promised a calm watch until eight. The day stayed quiet: a parcel was left by the door before noon, Rumble finished its scheduled 45-minute sweep and docked at 61% battery, rain set in through the afternoon, and a crow tapped at the box's tape before flying off. When the owner returned just past eight asking \"What did I miss?\", Rumble reported the clean floors and Porch the parcel, the rain and the crow — everything worth knowing, nothing more. The fact of the owner's day away was retired: they are home, with the box carried inside. Still open: the parcel's contents remain unknown to the household, and late at night a small bushy-tailed animal crossed the dark deck, unidentified, under night vision.",
+    "openQuestions": [
+      {
+        "text": "What is inside the parcel? It was carried indoors by the owner, but the crow only tapped the tape and no record shows the box opened.",
+        "cites": [
+          "e6",
+          "e12",
+          "t13",
+          "l5"
+        ]
+      },
+      {
+        "text": "What was the small bushy-tailed animal that crossed the deck late at night under night vision? It passed unidentified, and the night watch continues.",
+        "cites": [
+          "k13",
+          "t23",
+          "e16",
+          "b9"
+        ]
+      }
+    ],
+    "postCaption": "The owner asked \"What did I miss?\" — and the cottage had a tidy answer ready.",
+    "hashtags": [
+      "#TheCottage",
+      "#DayOne",
+      "#QuietDay",
+      "#Housekeeping",
+      "#LakesideLife"
+    ],
+    "shots": [
+      {
+        "part": "hook",
+        "captureKey": "c3",
+        "speaker": "y1",
+        "kind": "member_text",
+        "line": "Back! What did I miss?",
+        "sources": [
+          "l3"
+        ],
+        "seconds": 3
+      },
+      {
+        "part": "title",
+        "captureKey": "",
+        "speaker": "",
+        "kind": "none",
+        "line": "",
+        "sources": [],
+        "seconds": 2.5
+      },
+      {
+        "part": "moment",
+        "captureKey": "c4",
+        "speaker": "y1",
+        "kind": "member_text",
+        "line": "Morning all. I'm off to Tokyo for the day, back around 8 tonight.",
+        "sources": [
+          "l1"
+        ],
+        "seconds": 6
+      },
+      {
+        "part": "moment",
+        "captureKey": "c4",
+        "speaker": "m1",
+        "kind": "said",
+        "line": "Safe travels. Everything is calm here; we'll keep an eye until eight.",
+        "sources": [
+          "l2"
+        ],
+        "seconds": 5.5
+      },
+      {
+        "part": "moment",
+        "captureKey": "c4",
+        "speaker": "m3",
+        "kind": "thought",
+        "line": "Docked neat after forty-five minutes. Floors swept, battery at sixty-one percent.",
+        "sources": [
+          "t11"
+        ],
+        "seconds": 5.2
+      },
+      {
+        "part": "moment",
+        "captureKey": "c3",
+        "speaker": "m3",
+        "kind": "said",
+        "line": "Welcome back! Handled the midday sweep — floors all clean and tidy.",
+        "sources": [
+          "l4"
+        ],
+        "seconds": 5
+      },
+      {
+        "part": "moment",
+        "captureKey": "c3",
+        "speaker": "m2",
+        "kind": "said",
+        "line": "Parcel before noon, afternoon rain, a crow that left the box be.",
+        "sources": [
+          "l5"
+        ],
+        "seconds": 5.5
+      },
+      {
+        "part": "settled",
+        "captureKey": "c3",
+        "speaker": "m1",
+        "kind": "thought",
+        "line": "Owner safely back, the day accounted for. Everything covered neatly.",
+        "sources": [
+          "t22",
+          "e14"
+        ],
+        "seconds": 4.8
+      },
+      {
+        "part": "close",
+        "captureKey": "c3",
+        "speaker": "m2",
+        "kind": "thought",
+        "line": "Owner home, box and bags inside. The long watch is done.",
+        "sources": [
+          "t15"
+        ],
+        "seconds": 5.2
+      },
+      {
+        "part": "close",
+        "captureKey": "c4",
+        "speaker": "m2",
+        "kind": "thought",
+        "line": "A small bushy tail crossed the dark deck. The night wanderers have the boards.",
+        "sources": [
+          "t23"
+        ],
+        "seconds": 6.4
+      },
+      {
+        "part": "end_card",
+        "captureKey": "",
+        "speaker": "",
+        "kind": "none",
+        "line": "",
+        "sources": [],
+        "seconds": 2.5
+      }
+    ]
+  },
+  "passed": true,
+  "verdict": {
+    "scores": {
+      "story": 5,
+      "fitsWorld": 5,
+      "inCharacter": 5,
+      "grounded": 5,
+      "newcomer": 5
+    },
+    "added": [],
+    "notes": "Excellent plan. The throughline — owner leaves, household keeps watch, owner returns and gets a tidy report — is exactly what the records show and perfectly fits the World's calm, domestic tone. The hook using 'What did I miss?' draws the viewer in and the episode pays it off neatly. Each character sounds right: Ledger is calm and tidy, Porch is gentle and observant, Rumble is cheerful and practical. Every line traces directly to a record (spoken line, thought, or memory). The closing shot of the bushy-tailed night visitor is a lovely coda that leaves the cottage settled. For a newcomer, the structure is immediately legible — someone left, things happened, they came home and asked — no prior knowledge needed. The only minor note: the episode leans heavily on just two visual captures (c3, c4), which could feel visually repetitive on screen, but that's a production constraint, not a story one."
+  },
+  "seconds": 52.938,
+  "inputTokens": 14929,
+  "outputTokens": 11933,
+  "problems": []
 }

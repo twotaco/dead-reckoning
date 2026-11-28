@@ -1,15 +1,243 @@
 {
   "writer": "global.moonshotai.kimi-k3",
   "run": 1,
-  "ok": false,
-  "error": "The episode script failed twice: Shot 10 (close): t23 is not a line or Thought of the Moments the Day_Story chose.",
-  "problems": [
-    "The episode script failed twice: Shot 10 (close): t23 is not a line or Thought of the Moments the Day_Story chose.",
-    "Shot 10 (close): t23 is not a line or Thought of the Moments the Day_Story chose."
-  ],
-  "passed": false,
-  "verdict": null,
-  "seconds": 66.053,
-  "inputTokens": 19246,
-  "outputTokens": 13009
+  "ok": true,
+  "plan": {
+    "story": {
+      "throughline": "The owner hands the cottage over in the morning with one question — 'Anything I should know before I go?' — and comes home to a second: 'What did I miss?' Between the two, the devices quietly do their jobs (floors swept, parcel watched through rain and a crow's inspection), and in the evening they hand back a tidy account of the day, nothing more.",
+      "noThroughline": false,
+      "moments": [
+        {
+          "momentKey": "k4",
+          "why": "The day's charge: the owner asks what needs knowing before leaving for Tokyo until eight, and Ledger promises a calm, watched house — the question the rest of the day answers.",
+          "cites": [
+            "l1",
+            "l2",
+            "t5"
+          ]
+        },
+        {
+          "momentKey": "k12",
+          "why": "The watch ends: headlights, and the owner carries in the box Porch had tracked since before noon. 'Away in Tokyo' retires into 'back home', and the parcel's day-long thread closes safely.",
+          "cites": [
+            "t15",
+            "f2",
+            "e12"
+          ]
+        },
+        {
+          "momentKey": "k8",
+          "why": "'Back! What did I miss?' — Rumble and Porch deliver exactly the accounting the cottage exists to give: clean floors (with the 61% battery reading captured), the parcel, the afternoon rain, and the crow that left the box be.",
+          "cites": [
+            "l3",
+            "l4",
+            "l5",
+            "c3"
+          ]
+        }
+      ],
+      "centre": [
+        "m1",
+        "m2",
+        "m3"
+      ],
+      "changed": [
+        {
+          "text": "The owner went from away in Tokyo for the day to back home in the evening; the morning fact was retired and 'the owner is back home' now holds.",
+          "cites": [
+            "f1",
+            "f2",
+            "t15"
+          ]
+        },
+        {
+          "text": "Rumble's scheduled midday sweep ran and finished — floors cleaned, docked at 61% battery, a chore done while the house was empty.",
+          "cites": [
+            "t11",
+            "c3",
+            "b10"
+          ]
+        },
+        {
+          "text": "The parcel arrived before noon, weathered rain and a crow's pecking at its tape, and ended the day carried safely indoors by the owner.",
+          "cites": [
+            "t9",
+            "t13",
+            "e12"
+          ]
+        }
+      ],
+      "open": [
+        {
+          "text": "Late at night a small bushy-tailed animal crossed the dark deck under night vision — noted, not identified; the quiet night watch goes on.",
+          "cites": [
+            "t23",
+            "b9",
+            "e16"
+          ]
+        }
+      ],
+      "tone": "account"
+    },
+    "title": "A Quiet Day, Accounted",
+    "summary": "Day one at the cottage: the owner left for Tokyo in the morning asking if anything needed knowing, and Ledger promised a calm, watched house. While they were away, a courier left a parcel by the door before noon, Rumble ran the scheduled midday sweep (bumping the couch leg twice, docking at 61% battery), afternoon rain settled in, and a crow pecked gently at the box's tape before flying off. The fact 'the owner is away in Tokyo' retired into 'the owner is back home' when headlights appeared around eight and the owner carried the parcel inside. Asked 'What did I miss?', Rumble reported clean floors and Porch gave the parcel-rain-crow account — everything covered, nothing more. Left open: a small bushy-tailed animal crossed the dark deck under night vision late at night, noted but not identified.",
+    "openQuestions": [
+      {
+        "text": "What was the small bushy-tailed animal that crossed the dark deck under night vision late at night?",
+        "cites": [
+          "t23",
+          "b9",
+          "e16"
+        ]
+      }
+    ],
+    "postCaption": "Tokyo for the day; parcel, rain, one curious crow at home. Floors done, nothing missed.",
+    "hashtags": [
+      "#TheCottage",
+      "#LakesideLife",
+      "#QuietDay",
+      "#HouseholdDevices",
+      "#NightWatch"
+    ],
+    "shots": [
+      {
+        "part": "hook",
+        "captureKey": "c3",
+        "speaker": "m3",
+        "kind": "said",
+        "line": "Handled the midday sweep — floors all clean and tidy for you.",
+        "sources": [
+          "l4"
+        ],
+        "seconds": 5
+      },
+      {
+        "part": "title",
+        "captureKey": "",
+        "speaker": "",
+        "kind": "none",
+        "line": "",
+        "sources": [],
+        "seconds": 2.5
+      },
+      {
+        "part": "moment",
+        "captureKey": "c3",
+        "speaker": "y1",
+        "kind": "member_text",
+        "line": "I'm off to Tokyo for the day, back around 8 tonight. Anything I should know before I go?",
+        "sources": [
+          "l1"
+        ],
+        "seconds": 8.5
+      },
+      {
+        "part": "moment",
+        "captureKey": "c3",
+        "speaker": "m1",
+        "kind": "said",
+        "line": "Safe travels. Everything is calm here, and we'll keep an eye on things.",
+        "sources": [
+          "l2"
+        ],
+        "seconds": 5.5
+      },
+      {
+        "part": "moment",
+        "captureKey": "c3",
+        "speaker": "m2",
+        "kind": "thought",
+        "line": "The owner is home, box gathered and carried inside. The long quiet watch is done.",
+        "sources": [
+          "t15",
+          "e12"
+        ],
+        "seconds": 6.5
+      },
+      {
+        "part": "moment",
+        "captureKey": "c3",
+        "speaker": "y1",
+        "kind": "member_text",
+        "line": "Back! What did I miss?",
+        "sources": [
+          "l3"
+        ],
+        "seconds": 3
+      },
+      {
+        "part": "moment",
+        "captureKey": "c3",
+        "speaker": "m3",
+        "kind": "said",
+        "line": "Welcome back! Brushed the couch leg a couple of times; floors all clean.",
+        "sources": [
+          "l4"
+        ],
+        "seconds": 5
+      },
+      {
+        "part": "moment",
+        "captureKey": "c3",
+        "speaker": "m2",
+        "kind": "said",
+        "line": "A parcel before noon, afternoon rain, and a crow that left the box be.",
+        "sources": [
+          "l5"
+        ],
+        "seconds": 5.5
+      },
+      {
+        "part": "settled",
+        "captureKey": "c3",
+        "speaker": "m1",
+        "kind": "thought",
+        "line": "The owner is safely back, and the day's account is given. Everything covered neatly.",
+        "sources": [
+          "t22"
+        ],
+        "seconds": 6
+      },
+      {
+        "part": "close",
+        "captureKey": "c3",
+        "speaker": "m2",
+        "kind": "thought",
+        "line": "Something small and bushy-tailed crossed the dark deck tonight. Noted, not named.",
+        "sources": [
+          "t23",
+          "e16"
+        ],
+        "seconds": 5.5
+      },
+      {
+        "part": "end_card",
+        "captureKey": "",
+        "speaker": "",
+        "kind": "none",
+        "line": "",
+        "sources": [],
+        "seconds": 2.5
+      }
+    ]
+  },
+  "passed": true,
+  "verdict": {
+    "scores": {
+      "story": 5,
+      "fitsWorld": 5,
+      "inCharacter": 5,
+      "grounded": 4,
+      "newcomer": 5
+    },
+    "added": [
+      "\"Handled the midday sweep — floors all clean and tidy for you.\" — condensed from the original line but no new information added, borderline",
+      "\"Safe travels. Everything is calm here, and we'll keep an eye on things.\" — slightly trimmed from l2 but faithful in meaning"
+    ],
+    "notes": "Strong plan overall. The throughline of two bookend questions ('Anything I should know?' / 'What did I miss?') gives clear narrative shape to a genuinely quiet day without manufacturing drama. All three devices sound like themselves: Ledger tidy and dry, Porch gentle and observant, Rumble cheerful and practical. The parcel-rain-crow thread is a lovely small arc. Main weakness: every shot uses captureKey c3 (Rumble's floor-cam still), even for the morning departure and Porch's observations — a newcomer would see the same vacuum image while hearing about deer, rain, and headlights, which slightly undermines visual storytelling. The two paraphrased lines noted in 'added' don't introduce new facts, just compress existing dialogue, so grounding is nearly perfect. The late-night animal as an open thread is a nice gentle hook for future episodes. A newcomer gets a complete, warm introduction to the cottage, its owner, and all three device personalities in under a minute."
+  },
+  "seconds": 88.889,
+  "inputTokens": 14827,
+  "outputTokens": 13571,
+  "problems": []
 }

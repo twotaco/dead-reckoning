@@ -5,17 +5,15 @@
       "story": 4,
       "fitsWorld": 5,
       "inCharacter": 5,
-      "grounded": 3,
+      "grounded": 4,
       "newcomer": 5
     },
     "added": [
       "\"Six forty-one. The deck is clear; the tree line is not.\" — the still shows the deck and tree line but the records never say the tree line is 'not clear' or suspicious; this adds a claim not in the material.",
-      "\"Something fed on me, Scullery.\" — the records show a battery drop from 100% to 61%, but no character thought, belief, or line about something 'feeding' on Moulder appears in the material.",
-      "\"You took this still yourself. Awake machinery draws power, Moulder.\" — the records don't show Scullery saying or thinking this; the dialogue and the explanation are invented.",
-      "\"Six hours, thirty-nine percent. Textbook discharge curve. No predator required.\" — Scullery's analysis is invented; no such reasoning appears in the records.",
-      "\"Day one: down thirty-nine percent, up one suspect.\" — the 'suspect' framing and the 'tree line underlined twice' detail are not in the records.",
-      "\"Tomorrow: hourly readings. He's underlined 'tree line' twice.\" — Scullery scheduling hourly readings and Moulder underlining the tree line are events not shown in the records."
+      "\"Something fed on me, Scullery.\" — the records show the battery drop but no character thought or line about something 'feeding' on Moulder.",
+      "\"He's underlined 'tree line' twice.\" — no record shows Moulder underlining anything or keeping written notes.",
+      "\"Tomorrow: hourly readings.\" — no record shows Scullery scheduling hourly readings for the next day."
     ],
-    "notes": "The plan is very entertaining and builds a strong Day 1 narrative with excellent character voice contrast (Moulder paranoid, Scullery rational). It's perfectly pitched for newcomers and fits the World's tone beautifully. The main weakness is groundedness: the material contains only four bare captures (two stills, two battery readings) with no character thoughts, beliefs, channel lines, or actions recorded. The entire paranormal-vs-science debate, the 'feeding' accusation, Scullery's discharge-curve rebuttal, and the scheduling of hourly readings are all invented. The characters sound exactly right for their profiles, and the story is compelling, but almost every spoken line adds motives, claims, or events beyond what the sparse records actually contain."
+    "notes": "Strong episode structure: the cold open hooks immediately, the believer-vs-skeptic dynamic is well-drawn, and a newcomer would instantly grasp both characters. The title 'The Thirty-Nine Percent' is clever and fitting. Character voices are spot-on — Moulder paranoid and dramatic, Scullery dry and rational. The main weakness is fabrication: the plan invents several details (the tree line being suspicious, something 'feeding,' underlined notes, scheduled hourly readings) that aren't in the records. These inventions are plausible and in-character but still go beyond what the material actually contains. The story arc is well-shaped from the available data, turning a simple battery discharge into a compelling micro-mystery."
   }
 }

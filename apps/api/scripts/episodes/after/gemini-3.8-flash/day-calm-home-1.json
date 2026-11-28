@@ -4,23 +4,23 @@
   "ok": true,
   "plan": {
     "story": {
-      "throughline": "While the owner spends the day in Tokyo, the cottage devices mind the quiet house and welcome them back with clean floors and deck news.",
+      "throughline": "While Owner spends the day in Tokyo, the cottage devices keep watch over the rain, wildlife, and tidy floors before reporting a calm day upon their return.",
       "noThroughline": false,
       "moments": [
         {
           "momentKey": "k1",
-          "why": "Establishes the quiet morning at the lakeside cottage with the deer by the tree line before the day's departures.",
+          "why": "Establishes the early morning stillness and the wildlife at the lake before the day begins.",
           "cites": [
             "k1",
             "c1",
             "t1",
-            "b3",
-            "e1"
+            "e1",
+            "b3"
           ]
         },
         {
           "momentKey": "k7",
-          "why": "Rumble completes the scheduled cleaning run while the owner is away, keeping the cottage interior in order.",
+          "why": "Rumble completes the scheduled cleaning run while the owner is away, keeping the cottage in order.",
           "cites": [
             "k7",
             "c3",
@@ -32,13 +32,12 @@
         },
         {
           "momentKey": "k8",
-          "why": "The owner returns home in the evening, asking what was missed, and both Rumble and Porch give their warm, concise updates.",
+          "why": "Owner returns home and the devices share their calm reports of the day's events.",
           "cites": [
             "k8",
             "l3",
             "l4",
             "l5",
-            "c3",
             "t16",
             "t18",
             "t20",
@@ -55,64 +54,66 @@
       ],
       "centre": [
         "m2",
-        "m3"
+        "m3",
+        "m1"
       ],
       "changed": [
         {
-          "text": "The owner returned home from Tokyo for the evening, bringing the delivered parcel inside.",
+          "text": "Owner returned safely home from Tokyo, and the cottage devices gave their daily account of the sweep, parcel, and weather.",
           "cites": [
             "f1",
             "f2",
             "b1",
             "b8",
             "b11",
-            "e12",
-            "k8",
-            "l3"
+            "l3",
+            "l4",
+            "l5"
           ]
         },
         {
-          "text": "The cottage floors were swept clean during Rumble's scheduled midday run.",
+          "text": "Rumble completed the midday scheduled floor sweep and returned to the dock at 61% battery.",
           "cites": [
             "b10",
-            "e8",
+            "c3",
             "t11",
             "l4",
-            "k7",
-            "c3"
+            "e8"
           ]
         }
       ],
       "open": [
         {
-          "text": "Night has fallen over the deck and the lakeside woods as nocturnal wildlife passes through.",
+          "text": "Night has fallen over the lake and wildlife wanders across the dark deck while the cottage rests.",
           "cites": [
-            "b9",
-            "e16",
             "k13",
-            "t23"
+            "t23",
+            "b9",
+            "e16"
           ]
         }
       ],
       "tone": "account"
     },
-    "title": "Quiet Cottage, Welcome Home",
-    "summary": "While the owner spent the day in Tokyo, Rumble completed a forty-five-minute scheduled floor sweep and docked safely at sixty-one percent battery. Porch kept watch over the deck, noting a morning deer, a delivered parcel, afternoon rain, and an inquisitive crow. When the owner returned in the evening, the devices provided a warm and tidy summary of the peaceful day.",
+    "title": "A Quiet Day at the Cottage",
+    "summary": "While Owner was away in Tokyo for the day, the cottage remained peaceful under the watchful senses of its devices. Rumble completed the scheduled midday cleaning run and docked at 61% battery, keeping the floors neat. Porch watched over early morning wildlife, an arriving parcel, afternoon rain, and an inquisitive crow. Upon returning in the evening, Owner received a concise summary of the day's calm happenings.",
     "openQuestions": [
       {
-        "text": "What nocturnal visitors might pass across the deck into the quiet lakeside woods tonight?",
+        "text": "What bushy-tailed creature wandered across the deck after night fell?",
         "cites": [
+          "k13",
+          "t23",
           "b9",
           "e16"
         ]
       }
     ],
-    "postCaption": "A quiet day minding the lakeside cottage while the owner is away.",
+    "postCaption": "Quiet decks, clean floors, and a warm welcome home.",
     "hashtags": [
-      "cottagelife",
-      "smarthome",
-      "quietdays",
-      "robotvacuum"
+      "#cottagelife",
+      "#smarthome",
+      "#dailylife",
+      "#quietmoments"
     ],
     "shots": [
       {
@@ -124,7 +125,7 @@
         "sources": [
           "t1"
         ],
-        "seconds": 4.5
+        "seconds": 4.2
       },
       {
         "part": "title",
@@ -140,17 +141,6 @@
         "captureKey": "c4",
         "speaker": "m3",
         "kind": "thought",
-        "line": "Finished the scheduled run and docked neatly after forty-five minutes.",
-        "sources": [
-          "t11"
-        ],
-        "seconds": 4.5
-      },
-      {
-        "part": "moment",
-        "captureKey": "c3",
-        "speaker": "m3",
-        "kind": "thought",
         "line": "Floors are swept, and battery is holding nicely at sixty-one percent.",
         "sources": [
           "t11"
@@ -159,17 +149,6 @@
       },
       {
         "part": "moment",
-        "captureKey": "c3",
-        "speaker": "y1",
-        "kind": "member_text",
-        "line": "Back! What did I miss?",
-        "sources": [
-          "l3"
-        ],
-        "seconds": 3
-      },
-      {
-        "part": "settled",
         "captureKey": "c3",
         "speaker": "m3",
         "kind": "said",
@@ -180,7 +159,7 @@
         "seconds": 4.5
       },
       {
-        "part": "settled",
+        "part": "moment",
         "captureKey": "c3",
         "speaker": "m2",
         "kind": "said",
@@ -188,29 +167,29 @@
         "sources": [
           "l5"
         ],
-        "seconds": 4.5
+        "seconds": 4.8
       },
       {
         "part": "settled",
         "captureKey": "c3",
-        "speaker": "m2",
-        "kind": "said",
-        "line": "A crow came down to inspect the tape on the box.",
+        "speaker": "m3",
+        "kind": "thought",
+        "line": "Finished the scheduled run and docked neatly after forty-five minutes.",
         "sources": [
-          "l5"
+          "t11"
         ],
-        "seconds": 4.5
+        "seconds": 4.2
       },
       {
         "part": "close",
-        "captureKey": "c3",
+        "captureKey": "c1",
         "speaker": "m2",
         "kind": "thought",
-        "line": "The deck had only quiet things to show today.",
+        "line": "A small animal with a bushy tail crossed the dark deck.",
         "sources": [
-          "t18"
+          "t23"
         ],
-        "seconds": 3.8
+        "seconds": 4.2
       },
       {
         "part": "end_card",
@@ -233,13 +212,12 @@
       "newcomer": 4
     },
     "added": [
-      "\"Floors are swept, and battery is holding nicely at sixty-one percent.\" — This splits and slightly rewords t11 into a standalone line; the original thought is one sentence mentioning the couch-leg bumps, so presenting it as a separate beat is a mild repackaging but the content is sourced.",
-      "\"The deck had only quiet things to show today.\" — Paraphrases t18 but the original says 'The deck had only quiet things to show—a package dropped off, an afternoon of rain, and a crow…' so the shortened version is a fair condensation, though it trims specifics."
+      "Shot 4: Rumble's line is shortened to \"Welcome back! The floors are all clean and tidy for you.\" — the original said line (l4) also included details about brushing the couch leg and the scheduled sweep around midday, so this is a condensation rather than an addition, but arguably fine."
     ],
-    "notes": "Strengths: The plan captures the day's arc faithfully — morning quiet, owner departure, Rumble's sweep, Porch's watch, the evening homecoming — and delivers it in a warm, unhurried tone that matches the cottage world perfectly. Character voices are well-differentiated: Porch is gentle and observant, Rumble is cheerful and practical, and the owner's single line is used effectively. The throughline (devices mind the house, welcome the owner home) is clear and would make sense to a first-time viewer. Weaknesses: The episode leans heavily on capture c3 (Rumble's battery reading) for most shots from the middle onward, which may feel visually repetitive and misses the deck-cam still from c1 that could have illustrated the rain, the crow, or the evening return. The owner's morning coffee by the lake (e2) and departure scene (k4, l1, l2) are skipped entirely, which loses a nice establishing beat and Ledger's only spoken moment. Ledger has no presence in the episode at all, despite being a character. The opening hook with the deer is lovely but slightly disconnected from the rest since nothing else references it. Overall a solid, faithful plan that could be stronger with more visual variety and Ledger's inclusion."
+    "notes": "Strengths: The plan captures the arc of the day well — morning stillness, midday upkeep, evening homecoming — and closes with the late-night animal visitor as an open thread. The tone is warm and plain, fitting the cottage world perfectly. Each character sounds right: Porch is gentle and observant, Rumble is cheerful and practical, and Ledger is kept appropriately in the background. The throughline is clear and would make sense to a newcomer.\n\nWeaknesses: The plan omits several nice moments — the owner's morning coffee on the deck (k3, e2), the owner's departure and Ledger's farewell (k4, l1, l2), the crow inspecting the box (k10, e10), and the rain settling in (k9) — which would have enriched the day's story. Only three moments are selected from thirteen, making the episode feel a bit thin. The close shot uses capture c1 (the deck cam still from early morning) while Porch narrates the late-night animal crossing — a visual mismatch. Ledger, despite being in the centre list, has no spoken line in any shot, which is a missed opportunity. The story score is docked slightly for skipping the owner's departure scene and the crow, both of which were memorable parts of the day's narrative."
   },
-  "seconds": 17.727,
-  "inputTokens": 22283,
-  "outputTokens": 2430,
+  "seconds": 16.445,
+  "inputTokens": 22481,
+  "outputTokens": 2272,
   "problems": []
 }
