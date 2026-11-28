@@ -41,7 +41,12 @@ describe("writeEpisodePlan (Requirements 3.1, 7.2)", () => {
     expect(request.dayStory).toEqual(story);
     expect(request.moments.map((moment) => moment.key)).toEqual(["k1"]);
     expect(request.otherMoments.map((moment) => moment.key)).toEqual(["k2", "k3"]);
-    expect(model.asked.map((call) => call.text).join()).not.toContain("/tmp/");
+    // Nor any stored id: the fixture's are all "stored-…", "obs-…", "mate-…", "user-…", "line-…", "thought-…" and the like.
+    const sent = model.asked.map((call) => call.text).join();
+    expect(sent).not.toContain("/tmp/");
+    for (const stored of ["stored-", "obs-", "mate-1", "user-1", "line-1", "thought-1", "action-1", "fact-1", "belief-1", "memory-1"]) {
+      expect(sent).not.toContain(stored);
+    }
   });
 
   it("asks once more when an answer cannot be read, and uses the second", async () => {

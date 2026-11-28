@@ -131,6 +131,7 @@ export function scriptSchema(material: DayMaterial): Record<string, unknown> {
  */
 export async function writeEpisodePlan(material: DayMaterial, config: WriterConfig): Promise<EpisodePlan> {
   const client = config.client ?? new BedrockRuntimeClient({ region: config.region });
+  // Shown without stored ids or file paths; typed as the material for the fields that are left.
   const shown = shownMaterial(material) as DayMaterial;
   const story = await ask(client, config.modelId, "day_story", storySchema(material), {
     task: STORY_TASK, ...shown,

@@ -385,14 +385,16 @@ export async function assembleDay(day: DayRecords, options: AssembleOptions): Pr
       };
 }
 
-/** The Day_Material as the Episode_Writer is sent it: everything but local file paths. */
+/** What the Episode_Writer is never sent: local file paths and stored ids. It names everything by its short key. */
+const NOT_SHOWN = new Set(["mediaPath", "storedId", "observationId", "mateId", "memberId"]);
+
+/** The Day_Material as the Episode_Writer is sent it: everything but local file paths and stored ids. */
 export function shownMaterial(material: DayMaterial): unknown {
-  const shown = (capture: Capture) => Object.fromEntries(Object.entries(capture).filter(([key]) => key !== "mediaPath"));
-  return {
-    ...material,
-    moments: material.moments.map((moment) => ({ ...moment, captures: moment.captures.map(shown) })),
-    previousEpisodes: material.previousEpisodes.map((episode) => (episode.cover === undefined ? episode : { ...episode, cover: shown(episode.cover) })),
-  };
+  const strip = (value: unknown): unknown => (Array.isArray(value) ? value.map(strip)
+    : value !== null && typeof value === "object"
+      ? Object.fromEntries(Object.entries(value).filter(([key]) => !NOT_SHOWN.has(key)).map(([key, item]) => [key, strip(item)]))
+      : value);
+  return strip(material);
 }
 
 /**

@@ -1,7 +1,7 @@
 import type { DayAction, DayLine, DayRecords, DayThought } from "@dead-reckoning/postgres";
 import { describe, expect, it, vi } from "vitest";
 
-import { assembleDay, withinBudget, type AssembledDay } from "./assemble.js";
+import { assembleDay, shownMaterial, withinBudget, type AssembledDay } from "./assemble.js";
 import type { DayMaterial, Moment } from "./types.js";
 
 // A fixture World: a Mate on a camera, a Mate with no Body, and one member. Times are in Tokyo, on 20 November 2026.
@@ -396,24 +396,24 @@ describe("assembleDay: the budget (Requirement 1.6)", () => {
       world: { name: "W", description: "", scenario: "", timeZone: "UTC", localDate: "2026-11-20", dayNumber: 1 },
       crew: [], members: [], summaryAtStart: "", previousEpisodes: [], facts: [], beliefs: [], memories: [], leftOut: null,
       moments: [
-        moment("k1", "1", { lines: [1, 2].map((n) => ({ key: `l${n}`, storedId: pad, by: { kind: "card", label: "" }, text: "", captureKeys: [] })) }),
-        moment("k2", "2", { thoughts: [{ key: "t1", storedId: pad, mateKey: "m1", text: "", spoke: false, importance: 5 }] }),
+        moment("k1", "1", { lines: [1, 2].map((n) => ({ key: `l${n}`, storedId: "s", by: { kind: "card", label: "" }, text: pad, captureKeys: [] })) }),
+        moment("k2", "2", { thoughts: [{ key: "t1", storedId: "s", mateKey: "m1", text: pad, spoke: false, importance: 5 }] }),
         moment("k3", "3", { captures: [{ ...capture, text: pad }] }),
-        moment("k4", "4", { actions: [{ key: "a1", storedId: pad, asked: "", outcome: "", resultCaptureKeys: [] }] }),
+        moment("k4", "4", { actions: [{ key: "a1", storedId: "s", asked: pad, outcome: "", resultCaptureKeys: [] }] }),
       ],
     };
     // Whatever the budget, what is kept is the top of the ranking, k4, k3, k2, k1, in time order, and fits.
     const ranking = ["k4", "k3", "k2", "k1"];
     const counts = new Set<number>();
     // From the smallest budget the day's other parts and the note fit in.
-    const smallest = JSON.stringify(withinBudget(material, 0)).length;
+    const smallest = JSON.stringify(shownMaterial(withinBudget(material, 0))).length;
     for (let budget = smallest; budget < smallest + 3_500; budget += 25) {
       const kept = withinBudget(material, budget);
       const keys = kept.moments.map((item) => item.key);
       expect(keys).toEqual(ranking.slice(0, keys.length).sort());
       if (keys.length < 4) {
         expect(kept.leftOut?.moments).toBe(4 - keys.length);
-        expect(JSON.stringify(kept).length).toBeLessThanOrEqual(budget);
+        expect(JSON.stringify(shownMaterial(kept)).length).toBeLessThanOrEqual(budget);
       }
       counts.add(keys.length);
     }
@@ -437,7 +437,7 @@ describe("assembleDay: Moments before Memories and Beliefs in the budget", () =>
     expect(material.memories.length).toBeGreaterThan(0);
     const unbudgeted = ready(await assemble(records, 1e9)).memories.length;
     expect(material.leftOut).toMatchObject({ moments: 0, memories: unbudgeted - material.memories.length, beliefs: 0 });
-    expect(JSON.stringify(material).length).toBeLessThanOrEqual(budget);
+    expect(JSON.stringify(shownMaterial(material)).length).toBeLessThanOrEqual(budget);
   });
 
   it("keeps first the Memories that belong with a kept Moment", async () => {
