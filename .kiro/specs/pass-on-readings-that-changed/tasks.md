@@ -116,11 +116,12 @@ Rules that hold for every group:
 - [ ] 6. The owner's live check (needs the owner)
   - [ ] 6.1 After the deploy and the production migration, the owner opens the smoke alarm's device page. Advanced shows "When it tells the World", with the alarm state, smoke level, battery and battery percentage and their defaults.
     - _Requirements: 4.1, 4.2, 5.1_
-  - [ ] 6.2 A day later, the owner reads the World's Channel with Device activity on, and confirms no Card was posted for the smoke alarm reading normal, no smoke and a high battery. The agent may read the World's events with the `animates` read tools to help, and quotes only the lines it needs.
+  - [x] 6.2 A day later, the owner reads the World's Channel with Device activity on, and confirms no Card was posted for the smoke alarm reading normal, no smoke and a high battery. The agent may read the World's events with the `animates` read tools to help, and quotes only the lines it needs.
     - _Requirements: 6.2_
   - [ ] 6.3 With the owner present, a plug or light is switched by hand. One Card is posted for the change, and none for the routine readings that follow.
     - _Requirements: 5.2, 6.3_
   - [ ] 6.4 The owner adds the battery's current value (such as `high`) to the battery state's watched values. One Card is posted on the next reading. The owner presses "Back to default", and the next reading posts none. No smoke alarm is set off.
     - _Requirements: 4.3, 4.5, 4.9, 6.4_
-  - [ ] 6.5 Record what was seen in the epic's story line. Nothing in this check limits the Channel; it is observation only.
+  - [x] 6.5 Record what was seen in the epic's story line. Nothing in this check limits the Channel; it is observation only.
+    - 29 November 2026: the owner saw no smoke alarm Card in the Channel since the deploy (6.2), and it is recorded in the epic.
     - _Requirements: 6.5_
