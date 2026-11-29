@@ -24,9 +24,10 @@ import { MAX_SPOKEN_CHARACTERS } from "./speech.js";
  * its own device and learns everything else here. Everyone works from the
  * World's running summary (the situation) plus the latest lines, and each Mate
  * from its own inner life: what it believes, wants, feels about the others, and
- * remembers, which it updates when an exchange winds down. The Director, with no
- * character, decides who speaks next and what happens on a Heartbeat, in the
- * way the World's Scenario asks: moving a story, or watching a place.
+ * remembers, which it updates when an exchange winds down. Each Mate decides for
+ * itself when to speak. The Director, the World's coordinator with no character,
+ * decides what happens on a Heartbeat, in the way the World's Scenario asks:
+ * moving a story, or watching a place.
  */
 
 // ── Triggers ────────────────────────────────────────────────────────────────

@@ -949,8 +949,9 @@ export function DirectorSettings({ view, change }: Readonly<{ view: MemberWorldV
       <div className="wt-groups-head">
         <h3>Director</h3>
         <p className="muted">
-          The Director is this world's game master. It never speaks as a character. It picks who answers in the channel,
-          and on each heartbeat it checks the world against your scenario and decides whether anything needs doing.
+          The Director is this world's coordinator. It never speaks as a character. On each heartbeat it checks the world
+          against your scenario and decides whether anything needs doing, and it can ask a Mate to look into something.
+          Mates decide for themselves when to speak.
         </p>
       </div>
 
