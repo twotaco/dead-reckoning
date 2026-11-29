@@ -13,7 +13,7 @@ const describeDatabase = databaseUrl ? describe : describe.skip;
 
 const MIGRATION = new URL("../migrations/1762100000072_steer_gateway_cameras.sql", import.meta.url);
 const LADDER_MIGRATION = new URL("../migrations/1762100000077_camera_test_ladder.sql", import.meta.url);
-const LATER_TRIGGERS_MIGRATION = new URL("../migrations/1762100000096_pass_on_readings_that_changed.sql", import.meta.url);
+const LATER_TRIGGERS_MIGRATION = new URL("../migrations/1762100000097_pass_on_readings_that_changed.sql", import.meta.url);
 
 const seed = Object.freeze({
   organization: "70adca9e-1562-4f58-bc85-d810278f33c1",
@@ -555,7 +555,7 @@ describeDatabase("PostgreSQL: Steer gateway cameras (the database)", () => {
       expect(before).toEqual({ tables: 2, trigger: 1, features: ["free-pan-tilt", "motion", "pan-tilt", "position", "still", "take-picture"], capabilities: 6, listColumns: 1,
         claimChecksRange: true, indexes: 2 });
       await client.query("BEGIN");
-      // 096 came later and refuses 072's event trigger with no reports, so its Down runs first, as a real rollback would.
+      // 097 came later and refuses 072's event trigger with no reports, so its Down runs first, as a real rollback would.
       await client.query(laterTriggersDown());
       await client.query(down);
       const after = await snapshot();
@@ -621,7 +621,7 @@ async function cleanup(pool: Pool): Promise<void> {
   await pool.query("DELETE FROM app.app_user WHERE id = $1", [ids.operator]);
 }
 
-/** The Down section of 1762100000096 (Pass on readings that changed), whose trigger check refuses older entries. */
+/** The Down section of 1762100000097 (Pass on readings that changed), whose trigger check refuses older entries. */
 function laterTriggersDown(): string {
   const sql = readFileSync(LATER_TRIGGERS_MIGRATION, "utf8");
   return sql.slice(sql.indexOf("-- Down Migration"));

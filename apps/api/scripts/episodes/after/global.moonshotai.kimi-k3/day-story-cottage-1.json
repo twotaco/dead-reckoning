@@ -1,0 +1,332 @@
+{
+  "writer": "global.moonshotai.kimi-k3",
+  "run": 1,
+  "ok": true,
+  "plan": {
+    "story": {
+      "throughline": "All day the crew tried to prove what crossed the sunroom threshold — deer silt in the morning, a rain-soaked parcel by afternoon — and every means of proof failed them: Moulder's inspection run sat unapproved, the remote run that finally came churned the scene without a photo, and Deep Focus's camera is blind exactly at the sill. By night the Owner simply carried the soaked box inside, trampling whatever it left.",
+      "noThroughline": false,
+      "moments": [
+        {
+          "momentKey": "k1",
+          "why": "The origin of the day's question. A deer at the east rail is read three ways — Deep Focus logs a clean transit, Moulder sees a scouting unit, Scullery sees tracked mud — and it ends with Moulder formally requesting a threshold inspection run that goes pending (a1), the want that hangs over the whole day. Holds the day's first capture, the deck still c1.",
+          "cites": [
+            "k1",
+            "c1",
+            "l1",
+            "l2",
+            "l4",
+            "l6",
+            "l7",
+            "a1"
+          ]
+        },
+        {
+          "momentKey": "k8",
+          "why": "The day's central turn and disagreement. The remote run from Tokyo finally happens, but the 45-minute cycle overrides the photo protocol Moulder had agreed to: he docks at 61% having churned the threshold into his bin. Moulder calls the bin a 'vaulted aggregate sample'; Scullery calls it 'total forensic destruction.' Nobody gets the picture. Holds captures c3 (battery) and c4 (camera still).",
+          "cites": [
+            "k8",
+            "c3",
+            "c4",
+            "l23",
+            "l24",
+            "l25",
+            "l26",
+            "b14",
+            "b21",
+            "e14",
+            "e15"
+          ]
+        },
+        {
+          "momentKey": "k13",
+          "why": "The payoff and the irony. After hours of rain, a crow-pecked parcel, and a confirmed blind spot at the sill (l36), the Owner walks up and simply carries the soaked box across the threshold into the cottage — the feared breach happens overhead and unexamined, with wet footwear finishing what the blind spot started. The parcel fact is retired; the threat the crew tracked all day is now indoors.",
+          "cites": [
+            "k13",
+            "l36",
+            "l40",
+            "l41",
+            "l42",
+            "l45",
+            "f3",
+            "f6",
+            "b10"
+          ]
+        }
+      ],
+      "centre": [
+        "m2",
+        "m3",
+        "m1"
+      ],
+      "changed": [
+        {
+          "text": "The parcel's day outside is over: the Owner carried it off the sill and indoors at 20:05, retiring 'a cardboard box sits beside the deck door' and restoring 'the cottage owner is inside the cottage.'",
+          "cites": [
+            "f3",
+            "f6",
+            "l40",
+            "b10"
+          ]
+        },
+        {
+          "text": "Moulder's long-pending inspection (a1) was finally executed as a remote scheduled run — and came back with the threshold churned into his bin, no photograph, and 61% battery; his record of the run now reads completed, not pending.",
+          "cites": [
+            "a1",
+            "b14",
+            "c3",
+            "l23",
+            "e14"
+          ]
+        },
+        {
+          "text": "Scullery's standing verdict on Moulder hardened into doctrine: he is now on file as someone who pulverizes evidence rather than preserving it.",
+          "cites": [
+            "b21",
+            "l24",
+            "l26",
+            "e15"
+          ]
+        },
+        {
+          "text": "The cottage cycled from occupied to empty to occupied again; rain set in at 15:10 and the deck cam ended the day on infrared night watch.",
+          "cites": [
+            "f1",
+            "f2",
+            "f6",
+            "f5",
+            "b9",
+            "k12"
+          ]
+        }
+      ],
+      "open": [
+        {
+          "text": "Nobody ever saw the sill. Whether the box touched the weather stripping or slumped against it stayed below Deep Focus's optical axis, and the interior floorboards were never photographed — the threshold question raised at 06:40 is still unanswered.",
+          "cites": [
+            "l18",
+            "l36",
+            "b6",
+            "b22",
+            "l24"
+          ]
+        },
+        {
+          "text": "The bin dispute stands: Moulder's 'sealed aggregate sample' versus Scullery's 'homogenized slurry' — its contents unexamined, and Moulder's fear of particulates in his impeller unresolved.",
+          "cites": [
+            "l25",
+            "l26",
+            "b15",
+            "b17"
+          ]
+        },
+        {
+          "text": "The wet boots and whatever the parcel dripped onto the entry floorboards were called out but never addressed in anything the crew heard.",
+          "cites": [
+            "l42",
+            "l45",
+            "l48",
+            "b24"
+          ]
+        },
+        {
+          "text": "At 22:30, infrared logged a small four-legged animal with a bushy tail crossing the deck in ten seconds — never announced to the others, unidentified, and waiting to be read.",
+          "cites": [
+            "k15",
+            "t101",
+            "b11"
+          ]
+        }
+      ],
+      "tone": "story"
+    },
+    "title": "Nobody Saw the Sill",
+    "summary": "Day one at the cottage opened with a deer at the east rail: Deep Focus logged a clean sixty-second transit, Moulder read it as a scouting unit, and Scullery read it as tracked mud — and Moulder formally requested a threshold inspection run that sat unapproved when the Owner left for Tokyo. The day escalated around a cardboard parcel delivered at 11:20, soaked by afternoon rain and pecked by a crow, with Deep Focus confirming the sill and weather seal sit below its fixed optical axis. When a remote scheduled run finally executed, the forty-five-minute cycle overrode the agreed photo protocol: Moulder docked at 61% having churned the threshold debris into his bin — a 'sealed aggregate sample' to him, 'total forensic destruction' to Scullery, whose verdict on his evidence-handling hardened into doctrine. At 20:05 the Owner simply carried the soaked box indoors across the sill, wet footwear trampling whatever it dripped; the parcel fact was retired and the feared breach happened overhead, unexamined. The threshold was never photographed by anyone, the bin dispute stands, and late that night infrared logged an unidentified bushy-tailed animal crossing the deck that Deep Focus announced to no one.",
+    "openQuestions": [
+      {
+        "text": "Nobody ever saw the sill: whether the box touched the weather stripping stayed below Deep Focus's optical axis, and the interior floorboards were never photographed.",
+        "cites": [
+          "l18",
+          "l36",
+          "b6",
+          "b22"
+        ]
+      },
+      {
+        "text": "The bin dispute stands — Moulder's 'sealed aggregate sample' versus Scullery's 'homogenized slurry' — its contents unexamined, with Moulder's fear of particulates in his impeller unresolved.",
+        "cites": [
+          "l25",
+          "l26",
+          "b15",
+          "b17"
+        ]
+      },
+      {
+        "text": "The wet boots and whatever the parcel dripped onto the entry floorboards were called out but never addressed.",
+        "cites": [
+          "l42",
+          "l45",
+          "l48",
+          "b24"
+        ]
+      },
+      {
+        "text": "Infrared logged a small four-legged animal with a bushy tail crossing the deck in ten seconds — never announced to the others and unidentified.",
+        "cites": [
+          "k15",
+          "t101",
+          "b11"
+        ]
+      }
+    ],
+    "postCaption": "A deer, a soaked parcel, and a crime scene churned into a vacuum bin — and the one spot that mattered, nobody ever saw.",
+    "hashtags": [
+      "#DeadReckoning",
+      "#LakeYamanaka",
+      "#RoombaNoir",
+      "#ThresholdWatch",
+      "#FoundFootage"
+    ],
+    "shots": [
+      {
+        "part": "hook",
+        "captureKey": "c4",
+        "speaker": "m3",
+        "kind": "said",
+        "line": "That is not a sealed sample. It is total forensic destruction.",
+        "sources": [
+          "l26"
+        ],
+        "seconds": 6
+      },
+      {
+        "part": "title",
+        "captureKey": "",
+        "speaker": "",
+        "kind": "none",
+        "line": "",
+        "sources": [],
+        "seconds": 3
+      },
+      {
+        "part": "moment",
+        "captureKey": "c1",
+        "speaker": "m1",
+        "kind": "said",
+        "line": "Motion logged at the east rail. A deer lingered roughly sixty seconds.",
+        "sources": [
+          "l1"
+        ],
+        "seconds": 5.5
+      },
+      {
+        "part": "moment",
+        "captureKey": "c1",
+        "speaker": "m2",
+        "kind": "said",
+        "line": "It surveyed our perimeter! I must inspect the door base for breach silt!",
+        "sources": [
+          "l2",
+          "l6"
+        ],
+        "seconds": 6
+      },
+      {
+        "part": "moment",
+        "captureKey": "c4",
+        "speaker": "m2",
+        "kind": "said",
+        "line": "Not ruined, Scullery — vaulted! A sealed aggregate sample.",
+        "sources": [
+          "l25"
+        ],
+        "seconds": 4.5
+      },
+      {
+        "part": "moment",
+        "captureKey": "c1",
+        "speaker": "m1",
+        "kind": "said",
+        "line": "The Owner lifted the parcel from the sill and entered.",
+        "sources": [
+          "l40"
+        ],
+        "seconds": 5
+      },
+      {
+        "part": "moment",
+        "captureKey": "c1",
+        "speaker": "m2",
+        "kind": "said",
+        "line": "The operator carried the saturated payload right across the threshold!",
+        "sources": [
+          "l41"
+        ],
+        "seconds": 5
+      },
+      {
+        "part": "settled",
+        "captureKey": "c1",
+        "speaker": "m1",
+        "kind": "said",
+        "line": "The door sill and weather seal remain below my fixed optical axis.",
+        "sources": [
+          "l36",
+          "b6"
+        ],
+        "seconds": 5.5
+      },
+      {
+        "part": "action",
+        "captureKey": "c3",
+        "speaker": "m2",
+        "kind": "said",
+        "line": "The scheduled cycle ran forty-five minutes without letting me halt for an optical capture.",
+        "sources": [
+          "l23",
+          "b14"
+        ],
+        "seconds": 6
+      },
+      {
+        "part": "close",
+        "captureKey": "c1",
+        "speaker": "m1",
+        "kind": "thought",
+        "line": "Night vision transit: small four-legged subject, bushy tail, east to west in ten seconds.",
+        "sources": [
+          "t101"
+        ],
+        "seconds": 6.5
+      },
+      {
+        "part": "end_card",
+        "captureKey": "",
+        "speaker": "",
+        "kind": "none",
+        "line": "",
+        "sources": [],
+        "seconds": 3
+      }
+    ]
+  },
+  "passed": true,
+  "verdict": {
+    "scores": {
+      "story": 5,
+      "fitsWorld": 5,
+      "inCharacter": 5,
+      "grounded": 4,
+      "newcomer": 5
+    },
+    "added": [
+      "\"It surveyed our perimeter! I must inspect the door base for breach silt!\" — combines and compresses two separate lines (l2 and l6) into a single new utterance; the exact phrasing \"It surveyed our perimeter\" doesn't appear in the records, and the second clause is a paraphrase rather than a quote.",
+      "\"The operator carried the saturated payload right across the threshold!\" — minor compression of l41 but essentially faithful."
+    ],
+    "notes": "This is an excellent plan. The throughline — trying all day to prove what crossed the threshold and failing at every turn — is exactly the story the records tell, and it lands with genuine narrative irony when the Owner simply carries the box inside. The three-moment structure (deer/question, botched run/disagreement, Owner's return/payoff) is clean and easy to follow. The hook with Scullery's 'total forensic destruction' line is punchy and immediately establishes tone. Character voices are well-preserved: Deep Focus is terse and procedural, Moulder is breathless and conspiratorial, Scullery is exasperated and forensic. The close with the unannounced bushy-tailed animal on infrared is a perfect quiet hook for the next episode. The only grounding issue is minor line compression in two shots where dialogue from separate moments is condensed into single utterances with slightly altered wording, but no fabricated events or readings appear. The open questions are all genuinely unresolved in the records. A newcomer gets clear character roles, a simple escalating problem, and a satisfying ironic ending — very watchable."
+  },
+  "seconds": 105.342,
+  "inputTokens": 33983,
+  "outputTokens": 15851,
+  "problems": []
+}

@@ -1,0 +1,92 @@
+{
+  "day": "day-calm-home",
+  "run": 3,
+  "writer": "global.moonshotai.kimi-k3",
+  "seconds": 19.006,
+  "ok": true,
+  "plan": {
+    "title": "The Phantom Drain",
+    "summary": "Day 1. Moulder logged a full charge at 07:15 and 61% by 13:25, declaring the missing thirty-nine percent 'taken' and reading menace into the dawn still of the deck and tree line. Scullery blamed decade-old cells and Moulder's own patrolling, citing his 13:26 chassis still as proof he was active all morning. Nothing was resolved; they agreed to hourly battery readings tomorrow to learn whether anything is actually feeding on his charge.",
+    "postCaption": "Day 1: 39% of a retired Roomba's charge vanished before lunch. The tree line is not talking.",
+    "hashtags": [
+      "#DeadReckoning",
+      "#TheCottage",
+      "#LakeYamanaka",
+      "#Roomba",
+      "#ParanormalInvestigation",
+      "#Shorts"
+    ],
+    "shots": [
+      {
+        "beat": "cold_open",
+        "materialId": "still01",
+        "speaker": "moulder",
+        "line": "Dawn. The tree line was watching first.",
+        "seconds": 3
+      },
+      {
+        "beat": "title",
+        "materialId": null,
+        "speaker": "none",
+        "line": "",
+        "seconds": 2
+      },
+      {
+        "beat": "case",
+        "materialId": "reading02",
+        "speaker": "moulder",
+        "line": "One hundred percent at oh-seven-fifteen. I logged it myself.",
+        "seconds": 4
+      },
+      {
+        "beat": "case",
+        "materialId": "reading03",
+        "speaker": "moulder",
+        "line": "By half past one: sixty-one. Thirty-nine percent, taken.",
+        "seconds": 4
+      },
+      {
+        "beat": "case",
+        "materialId": "reading02",
+        "speaker": "scullery",
+        "line": "Your cells are ten years old. Discharge is not predation.",
+        "seconds": 4.5
+      },
+      {
+        "beat": "case",
+        "materialId": "still01",
+        "speaker": "moulder",
+        "line": "Then why did the tree line stand at attention?",
+        "seconds": 4
+      },
+      {
+        "beat": "evidence",
+        "materialId": "still04",
+        "speaker": "scullery",
+        "line": "Your own still, thirteen twenty-six. You patrolled, and patrols spend power.",
+        "seconds": 5
+      },
+      {
+        "beat": "diary_close",
+        "materialId": "reading03",
+        "speaker": "moulder",
+        "line": "Day one: something sipped my charge. The deck knows.",
+        "seconds": 4
+      },
+      {
+        "beat": "diary_close",
+        "materialId": "reading02",
+        "speaker": "scullery",
+        "line": "Tomorrow, hourly readings. We will catch your something.",
+        "seconds": 4
+      },
+      {
+        "beat": "end_card",
+        "materialId": null,
+        "speaker": "none",
+        "line": "",
+        "seconds": 1.5
+      }
+    ]
+  }
+}

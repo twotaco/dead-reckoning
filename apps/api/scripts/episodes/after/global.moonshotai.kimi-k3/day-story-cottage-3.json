@@ -1,0 +1,343 @@
+{
+  "writer": "global.moonshotai.kimi-k3",
+  "run": 3,
+  "ok": true,
+  "plan": {
+    "story": {
+      "throughline": "A parcel is left beside the deck door in the one place Deep Focus cannot see — the sill. Rain and a crow turn it into an hours-long unseen threat at the threshold; the only inside attempt to check that threshold churns the evidence into Moulder's bin instead; and in the end the Owner simply picks the box up and carries the whole mystery indoors.",
+      "noThroughline": false,
+      "moments": [
+        {
+          "momentKey": "k6",
+          "why": "The parcel arrives at 11:20 and the day's defining limitation is set immediately: Deep Focus logs the delivery in forty seconds, but whether the box touches the weather stripping is below his angle. Moulder reads it as a covert payload, Scullery names the real risk of wicking moisture, and Moulder lands the blind-spot panic that the rest of the day escalates (rain at 15:10, crow at 16:30, slump question unanswered at 17:30).",
+          "cites": [
+            "k6",
+            "l15",
+            "l16",
+            "l17",
+            "l18",
+            "l19",
+            "b5",
+            "b6"
+          ]
+        },
+        {
+          "momentKey": "k8",
+          "why": "The one inside attempt to answer the threshold question fails as forensics: the scheduled remote run sweeps the sliding-door threshold without pausing for the photo Scullery demanded, and Moulder returns to dock at 61%. The day's core disagreement is born here — Moulder calls the bin a 'sealed aggregate sample', Scullery calls it pulverized evidence. This moment holds the day's captures (battery reading, still from Moulder's camera).",
+          "cites": [
+            "k8",
+            "c3",
+            "c4",
+            "l23",
+            "l24",
+            "l25",
+            "l26",
+            "b14",
+            "b15",
+            "b21"
+          ]
+        },
+        {
+          "momentKey": "k13",
+          "why": "The arc lands: at 20:05 Deep Focus logs the Owner lifting the parcel from the sill and carrying it inside. The five-hour question of whether it seeped under the gasket is never answered — it simply stops mattering outside, replaced by drips overhead and wet boots trampling the entry floorboards. The outdoor mystery becomes an indoor one nobody has inspected.",
+          "cites": [
+            "k13",
+            "l40",
+            "l41",
+            "l42",
+            "l43",
+            "l44",
+            "l45",
+            "b10"
+          ]
+        }
+      ],
+      "centre": [
+        "m1",
+        "m2",
+        "m3"
+      ],
+      "changed": [
+        {
+          "text": "The parcel is no longer outside. After sitting in the rain since 11:20, it was lifted off the sill by the Owner at 20:05 and carried into the cottage; the fact of it sitting beside the deck door is retired.",
+          "cites": [
+            "f3",
+            "l40",
+            "b10"
+          ]
+        },
+        {
+          "text": "Moulder got the inspection run he had begged for since morning — via a scheduled remote start — and it ended with the threshold debris inside his bin at 61% battery. What the bin means is contested: evidence vault to him, total forensic destruction to Scullery.",
+          "cites": [
+            "b14",
+            "c3",
+            "l23",
+            "l25",
+            "l26",
+            "b15",
+            "b21"
+          ]
+        },
+        {
+          "text": "The Owner, away in Tokyo all day, is home — with shopping bags, the wet parcel, and boots that Scullery publicly called out for grinding moisture into the entry wood grain.",
+          "cites": [
+            "f2",
+            "f6",
+            "b4",
+            "b10",
+            "l46",
+            "l48",
+            "b18"
+          ]
+        },
+        {
+          "text": "Rain set in at 15:10 and daylight gave out at 18:45; Deep Focus is now watching the deck in infrared night mode.",
+          "cites": [
+            "f5",
+            "b7",
+            "b9",
+            "t82"
+          ]
+        }
+      ],
+      "open": [
+        {
+          "text": "Did the soaking, crow-pecked box actually wick water under the door seal during its five wet hours? It can never be settled from outside — the sill stayed below Deep Focus's optical axis all day, and the parcel is gone now.",
+          "cites": [
+            "b6",
+            "b22",
+            "l18",
+            "l36",
+            "l33"
+          ]
+        },
+        {
+          "text": "The entry floorboards are an uninspected contamination site: the dripping parcel was carried overhead and the Owner's wet boots went straight in. Nobody has looked, and Moulder is docked.",
+          "cites": [
+            "l41",
+            "l44",
+            "l48",
+            "b18",
+            "b24",
+            "f4"
+          ]
+        },
+        {
+          "text": "The bin question stands unresolved between them: Moulder's 'sealed aggregate sample' versus Scullery's 'homogenized household fuzz' — with Moulder now fretting the particulates are in his impeller.",
+          "cites": [
+            "l25",
+            "l26",
+            "b15",
+            "b21",
+            "b17"
+          ]
+        },
+        {
+          "text": "At 22:30, infrared logged a small bushy-tailed animal crossing the deck in ten seconds — and nobody else has asked about it yet.",
+          "cites": [
+            "k15",
+            "t101",
+            "b11"
+          ]
+        }
+      ],
+      "tone": "story"
+    },
+    "title": "The Box in the Blind Spot",
+    "summary": "Day 1 at the cottage: at 11:20 Deep Focus logged a uniformed courier leaving a cardboard parcel beside the deck door — in the one spot below its optical axis, so whether the box touched the weather seal could never be confirmed. Moulder read it as a covert payload siphoning silt under the door; Scullery read it as a wicking moisture trap, and both were stuck: Deep Focus blind at the sill, Moulder pinned to his dock. Rain set in at 15:10, a crow pecked the packing tape at 16:30, and the slump question stayed officially unanswerable. The one inside attempt to check the threshold — a scheduled 45-minute run triggered remotely from Tokyo — swept straight over the door line without stopping for the photo Scullery demanded, returning at 61% with the debris churned into Moulder's bin: a 'sealed aggregate sample' to him, total forensic destruction to her. At 20:05 the Owner came home from Tokyo, lifted the soaked parcel off the sill and carried it inside with shopping bags and wet boots, trampling the uninspected entry floorboards. The outdoor mystery simply ended, replaced by an indoor one nobody has examined. At 22:30, infrared logged a small bushy-tailed animal crossing the deck in ten seconds — and nobody has asked about it yet.",
+    "openQuestions": [
+      {
+        "text": "Did the soaking, crow-pecked parcel wick water under the door seal during its five wet hours? It can never be settled from outside: the sill stayed below Deep Focus's optical axis all day, and the parcel is gone now.",
+        "cites": [
+          "b6",
+          "l36",
+          "l18",
+          "l33",
+          "b22"
+        ]
+      },
+      {
+        "text": "The entry floorboards are an uninspected contamination site — the dripping parcel was carried overhead and the Owner's wet boots went straight in. Nobody has looked, and Moulder is docked.",
+        "cites": [
+          "l41",
+          "l48",
+          "b18",
+          "b24",
+          "f4"
+        ]
+      },
+      {
+        "text": "The bin question stands unresolved: Moulder's 'sealed aggregate sample' versus Scullery's homogenized household fuzz, with Moulder now fretting the particulates are in his impeller.",
+        "cites": [
+          "l25",
+          "l26",
+          "b15",
+          "b21",
+          "b17"
+        ]
+      },
+      {
+        "text": "At 22:30, infrared logged a small bushy-tailed animal crossing the deck east to west in ten seconds — and nobody else has asked about it yet.",
+        "cites": [
+          "k15",
+          "t101",
+          "b11"
+        ]
+      }
+    ],
+    "postCaption": "A parcel spent five rainy hours in the one spot the deck camera can't see — then the Owner simply carried the whole mystery indoors.",
+    "hashtags": [
+      "#DeadReckoning",
+      "#LakeYamanaka",
+      "#RoombaNoir",
+      "#BlindSpot",
+      "#ParcelWatch"
+    ],
+    "shots": [
+      {
+        "part": "hook",
+        "captureKey": "c4",
+        "speaker": "m2",
+        "kind": "said",
+        "line": "Not ruined — vaulted! The whole breach is sealed inside my bin.",
+        "sources": [
+          "l25"
+        ],
+        "seconds": 5
+      },
+      {
+        "part": "title",
+        "captureKey": "",
+        "speaker": "",
+        "kind": "none",
+        "line": "",
+        "sources": [],
+        "seconds": 3
+      },
+      {
+        "part": "moment",
+        "captureKey": "c4",
+        "speaker": "m1",
+        "kind": "said",
+        "line": "A uniformed person placed a cardboard box outside the deck door.",
+        "sources": [
+          "l15"
+        ],
+        "seconds": 4.5
+      },
+      {
+        "part": "moment",
+        "captureKey": "c4",
+        "speaker": "m2",
+        "kind": "said",
+        "line": "Blind spot, right at the door! It's siphoning silt under the seal!",
+        "sources": [
+          "l19"
+        ],
+        "seconds": 5
+      },
+      {
+        "part": "moment",
+        "captureKey": "c4",
+        "speaker": "m1",
+        "kind": "said",
+        "line": "Whether cardboard touches weather stripping is below my angle.",
+        "sources": [
+          "l18"
+        ],
+        "seconds": 4
+      },
+      {
+        "part": "moment",
+        "captureKey": "c3",
+        "speaker": "m2",
+        "kind": "said",
+        "line": "Disaster! The cycle churned the whole threshold into my bin.",
+        "sources": [
+          "l23"
+        ],
+        "seconds": 4.5
+      },
+      {
+        "part": "moment",
+        "captureKey": "c4",
+        "speaker": "m3",
+        "kind": "said",
+        "line": "That is not a sealed sample. It is total forensic destruction.",
+        "sources": [
+          "l26"
+        ],
+        "seconds": 5
+      },
+      {
+        "part": "settled",
+        "captureKey": "c4",
+        "speaker": "m1",
+        "kind": "said",
+        "line": "The Owner lifted the parcel from the sill and entered. Deck is clear.",
+        "sources": [
+          "l40"
+        ],
+        "seconds": 5
+      },
+      {
+        "part": "settled",
+        "captureKey": "c4",
+        "speaker": "m2",
+        "kind": "said",
+        "line": "The saturated payload is inside — dripping above our floorboards!",
+        "sources": [
+          "l41"
+        ],
+        "seconds": 4.5
+      },
+      {
+        "part": "close",
+        "captureKey": "c4",
+        "speaker": "m3",
+        "kind": "said",
+        "line": "Wet soles are grinding moisture and pulp straight into the wood grain.",
+        "sources": [
+          "l48"
+        ],
+        "seconds": 5
+      },
+      {
+        "part": "close",
+        "captureKey": "c3",
+        "speaker": "m1",
+        "kind": "thought",
+        "line": "Night vision: a small bushy-tailed subject crossed the deck in ten seconds.",
+        "sources": [
+          "t101"
+        ],
+        "seconds": 5
+      },
+      {
+        "part": "end_card",
+        "captureKey": "",
+        "speaker": "",
+        "kind": "none",
+        "line": "",
+        "sources": [],
+        "seconds": 3
+      }
+    ]
+  },
+  "passed": true,
+  "verdict": {
+    "scores": {
+      "story": 5,
+      "fitsWorld": 5,
+      "inCharacter": 5,
+      "grounded": 5,
+      "newcomer": 4
+    },
+    "added": [],
+    "notes": "Excellent plan. The throughline — a parcel in the camera's blind spot, escalated by rain and a crow, with the one inspection attempt destroying the evidence — is a tight, genuine narrative arc drawn directly from the records. Every shot line is a close paraphrase of an actual spoken line or logged thought, with no invented readings, events, or feelings. Characters are perfectly voiced: Deep Focus is clipped and procedural, Moulder is breathless and conspiratorial, Scullery is exasperated and forensically precise. The hook ('Not ruined — vaulted!') immediately signals the comic-investigative tone. The closing infrared sighting teases the next day neatly. The only minor weakness for newcomers is that the opening doesn't explicitly introduce who these characters are (a Roomba, a bodiless mop, a deck camera woken by lightning), so a first-time viewer might need a beat to orient — but the voices and dynamics come through quickly enough to compensate."
+  },
+  "seconds": 99.575,
+  "inputTokens": 33887,
+  "outputTokens": 16737,
+  "problems": []
+}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { BedrockChannelModel, validateConsolidation, type ConsolidationInput, type ReflectionInput } from "./channel.js";
-import { shortConsolidation, shortReflection } from "./short-ids.js";
+import { ShortIds, shortConsolidation, shortReflection } from "./short-ids.js";
 
 const uuid = (n: number) => `0000000${n}-aaaa-bbbb-cccc-dddddddddddd`;
 
@@ -20,6 +20,18 @@ const reflectionInput: ReflectionInput = {
 };
 
 describe("short ids for the model", () => {
+  it("numbers each prefix on its own, so the Channel's keys are the same whatever other prefixes are used", () => {
+    const channel = new ShortIds();
+    const shared = new ShortIds();
+    const keys = (ids: ShortIds) => [ids.short("m", "x"), ids.short("l", "y"), ids.short("m", "z"), ids.short("m", "x"), ids.short("r", "x")];
+    expect(keys(channel)).toEqual(["m1", "l1", "m2", "m1", "r1"]);
+    shared.short("c", "x");
+    shared.short("k", "y");
+    expect(keys(shared)).toEqual(["m1", "l1", "m2", "m1", "r1"]);
+    expect(shared.real("m2")).toBe("z");
+    expect(shared.real("c1")).toBe("x");
+  });
+
   it("shows a reflection short ids and maps its answer back to the real ones", () => {
     const { shown, real } = shortReflection(reflectionInput);
     expect(JSON.stringify(shown)).not.toContain("aaaa-bbbb");

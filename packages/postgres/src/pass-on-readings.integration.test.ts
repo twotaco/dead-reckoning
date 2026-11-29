@@ -8,7 +8,7 @@ import { PgTenantTransactionRunner, type VerifiedPrincipalContext } from "./tran
 const databaseUrl = process.env.POSTGRES_TEST_DATABASE_URL;
 const describeDatabase = databaseUrl ? describe : describe.skip;
 
-const MIGRATION = new URL("../migrations/1762100000096_pass_on_readings_that_changed.sql", import.meta.url);
+const MIGRATION = new URL("../migrations/1762100000097_pass_on_readings_that_changed.sql", import.meta.url);
 
 const seed = Object.freeze({
   organization: "70adca9e-1562-4f58-bc85-d810278f33c1",

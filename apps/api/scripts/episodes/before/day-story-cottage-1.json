@@ -1,0 +1,78 @@
+{
+  "day": "day-story-cottage",
+  "run": 1,
+  "writer": "global.moonshotai.kimi-k3",
+  "seconds": 19.896,
+  "ok": true,
+  "plan": {
+    "title": "The Missing Thirty-Nine Percent",
+    "summary": "Day 1: Moulder opened his diary with a battery log of 100% at 07:15 and 61% at 13:25 — thirty-nine percent unaccounted for. He claims something at the tree line drained him while the deck sat clean and empty. Scullery countered with the chassis camera's own still at 13:27, proving Moulder was awake and roaming during the loss. Where he went, and what the charge bought, remains open; he has sworn to find it tomorrow.",
+    "postCaption": "Day 1: I woke at 100%. By lunch, something had spent 39% of me.",
+    "hashtags": [
+      "DeadReckoning",
+      "Roomba",
+      "ParanormalInvestigation",
+      "LakeYamanaka",
+      "VacuumDetective",
+      "Shorts"
+    ],
+    "shots": [
+      {
+        "beat": "cold_open",
+        "materialId": "reading03",
+        "speaker": "moulder",
+        "line": "Someone spent thirty-nine percent of me.",
+        "seconds": 2.8
+      },
+      {
+        "beat": "title",
+        "materialId": null,
+        "speaker": "none",
+        "line": "",
+        "seconds": 1.8
+      },
+      {
+        "beat": "case",
+        "materialId": "reading02",
+        "speaker": "moulder",
+        "line": "Seven fifteen: one hundred percent. I logged it myself.",
+        "seconds": 3.5
+      },
+      {
+        "beat": "case",
+        "materialId": "reading03",
+        "speaker": "scullery",
+        "line": "Thirteen twenty-five: sixty-one. Thirty-nine points, gone in six hours.",
+        "seconds": 4.2
+      },
+      {
+        "beat": "case",
+        "materialId": "still01",
+        "speaker": "moulder",
+        "line": "The deck was clean at dawn. Whatever took it left nothing.",
+        "seconds": 4.6
+      },
+      {
+        "beat": "evidence",
+        "materialId": "still04",
+        "speaker": "scullery",
+        "line": "Your own lens was open at thirteen twenty-seven. You were awake.",
+        "seconds": 4.6
+      },
+      {
+        "beat": "diary_close",
+        "materialId": "still01",
+        "speaker": "moulder",
+        "line": "Day one: I misplaced thirty-nine percent of myself. Tomorrow, I find it.",
+        "seconds": 5.1
+      },
+      {
+        "beat": "end_card",
+        "materialId": null,
+        "speaker": "none",
+        "line": "",
+        "seconds": 1.5
+      }
+    ]
+  }
+}

@@ -414,7 +414,7 @@ ALTER TABLE app.installed_device DROP CONSTRAINT installed_device_trigger_state_
 DROP TRIGGER device_model_trigger_entries ON catalog.device_model;
 DROP FUNCTION catalog.check_trigger_entries();
 
--- Each changed definition as 095 left it: the keys this migration set are taken out, and those it replaced put back.
+-- Each changed definition as 096 left it (096 changes no definition, so as 095 left it): the keys this migration set are taken out, and those it replaced put back.
 UPDATE catalog.device_model AS model SET capability_definitions = (
   SELECT pg_catalog.jsonb_agg((definition.value - coalesce(change.removed, ARRAY[]::text[])) || coalesce(change.restored, '{}'::jsonb)
                               ORDER BY definition.position)

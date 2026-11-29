@@ -1,0 +1,19 @@
+{
+  "file": "day-story-cottage-2.json",
+  "verdict": {
+    "scores": {
+      "story": 4,
+      "fitsWorld": 5,
+      "inCharacter": 5,
+      "grounded": 3,
+      "newcomer": 5
+    },
+    "added": [
+      "\"The deck cam at dawn: empty. And the trees, watching.\" — the still shows the deck and tree line but nothing in the records says the trees were 'watching'; this adds a claim not in the material.",
+      "\"Machines do not dream. So who spent my night?\" — the records show no inner thought from Moulder about dreaming or someone spending his night; this adds motive/feeling not recorded.",
+      "\"Scullery reads the loss as ordinary standby drain\" (summary) — no record shows Scullery attributing the drain to standby; this adds an interpretation not in the material.",
+      "\"Moulder insists something 'spent his night'\" (summary) — no record shows Moulder making this claim; it is invented for the plan."
+    ],
+    "notes": "Strong debut episode structure: the cold open with the battery drop hooks immediately, the X-Files-style dynamic between Moulder and Scullery is well-drawn and fits the World's paranormal-investigation tone perfectly, and the 'case opened' framing gives a newcomer a clear reason to return. The main weakness is grounding: several lines and summary claims embroider beyond what the sparse Day 1 records actually contain — Moulder's philosophical musings and Scullery's 'standby drain' rationalization are dramatically effective but not supported by any recorded thought, dialogue, or action. The pacing across shots is excellent for a short-form video."
+  }
+}

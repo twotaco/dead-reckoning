@@ -1247,7 +1247,7 @@ function followLink(href: string) {
 }
 
 /** The World's people and Mates beside the Channel: faces, names, what body each Mate is in, and whether it is awake. */
-export function CrewList({ world, portraits, ownUserId, ownEntry, deviceLink }: Readonly<{
+export function CrewList({ world, portraits, ownUserId, ownEntry, deviceLink, onSelect }: Readonly<{
   world: WorldView;
   portraits?: ReadonlyMap<string, string | null | undefined> | undefined;
   /** The reader, when they are a member. */
@@ -1259,6 +1259,8 @@ export function CrewList({ world, portraits, ownUserId, ownEntry, deviceLink }: 
    * Mates & devices tab (A quiet Channel, Requirement 5). Absent for everyone else, whose list has no links.
    */
   deviceLink?: ((mate: WorldView["smallWorld"]["mates"][number]) => string | undefined) | undefined;
+  /** When given, each Mate row is a button that calls onSelect with the Mate's id (Character continuity views). */
+  onSelect?: ((mateId: string) => void) | undefined;
 }>) {
   const devices = new Map(world.smallWorld.devices.map((device) => [device.id, device]));
   const people = (world.smallWorld.people ?? []).filter((person) => ownEntry === undefined || person.userId !== ownUserId);
@@ -1288,14 +1290,16 @@ export function CrewList({ world, portraits, ownUserId, ownEntry, deviceLink }: 
             {world.smallWorld.mates.map((mate) => {
               const device = mate.bodyDeviceId === null ? undefined : devices.get(mate.bodyDeviceId);
               const awake = device !== undefined && !device.paused;
-              const href = deviceLink === undefined ? undefined : deviceLink(mate) ?? "#crew";
+              const href = onSelect !== undefined ? undefined : deviceLink === undefined ? undefined : deviceLink(mate) ?? "#crew";
+              const nameNode = onSelect !== undefined
+                ? <button type="button" className="wt-crew-select" onClick={() => onSelect(mate.id)}><strong>{mate.name}</strong></button>
+                : href === undefined ? <strong>{mate.name}</strong>
+                : <a className="wt-crew-link" href={href} onClick={followLink(href)}><strong>{mate.name}</strong></a>;
               return (
                 <li key={mate.id}>
                   <Avatar name={mate.name} portraitUrl={portraits?.get(mate.id)} size="small" />
                   <span>
-                    {href === undefined ? <strong>{mate.name}</strong> : (
-                      <a className="wt-crew-link" href={href} onClick={followLink(href)}><strong>{mate.name}</strong></a>
-                    )}
+                    {nameNode}
                     <small>{device === undefined ? "Waiting for a device" : device.paused ? `${device.alias}, paused` : device.alias}</small>
                   </span>
                   <span className={`wt-status${awake ? " ok" : ""}`}>{awake ? "Awake" : "Asleep"}</span>

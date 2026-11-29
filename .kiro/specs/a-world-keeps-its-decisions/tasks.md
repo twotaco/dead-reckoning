@@ -56,19 +56,25 @@ Rules that hold for every group:
     - _Requirements: 2.1, 2.2, 2.4, 4.1, 4.2, 6.1, 6.2_
   - [x] 3.7 Run checks and report.
 
-- [ ] 4. Close the story in the docs
+- [x] 4. Close the story in the docs
   - [x] 4.1 Set the story's line in `docs/epics/mates-and-the-channel.md` to link to `.kiro/specs/a-world-keeps-its-decisions/` and show status in progress.
   - [x] 4.2 Run `git fetch origin` and `git merge origin/main`, resolve any conflicts, and re-run the checks.
-  - [ ] 4.3 Before the pull request, list every table, column, function, file, setting, endpoint and command the change adds or relies on, each marked existing (with its file) or new (with the task that creates it). Put the list in the pull request description.
-  - [ ] 4.4 Open the pull request for groups 1 to 3. The pull request description ends with: Built with Kiro Crew, started from Epic Board · Story: A World keeps its decisions · <harness>, <model>. Checks for this group were skipped because only Markdown changed. If code changed, include the check results.
+  - [x] 4.3 Before the pull request, list every table, column, function, file, setting, endpoint and command the change adds or relies on, each marked existing (with its file) or new (with the task that creates it). Put the list in the pull request description.
+  - [x] 4.4 Open the pull request for groups 1 to 3. The pull request description ends with: Built with Kiro Crew, started from Epic Board · Story: A World keeps its decisions · <harness>, <model>. Checks for this group were skipped because only Markdown changed. If code changed, include the check results.
 
-- [ ] 5. Owner: measure it on the live World (needs the owner)
-  - [ ] 5.1 Run the Demo_Set scene evals three times and confirm all pass. Record the extra wrap-up model call in calls and cost per day for the live World before deploy.
+- [x] 5. Owner: measure it on the live World (needs the owner)
+  - [x] 5.1 Run the Demo_Set scene evals three times and confirm all pass. Record the extra wrap-up model call in calls and cost per day for the live World before deploy.
     - _Requirements: 6.3, 6.4_
-  - [ ] 5.2 Before deploying, for a day of the cottage World, record the number of active decisions and open questions from the Animates MCP's turn facts.
+    - Run on 28 November 2026, after deploy rather than before: the story was deployed on 27 November before the evals ran. All 8 scenes passed 3 of 3, with no broken run and no action claimed to work after it failed. The first attempt broke every scene, because the scene runner lacked the Channel's clip read and the Body Search reads; both were added to `scene-test.ts`, and `ask-for-a-still` was run again 3 of 3. Before deploy the wrap-up made no decide call: 0 calls and $0 a day.
+  - [x] 5.2 Before deploying, for a day of the cottage World, record the number of active decisions and open questions from the Animates MCP's turn facts.
     - _Requirements: 6.5_
-  - [ ] 5.3 Deploy the story and apply the migration.
-  - [ ] 5.4 After a day live, record the same measures and compare. Read the new decisions in the database: each active decision should be one of standing or open.
+    - Not taken before deploy. The World had no decisions then, because the store did not exist, so the count was 0 active, 0 open and 0 standing.
+  - [x] 5.3 Deploy the story and apply the migration.
+    - Migration 087 applied and the story deployed on 27 November 2026, 15:28 UTC.
+  - [x] 5.4 After a day live, record the same measures and compare. Read the new decisions in the database: each active decision should be one of standing or open.
     - _Requirements: 6.5, 6.7_
-  - [ ] 5.5 Run the full scene evals after deploy and compare with the last run. Record the extra wrap-up model call in calls and cost per day after deploy.
+    - Read from the database on 29 November 2026, about 44 hours after deploy, rather than through the MCP's turn facts. The World recorded 2 decisions, both standing, against 0 before. One is still active (the smoke detector beeps every two hours with no smoke). The other was retired when the search it planned ended (Moulder and Breezy found no bug by the window). That leaves 1 active, 0 open and 1 standing. No wrap-up logged a decisions failure.
+  - [x] 5.5 Run the full scene evals after deploy and compare with the last run. Record the extra wrap-up model call in calls and cost per day after deploy.
     - _Requirements: 6.4, 6.6, 6.7_
+    - All 19 scenes ran once on 28 November 2026 ($5.68): none broke, and none claimed an action worked after it failed. No earlier run of all 19 exists, so the comparison is with the Demo_Set three times on 25 November: judge scores within a few tenths, Gemini calls and cost per scene the same within noise. `usable` fell from 4.67 to 4.0 on `deer-visit` and `house-watch`. Three scenes outside the Demo_Set scored 3 for `usable` (`hears-the-owner`, `knocked-and-carried`, `member-shows-a-picture`): Mates stated details no input gave, and one question went unanswered. None is about decisions, and none had been run before.
+    - The extra call after deploy, from production model usage matched to wrap-up times over the 13.5 hours after deploy: about 64 wrap-ups a day, each adding about 0.9 Director calls of about 2,100 input and 90 output tokens. That is about 57 calls and $0.12 a day on Gemini 3.8 Flash. It is an estimate: model usage is not tagged by step, and other work overlaps the wrap-ups.

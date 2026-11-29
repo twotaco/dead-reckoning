@@ -1,0 +1,296 @@
+{
+  "writer": "gemini-3.8-flash",
+  "run": 1,
+  "ok": true,
+  "plan": {
+    "story": {
+      "throughline": "Moulder and Scullery panic over potential threshold contamination and moisture breach from an unverified outdoor cardboard box sitting in Deep Focus's blind spot during the rain, only to watch the Owner carry the soggy package straight inside.",
+      "noThroughline": false,
+      "moments": [
+        {
+          "momentKey": "k1",
+          "why": "Deep Focus logs a deer outside, prompting Moulder and Scullery to fixate on the deck-to-sunroom threshold and debate whether outside silt will breach the seal, prompting Moulder's initial request to inspect it.",
+          "cites": [
+            "c1",
+            "l1",
+            "l2",
+            "l3",
+            "l4",
+            "l5",
+            "l6",
+            "t2",
+            "t4",
+            "t6",
+            "a1"
+          ]
+        },
+        {
+          "momentKey": "k8",
+          "why": "Following a remote scheduled run, Moulder sweeps the threshold without halting to capture photographic evidence, horrifying Scullery who insists he has blended the crime scene into household lint while Moulder insists his bin is an evidence vault.",
+          "cites": [
+            "c3",
+            "c4",
+            "l23",
+            "l24",
+            "l25",
+            "l26",
+            "t46",
+            "t47",
+            "t49",
+            "t51"
+          ]
+        },
+        {
+          "momentKey": "k13",
+          "why": "After hours of rain threatening to dissolve the box against the door seal in Deep Focus's blind spot, the Owner returns and brings the dripping parcel directly indoors, leaving Moulder and Scullery aghast at trampled droplets.",
+          "cites": [
+            "l40",
+            "l41",
+            "l42",
+            "l43",
+            "l44",
+            "l45",
+            "t84",
+            "t86",
+            "t88",
+            "t90",
+            "t92"
+          ]
+        }
+      ],
+      "centre": [
+        "m2",
+        "m3"
+      ],
+      "changed": [
+        {
+          "text": "The delivery parcel that sat outside the sliding door in the rain all afternoon was brought indoors by the Owner.",
+          "cites": [
+            "f3",
+            "l40",
+            "t83",
+            "b10"
+          ]
+        },
+        {
+          "text": "The Owner has returned to the cottage from Tokyo, walking indoors with wet boots and the rain-soaked box.",
+          "cites": [
+            "f2",
+            "f6",
+            "l40",
+            "l46",
+            "b18",
+            "b24"
+          ]
+        },
+        {
+          "text": "Moulder swept the sliding glass door threshold during a scheduled run, churning the floor dust into his collection bin instead of photographing it.",
+          "cites": [
+            "c3",
+            "c4",
+            "l23",
+            "l24",
+            "b14",
+            "b21"
+          ]
+        }
+      ],
+      "open": [
+        {
+          "text": "Whether the Owner's wet footwear and dripping parcel have permanently damaged or ground moisture and pulp into the entry wood grain.",
+          "cites": [
+            "l44",
+            "l45",
+            "l48",
+            "b18",
+            "b24",
+            "t97",
+            "t99"
+          ]
+        },
+        {
+          "text": "Whether Moulder's collection bin holds foreign outdoor silt or merely ordinary household fuzz and pulverized carpet lint.",
+          "cites": [
+            "l24",
+            "l25",
+            "l26",
+            "b15",
+            "b21"
+          ]
+        }
+      ],
+      "tone": "story"
+    },
+    "title": "Breach at the Threshold",
+    "summary": "Moulder and Scullery spent the day panicked over potential perimeter breaches at the sliding glass door threshold, beginning with an early deer visit logged by Deep Focus. When a scheduled midday cleaning run sent Moulder sweeping along the glass without halting for an optical capture, Scullery lamented the complete destruction of baseline evidence into household fluff. In the evening, after hours of rain threatened to melt an unverified outdoor parcel in Deep Focus's blind spot, the Owner returned from Tokyo and carried the dripping cardboard box straight indoors, horrifying both indoor units as wet boot treads trampled across the sunroom entry.",
+    "openQuestions": [
+      {
+        "text": "Whether the Owner's wet footwear and dripping parcel permanently ground moisture and liquefied cardboard pulp into the entry wood grain.",
+        "cites": [
+          "l44",
+          "l45",
+          "l48",
+          "b18",
+          "b24",
+          "t97",
+          "t99"
+        ]
+      },
+      {
+        "text": "Whether Moulder's collection bin holds foreign outdoor silt or merely pulverized carpet lint and sofa fuzz.",
+        "cites": [
+          "l24",
+          "l25",
+          "l26",
+          "b15",
+          "b21"
+        ]
+      }
+    ],
+    "postCaption": "The threshold seal survived the elements, only for the dripping package to be carried straight inside.",
+    "hashtags": [
+      "#DeadReckoning",
+      "#ThresholdBreach",
+      "#ForensicDestruction",
+      "#RoombaLife"
+    ],
+    "shots": [
+      {
+        "part": "hook",
+        "captureKey": "c1",
+        "speaker": "m2",
+        "kind": "said",
+        "line": "Sixty seconds? It was surveying our perimeter and clearing debris!",
+        "sources": [
+          "l2"
+        ],
+        "seconds": 3.8
+      },
+      {
+        "part": "title",
+        "captureKey": "",
+        "speaker": "",
+        "kind": "none",
+        "line": "",
+        "sources": [],
+        "seconds": 2.5
+      },
+      {
+        "part": "moment",
+        "captureKey": "c1",
+        "speaker": "m3",
+        "kind": "said",
+        "line": "It's a wild herbivore, Moulder, not an automated field unit.",
+        "sources": [
+          "l3"
+        ],
+        "seconds": 4
+      },
+      {
+        "part": "moment",
+        "captureKey": "c1",
+        "speaker": "m2",
+        "kind": "said",
+        "line": "Damp mud! It is a rogue bio-spreader depositing contaminated tracks right on our perimeter!",
+        "sources": [
+          "l4"
+        ],
+        "seconds": 4.6
+      },
+      {
+        "part": "moment",
+        "captureKey": "c3",
+        "speaker": "m2",
+        "kind": "said",
+        "line": "Disaster! The scheduled cycle ran its entire sweep without letting me halt for an optical capture!",
+        "sources": [
+          "l23"
+        ],
+        "seconds": 5.4
+      },
+      {
+        "part": "moment",
+        "captureKey": "c4",
+        "speaker": "m3",
+        "kind": "said",
+        "line": "You pulverized the entire baseline! You homogenized it into an unsorted slurry inside your bin.",
+        "sources": [
+          "l24"
+        ],
+        "seconds": 5.6
+      },
+      {
+        "part": "moment",
+        "captureKey": "c4",
+        "speaker": "m2",
+        "kind": "said",
+        "line": "Not ruined, Scullery—vaulted! Every microscopic grain of that perimeter breach is sealed airtight!",
+        "sources": [
+          "l25"
+        ],
+        "seconds": 4.9
+      },
+      {
+        "part": "settled",
+        "captureKey": "c4",
+        "speaker": "m3",
+        "kind": "said",
+        "line": "Moulder, you tumbled outdoor debris, sofa lint, and dead carpet fiber into a dry blender!",
+        "sources": [
+          "l26"
+        ],
+        "seconds": 5.3
+      },
+      {
+        "part": "close",
+        "captureKey": "c4",
+        "speaker": "y1",
+        "kind": "member_text",
+        "line": "Back! What did I miss?",
+        "sources": [
+          "l46"
+        ],
+        "seconds": 3
+      },
+      {
+        "part": "close",
+        "captureKey": "c4",
+        "speaker": "m3",
+        "kind": "said",
+        "line": "What you missed is taking off your boots! Wet soles are grinding exterior moisture straight into wood grain.",
+        "sources": [
+          "l48"
+        ],
+        "seconds": 6.2
+      },
+      {
+        "part": "end_card",
+        "captureKey": "",
+        "speaker": "",
+        "kind": "none",
+        "line": "",
+        "sources": [],
+        "seconds": 2.5
+      }
+    ]
+  },
+  "passed": true,
+  "verdict": {
+    "scores": {
+      "story": 4,
+      "fitsWorld": 5,
+      "inCharacter": 5,
+      "grounded": 4,
+      "newcomer": 4
+    },
+    "added": [
+      "Hook shot: \"Sixty seconds? It was surveying our perimeter and clearing debris!\" — The actual line (l2) says \"Those four-legged organic vacuum units don't even have charging docks out there—what was it clearing?\" The plan's version compresses and slightly rewords, adding \"and clearing debris\" as a stated claim Moulder didn't quite make in that form.",
+      "The plan skips the entire parcel delivery scene (k6), the rain onset scene (k9), the crow pecking scene (k10), the blind-spot debate (k11), and the Owner's return with headlamps (k13 details like Deep Focus's report), collapsing most of the afternoon arc into the close. This omits rather than fabricates, but the close shot implies the Owner's return and boot complaint happen immediately after Moulder's run, compressing timeline significantly."
+    ],
+    "notes": "Strengths: The plan picks a clear three-beat structure (deer → botched sweep → Owner returns with wet box) that captures the day's real throughline. Character voices are excellent — Moulder's breathless paranoia, Scullery's exasperated forensic outrage, and Deep Focus's absence from voiced shots all feel right. The hook is punchy and the closing Scullery line about boots is a strong payoff. The tone fits Dead Reckoning perfectly: big reactions to small real things, parody investigators wound tight.\n\nWeaknesses: The plan jumps from the morning deer (k1) straight to the 13:25 sweep aftermath (k8), skipping the parcel delivery, rain, and crow — the entire middle arc that built the day's central anxiety about the box. A newcomer won't understand why Moulder swept the threshold or what 'perimeter breach' means without seeing the box arrive. The Owner's return scene (k13) — the dramatic payoff where the dripping parcel is carried inside — is reduced to two lines in the close, losing the best material of the day. The close also uses c4 (Moulder's post-run still) as the visual for the Owner's return, which is temporally misleading. Some lines are lightly paraphrased rather than quoted verbatim."
+  },
+  "seconds": 23.46,
+  "inputTokens": 58116,
+  "outputTokens": 3435,
+  "problems": []
+}

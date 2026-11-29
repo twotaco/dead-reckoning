@@ -14,6 +14,8 @@ CLUSTER="animates"
 TAG="${IMAGE_TAG:-$(git rev-parse --short HEAD)$(git diff --quiet HEAD -- . ':!.kiro' || echo "-dirty-$(date +%s)")}"
 IMAGE="$REGISTRY/animates-web:$TAG"
 BEDROCK_MODEL_ID="${BEDROCK_MODEL_ID:-global.moonshotai.kimi-k3}"
+# The daily episode's Episode_Writer, chosen by the Episode_Eval on 28 November 2026 (apps/api/scripts/episodes/scorecard.md).
+EPISODE_MODEL_ID="${EPISODE_MODEL_ID:-global.moonshotai.kimi-k3}"
 # The Mates' voices in the Channel and their reflections; it must take images, since Mates see their
 # devices' pictures. The Director picks who speaks, runs each Heartbeat, and keeps each World's running
 # summary. Both are Gemini 3.8 Flash on Vertex AI since 20 November 2026, chosen with
@@ -71,7 +73,7 @@ EPISODES_CONTAINER=$(cat <<JSON
   "command":["node","packages/episodes/dist/cli/daily.js"],
   "environment":[
    {"name":"AWS_REGION","value":"$REGION"},
-   {"name":"BEDROCK_MODEL_ID","value":"$BEDROCK_MODEL_ID"},
+   {"name":"EPISODE_MODEL_ID","value":"$EPISODE_MODEL_ID"},
    {"name":"EVIDENCE_BUCKET","value":"animates-evidence-$ACCOUNT-use1"}],
   "secrets":[{"name":"SUPABASE_RUNTIME_DATABASE_URL","valueFrom":"$WEB_SECRET:SUPABASE_RUNTIME_DATABASE_URL::"}],
   "logConfiguration":{"logDriver":"awslogs","options":{

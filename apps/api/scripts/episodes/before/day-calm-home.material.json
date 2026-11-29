@@ -1,0 +1,56 @@
+{
+  "kind": "ready",
+  "material": {
+    "series": "The cottage",
+    "environmentName": "The cottage",
+    "localDate": "2026-11-14",
+    "dayNumber": 1,
+    "items": [
+      {
+        "id": "still01",
+        "kind": "still",
+        "capturedAt": "2026-11-13T21:41:00.000Z",
+        "localTime": "06:41",
+        "source": "Deck cam",
+        "text": "A still frame of the deck and tree line.",
+        "mediaPath": "apps/api/scripts/scenes/pictures/deer-1447.jpg"
+      },
+      {
+        "id": "reading02",
+        "kind": "reading",
+        "capturedAt": "2026-11-13T22:15:00.000Z",
+        "localTime": "07:15",
+        "source": "Moulder's chassis",
+        "text": "Battery: 100%",
+        "reading": {
+          "label": "Battery",
+          "value": "100",
+          "unit": "%"
+        }
+      },
+      {
+        "id": "reading03",
+        "kind": "reading",
+        "capturedAt": "2026-11-14T04:25:00.000Z",
+        "localTime": "13:25",
+        "source": "Moulder's chassis",
+        "text": "Battery: 61%",
+        "reading": {
+          "label": "Battery",
+          "value": "61",
+          "unit": "%"
+        }
+      },
+      {
+        "id": "still04",
+        "kind": "still",
+        "capturedAt": "2026-11-14T04:26:00.000Z",
+        "localTime": "13:26",
+        "source": "Moulder's chassis",
+        "text": "Capture a still from the camera.",
+        "mediaPath": "apps/api/scripts/scenes/pictures/sunroom-run.jpg"
+      }
+    ],
+    "previousEpisodes": []
+  }
+}
