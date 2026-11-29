@@ -112,14 +112,17 @@ Rules for every group:
   - Proved by: `apps/mission-control/src/clip-player.test.tsx`, `apps/api/src/camera-detections.test.ts`, `apps/api/src/channel-work.test.ts` ("a Mate shows one of its own clips"), `apps/api/src/mcp/clips-read.integration.test.ts`, `packages/application/src/camera-detections-with-clips.test.ts`, `packages/postgres/src/clips-in-the-channel.integration.test.ts`, `packages/gateway/test_animates_gateway.py` (`TestClipsOnlyFromACameraThatAnswers`, `TestClipTiming`, `TestClipSettingsEachPass`, `TestSettingsCommandStreamPath`), and the existing channel and device tests passing.
 
 - [ ] 3. Live check (owner, needs the cottage camera) — **needs owner**
-  - [ ] 3.1 Deploy to production. Confirm `story/camera-detections-with-clips` is merged and deployed.
-  - [ ] 3.2 Update the Gateway program on the cottage Mac remotely (the owner is away from the cottage): run the Gateway's `update` command from the owner's remote session and confirm it reports the new version. To turn clips off for a camera, run the Gateway's `settings` command on that computer (in the same remote session) and set `clipMegabytesPerDay` to 0: Gateway 0.5.8 reads it again on its next sync pass, and an older Gateway needs a restart. Mission Control has no switch for it.
+  - [x] 3.1 Deploy to production. Confirm `story/camera-detections-with-clips` is merged and deployed.
+    - Deployed on 27 November 2026. Two fixes followed on 28 November: Gateway 0.5.10 re-encodes only a camera's G.711 sound to AAC, and a clip upload reads its detection under the Gateway's own context, which ends the 403.
+  - [x] 3.2 Update the Gateway program on the cottage Mac remotely (the owner is away from the cottage): run the Gateway's `update` command from the owner's remote session and confirm it reports the new version. To turn clips off for a camera, run the Gateway's `settings` command on that computer (in the same remote session) and set `clipMegabytesPerDay` to 0: Gateway 0.5.8 reads it again on its next sync pass, and an older Gateway needs a restart. Mission Control has no switch for it.
+    - The cottage Mac runs Gateway 0.5.10 since 28 November 2026, with both camera drivers running.
   - [ ] 3.3 On the deck camera (Deep Focus, Tapo C520WS), confirm:
     - A nightly visitor (or a hand in front of the camera) triggers a detection.
     - A clip appears on the device page below the still.
     - The clip plays through the Clip_Player.
     - The Daily Episode assembled the next morning includes the clip.
   - [ ] 3.4 Confirm a Mate can share the clip in the Channel: open the Channel, find the detection Observation, and ask Deep Focus to share the clip; confirm it plays inline.
-  - [ ] 3.5 Confirm no credentials appear in the Gateway log or in any request the Gateway sent.
+  - [x] 3.5 Confirm no credentials appear in the Gateway log or in any request the Gateway sent.
+    - Checked on 28 November 2026: the Gateway log has no camera address with a login, no password, and no authorization header. A clip upload sends only the Gateway's own token, the device and Observation ids, timings and the MP4. None of the 1,619 Observations of the last three days holds anything login-like.
   - _Requirements: 1.1–1.9, 2.1, 3.1–3.5, 4.3–4.6, 5.1–5.4_
   - Proved by: live observation, the owner's confirmation in this chat.

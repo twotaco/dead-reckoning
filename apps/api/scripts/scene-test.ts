@@ -254,6 +254,11 @@ async function play(file: string): Promise<Played> {
   const worldFacts: WorldFact[] = [];
   let decisionCount = 0;
   const worldDecisions: WorldDecision[] = [];
+  /** A Mate searches with its Body: each Search a scene's Mate starts, kept as the database keeps body_search. */
+  type SceneSearch = { id: string; mateId: string; providerId: string; capabilityName: string; goal: string; uses: number; startedAt: string;
+    status: string; steps: Readonly<Record<string, unknown>>[]; countedActionIds: string[];
+    currentStep: { pending: Readonly<Record<string, unknown>>[]; results: { observationId: string | null; saw: string }[] } | null };
+  const searches = new Map<string, SceneSearch>();
   const usage: Usage[] = [];
   const thoughts: MateThoughtRecord[] = [];
   const given = new Map<string, string[]>();
@@ -485,6 +490,57 @@ async function play(file: string): Promise<Played> {
       outcomeOf: async (_env: string, actionId: string) => actions.outcomeOf(actionId,
         aliasOf(actions.actions.find((item) => item.id === actionId)?.providerId ?? ""),
         messages.some((line) => (line.request as { outcomeOf?: string } | null | undefined)?.outcomeOf === actionId)),
+      // A Mate searches with its Body: the same steps as the database's start, advance, record and end of a Search, so a
+      // Mate that starts one mid-scene plays it through.
+      async startBodySearch(_env: string, mateId: string, capability: string, goal: string, first: readonly Readonly<Record<string, unknown>>[]) {
+        const providerId = crew().find((mate) => mate.id === mateId)?.body?.providerId;
+        if (providerId === undefined) throw new DeviceActionError("not_allowed", "your Body is not connected");
+        const id = randomUUID();
+        searches.set(id, { id, mateId, providerId, capabilityName: capability, goal, uses: 0, startedAt: now(), status: "running",
+          steps: [], countedActionIds: [], currentStep: { pending: first.slice(1), results: [] } });
+        await this.propose(_env, mateId, capability, { ...(first[0] ?? {}) }, `Search for: ${goal}`, null, null, { forItself: true });
+        return id;
+      },
+      runningBodySearch: async (_env: string, mateId: string, providerId: string, capabilityName: string) => {
+        const search = [...searches.values()].find((held) => held.status === "running" && held.mateId === mateId
+          && held.providerId === providerId && held.capabilityName === capabilityName);
+        return search === undefined ? null : { id: search.id, mateId: search.mateId, goal: search.goal, uses: search.uses,
+          startedAt: search.startedAt, currentStep: search.currentStep };
+      },
+      bodySearch: async (_env: string, searchId: string) => {
+        const search = searches.get(searchId);
+        return search === undefined || search.status !== "running" ? null : { id: search.id, mateId: search.mateId, providerId: search.providerId,
+          capabilityName: search.capabilityName, goal: search.goal, uses: search.uses, steps: [...search.steps] };
+      },
+      advanceBodySearchUse: async (searchId: string, observationId: string | null, saw: string, actionId: string | null = null) => {
+        const search = searches.get(searchId);
+        if (search === undefined) throw new DeviceActionError("not_found", "search not found");
+        if (search.status !== "running") throw new DeviceActionError("not_allowed", "the Search is not running");
+        if (actionId !== null && search.countedActionIds.includes(actionId)) return { duplicate: true } as const;
+        const results = [...(search.currentStep?.results ?? []), { observationId, saw }];
+        const pending = search.currentStep?.pending ?? [];
+        search.uses += 1;
+        if (actionId !== null) search.countedActionIds.push(actionId);
+        if (pending.length > 0) {
+          search.currentStep = { pending: pending.slice(1), results };
+          return { continue: true, nextSettings: pending[0]! } as const;
+        }
+        search.currentStep = null;
+        return { complete: true, results } as const;
+      },
+      recordSearchStep: async (searchId: string, step: Readonly<Record<string, unknown>>, nextSettings?: readonly Readonly<Record<string, unknown>>[]) => {
+        const search = searches.get(searchId);
+        if (search === undefined) throw new DeviceActionError("not_found", "search not found");
+        if (search.status !== "running") return;
+        search.steps.push(step);
+        search.currentStep = nextSettings !== undefined && nextSettings.length >= 1 ? { pending: nextSettings.slice(1), results: [] } : null;
+      },
+      endBodySearch: async (searchId: string, status: string, endedReason: string) => {
+        const search = searches.get(searchId);
+        if (search === undefined || search.status !== "running") return;
+        search.status = status;
+        record_card(`${mates.get(search.mateId)?.name} ends its Search for "${search.goal}" (${status}): ${endedReason}`);
+      },
       // A Mate knows its Body: a use for itself, made in the last hour, so a Mate is told when it may use one again.
       forItselfUses: async () => actions.actions.filter((item) => item.forItself === true).reverse()
         .map((item) => ({ providerId: item.providerId, mateId: item.mateId, capability: item.action, createdAt: item.createdAt })),
