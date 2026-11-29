@@ -854,6 +854,13 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
       request.params.providerId, request.params.capability, request.body?.use)),
   );
 
+  // Pass on readings that changed: the owner changes when one capability tells the World, or puts it back with {}.
+  api.put<{ Params: WorldParams & { providerId: string; capability: string }; Body: unknown }>(
+    "/api/worlds/:environmentId/devices/:providerId/triggers/:capability",
+    (request, reply) => send(reply, () => users.setTriggerSetting(bearerToken(request), request.params.environmentId,
+      request.params.providerId, request.params.capability, request.body)),
+  );
+
   // Safe Return Home: the owner reads and requests return settings; the board, not the cloud, applies them.
   api.get<{ Params: WorldParams & { providerId: string } }>(
     "/api/worlds/:environmentId/devices/:providerId/return-policy",

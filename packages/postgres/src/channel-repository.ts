@@ -151,6 +151,18 @@ export type ObservationRouting = Readonly<{
   triggerSettings: Readonly<Record<string, unknown>>;
 }>;
 
+/**
+ * Pass on readings that changed: the last reading of one capability judged against its threshold or value trigger. The
+ * same shape as the application's TriggerJudgement, kept here so this package depends on the application only in tests.
+ */
+export type TriggerJudgementRecord = Readonly<{
+  inCondition: boolean; value: string; at: string; fired?: boolean;
+  /** The Observation judged. */
+  id?: string;
+  /** The readings judged just before it, newest first as the caller keeps them; at most 20. */
+  recent?: readonly Readonly<{ id: string; fired: boolean }>[];
+}>;
+
 export type WorldDirection = Readonly<{
   name: string;
   description: string;
@@ -259,6 +271,10 @@ export interface ChannelRepository {
   capabilityDefinitions(environmentId: string, providerId: string, names: readonly string[]): Promise<readonly CapabilityDefinition[]>;
   observation(environmentId: string, observationId: string): Promise<ChannelObservation | null>;
   routing(environmentId: string, providerId: string): Promise<ObservationRouting | null>;
+  /** The capability's last judgement, or null, with the device's row locked until the transaction ends. */
+  takeTriggerJudgement(environmentId: string, providerId: string, capability: string): Promise<TriggerJudgementRecord | null>;
+  /** Records the capability's new judgement, kept only when its reading is later than the one recorded. */
+  recordTriggerJudgement(environmentId: string, providerId: string, capability: string, judgement: TriggerJudgementRecord): Promise<void>;
   direction(environmentId: string): Promise<WorldDirection | null>;
   /** The latest report from each Shared Tool, for the Director's Heartbeat. */
   sharedReadings(environmentId: string): Promise<readonly ChannelObservation[]>;
@@ -971,6 +987,39 @@ export class PgChannelRepository implements ChannelRepository {
       capabilities: await this.#capabilities(environmentId, providerId),
       triggerSettings: isRecord(row.trigger_settings) ? row.trigger_settings : {},
     };
+  }
+
+  /**
+   * Pass on readings that changed: the capability's last judgement, or null when there is none, with the device's row
+   * locked until this transaction ends, so two jobs for one device take turns.
+   */
+  async takeTriggerJudgement(environmentId: string, providerId: string, capability: string): Promise<TriggerJudgementRecord | null> {
+    this.#assertScope(environmentId);
+    const result = await this.client.query<Row>(
+      "SELECT app.take_trigger_judgement($1, $2, $3) AS judgement", [environmentId, providerId, capability]);
+    const judgement = result.rows[0]?.judgement;
+    if (!isRecord(judgement) || typeof judgement.inCondition !== "boolean" || typeof judgement.value !== "string"
+      || typeof judgement.at !== "string") return null;
+    const recent = Array.isArray(judgement.recent)
+      ? judgement.recent.filter((item): item is { id: string; fired: boolean } =>
+        isRecord(item) && typeof item.id === "string" && typeof item.fired === "boolean").map((item) => ({ id: item.id, fired: item.fired }))
+      : undefined;
+    return { inCondition: judgement.inCondition, value: judgement.value, at: judgement.at,
+      ...(typeof judgement.fired === "boolean" ? { fired: judgement.fired } : {}),
+      ...(typeof judgement.id === "string" ? { id: judgement.id } : {}),
+      ...(recent === undefined ? {} : { recent }) };
+  }
+
+  /** Records the capability's new judgement; the database keeps it only when its reading is later than the one recorded. */
+  async recordTriggerJudgement(environmentId: string, providerId: string, capability: string, judgement: TriggerJudgementRecord): Promise<void> {
+    this.#assertScope(environmentId);
+    await this.client.query("SELECT app.record_trigger_judgement($1, $2, $3, $4::jsonb)", [
+      environmentId, providerId, capability,
+      JSON.stringify({ inCondition: judgement.inCondition, value: judgement.value, at: judgement.at,
+        ...(judgement.fired === undefined ? {} : { fired: judgement.fired }),
+        ...(judgement.id === undefined ? {} : { id: judgement.id }),
+        ...(judgement.recent === undefined ? {} : { recent: judgement.recent.map((item) => ({ id: item.id, fired: item.fired })) }) }),
+    ]);
   }
 
   async direction(environmentId: string): Promise<WorldDirection | null> {

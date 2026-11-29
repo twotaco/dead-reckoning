@@ -18,7 +18,7 @@ import {
 import { apiRequest, sendSignInLink, type SessionState } from "./session.js";
 import { BoundedPermission, useBoundedMovement, type MovementCapabilityView } from "./BoundedMovement.js";
 import {
-  AdvancedFold, Connection, ConnectionTest, DeviceActivity, DeviceChannelFeed, DeviceTabBar, DeviceTabPanel, Fold, SafetyStatus,
+  AdvancedFold, useTriggerSettings, Connection, ConnectionTest, DeviceActivity, DeviceChannelFeed, DeviceTabBar, DeviceTabPanel, Fold, SafetyStatus,
   useDeviceTab, WhatItCanDo, type SetUse,
 } from "./DevicePage.js";
 import { BodyKnowledge } from "./BodyKnowledge.js";
@@ -464,7 +464,7 @@ export function WorldPage({ session, navigate, address, initialWorld, deviceId }
       {member?.world.canEdit === true && warning !== undefined && <SpendWarning warning={warning} onClose={() => setKept(undefined)} />}
 
       {deviceId !== undefined && (member !== undefined
-        ? <DevicePage view={member} deviceId={deviceId} change={change} owner={member.world.canEdit} goBack={() => goTab("crew")} />
+        ? <DevicePage view={member} deviceId={deviceId} change={change} setView={setView} owner={member.world.canEdit} goBack={() => goTab("crew")} />
         : <DeviceNotFound href={`/worlds/${view.worldSlug}`} label="Back to the World" onGo={() => goTab("channel")} />)}
       {deviceId === undefined && shown === "channel" && (
         <ChannelTab view={view} member={member} environmentId={environmentId} change={change} setView={setView} portraits={portraits} />
@@ -1729,10 +1729,12 @@ export function DeviceNotFound({ href, label, onGo }: Readonly<{ href: string; l
  * One device's page: the way back, its summary, What it can do, Activity and checks, Connection and Advanced. Every
  * device gets the same layout from its registry entry and the owner's choices.
  */
-export function DevicePage({ view, deviceId, change, owner, goBack }: Readonly<{
+export function DevicePage({ view, deviceId, change, setView, owner, goBack }: Readonly<{
   view: MemberWorldView;
   deviceId: string;
   change: Change;
+  /** Shows the World view a save answered with; without it the page reads the World again. */
+  setView?: (next: MemberWorldView) => void;
   owner: boolean;
   /** Goes back to the World's Mates and devices tab. */
   goBack: () => void;
@@ -1747,12 +1749,13 @@ export function DevicePage({ view, deviceId, change, owner, goBack }: Readonly<{
   return (
     <DevicePageBody key={device.id} worldId={worldId} slug={view.worldSlug} device={device} mate={mate}
       waiting={view.smallWorld.mates.filter((item) => item.bodyDeviceId === null)} registry={view.registry}
-      gateways={gateways.gateways} change={change} owner={owner} goBack={goBack} voices={view.speechVoices ?? []} />
+      gateways={gateways.gateways} change={change} setView={setView} owner={owner} goBack={goBack} voices={view.speechVoices ?? []} />
   );
 }
 
-function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gateways, change, owner, goBack, voices = [] }: Readonly<{
+function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gateways, change, setView, owner, goBack, voices = [] }: Readonly<{
   worldId: string;
+  setView?: ((next: MemberWorldView) => void) | undefined;
   /** A board's voice: the voices a Mate's lines may be said aloud in. */
   voices?: readonly string[];
   slug: string;
@@ -1787,6 +1790,10 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
   refresh.current = change;
   const returnState = useReturnPolicy(worldId, device.id);
   const movementState = useBoundedMovement(worldId, device.id);
+  // When it tells the World: a saved trigger setting answers with the World view, shown as it is.
+  const triggerState = useTriggerSettings<MemberWorldView>(worldId, device.id, (next) => {
+    if (setView !== undefined) setView(next); else void refresh.current("", "GET");
+  });
   useEffect(() => {
     if (waitingFor === null) return;
     if (heard) {
@@ -1963,7 +1970,7 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
         )}
       </Connection>
 
-      <AdvancedFold device={device} owner={owner} {...(owner ? { setUse } : {})} returnState={returnState} movementState={movementState} />
+      <AdvancedFold device={device} owner={owner} {...(owner ? { setUse, triggerState } : {})} returnState={returnState} movementState={movementState} />
       </DeviceTabPanel>
       {back}
 

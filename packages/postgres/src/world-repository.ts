@@ -38,6 +38,8 @@ export type RegistryDeviceModel = Readonly<{
     card?: Readonly<{ group?: string; groupLabel?: string; method?: string; more?: boolean }>;
     /** What the capability does, in up to three plain verbs; empty for a battery or status reading. */
     verbs?: readonly string[];
+    /** When a reading of it is passed on: `event`, `threshold` or `value` (Pass on readings that changed). */
+    trigger?: unknown;
   }>[];
   notes: string | null;
   /** Curated by Animates, or proposed by a maker. */
@@ -169,6 +171,90 @@ function steeringOf(row: Record<string, unknown>): DeviceSteering {
   };
 }
 
+/** The owner's change to one trigger, as kept in `trigger_settings` (Pass on readings that changed). */
+export type DeviceTriggerSetting = Readonly<{ enabled?: boolean; below?: number; above?: number; values?: readonly string[] }>;
+
+/**
+ * Pass on readings that changed: one capability's trigger as the device page shows it. `watches` says what it watches
+ * for in plain words with the owner's settings in force; `default` is the registry's own (`{below, above}` for a
+ * threshold, `{values}` for a value trigger, `{}` for an event); `yours` is the owner's setting, or null for none.
+ */
+export type DeviceTrigger = Readonly<{
+  capability: string;
+  label: string;
+  kind: "event" | "threshold" | "value";
+  watches: string;
+  default: Readonly<{ below?: number; above?: number; values?: readonly string[] }>;
+  yours: DeviceTriggerSetting | null;
+  /** The values the registry lists for a value trigger, for the owner to choose from; absent when it lists none. */
+  options?: readonly string[];
+  enabled: boolean;
+}>;
+
+type TriggerDefinition = Readonly<{ name: string; summary?: string; trigger?: unknown }>;
+
+/**
+ * Pass on readings that changed: a device's triggers, from its definitions (its own model's first, then its parts') and
+ * the owner's `trigger_settings`, for each capability `shown` on the device (on it, and not hidden by the owner). A
+ * setting that does not fit its trigger's kind, or is malformed, is ignored, as when a reading is judged.
+ */
+export function deviceTriggers(
+  definitions: readonly TriggerDefinition[],
+  settings: unknown,
+  shown: ReadonlySet<string>,
+): DeviceTrigger[] {
+  const stored = record(settings);
+  const seen = new Set<string>();
+  return definitions.flatMap((definition): DeviceTrigger[] => {
+    const trigger = record(definition.trigger);
+    const kind = trigger.kind;
+    if (seen.has(definition.name) || !shown.has(definition.name)) return [];
+    if (kind !== "event" && kind !== "threshold" && kind !== "value") return [];
+    seen.add(definition.name);
+    const entry = stored[definition.name];
+    const yours = entry !== null && typeof entry === "object" && !Array.isArray(entry) ? entry as DeviceTriggerSetting : null;
+    const own = record(yours);
+    const label = typeof definition.summary === "string" && definition.summary ? definition.summary : definition.name;
+    const base = { capability: definition.name, label, kind, yours, enabled: own.enabled !== false } as const;
+    if (kind === "event") return [{ ...base, watches: "Every time", default: {} }];
+    if (kind === "threshold") {
+      const defaults = { ...limit("below", trigger.below), ...limit("above", trigger.above) };
+      const below = finite(own.below) ?? defaults.below;
+      const above = finite(own.above) ?? defaults.above;
+      const watches = below !== undefined && above !== undefined ? `Below ${below} or above ${above}`
+        : below !== undefined ? `Below ${below}` : above !== undefined ? `Above ${above}` : "Never";
+      return [{ ...base, watches, default: defaults }];
+    }
+    const watch = textList(trigger.watch) ?? [];
+    const options = textList(trigger.options);
+    const values = textList(own.values) ?? watch;
+    return [{
+      ...base,
+      watches: values.length === 0 ? "When it changes" : `When it is ${values.map((value) => value.trim()).join(" or ")}`,
+      default: { values: watch },
+      ...(options === undefined ? {} : { options }),
+    }];
+  });
+}
+
+function record(value: unknown): Readonly<Record<string, unknown>> {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function finite(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function limit(key: "below" | "above", value: unknown): Readonly<{ below?: number; above?: number }> {
+  const number = finite(value);
+  return number === undefined ? {} : { [key]: number };
+}
+
+/** A non-empty list of strings, or undefined for anything else. */
+function textList(value: unknown): readonly string[] | undefined {
+  return Array.isArray(value) && value.length > 0 && value.every((each) => typeof each === "string") ? value as string[] : undefined;
+}
+
 export type WorkspaceSnapshot = Readonly<{
   environment: Readonly<{
     id: string;
@@ -250,6 +336,11 @@ export type WorkspaceSnapshot = Readonly<{
     bodyFacts?: readonly DeviceBodyFact[];
     /** A Mate searches with its Body: all Searches on this device, newest first. Absent from older snapshots. */
     bodySearches?: readonly DeviceBodySearch[];
+    /**
+     * Pass on readings that changed: each of its capabilities with a trigger, with the owner's settings, for its members.
+     * Absent from older snapshots.
+     */
+    triggers?: readonly DeviceTrigger[];
   }>[];
   capabilities: readonly Readonly<{
     providerId: string;
@@ -366,6 +457,8 @@ export class PgWorldRepository implements WorldRepository {
                g.id AS gateway_id, g.name AS gateway_name, g.last_seen_at AS gateway_last_seen_at, g.speaks AS gateway_speaks,
                -- A board's voice: the owner's settings and how the latest line said aloud ended.
                d.voice_settings,
+               -- Pass on readings that changed: the owner's trigger settings. Never trigger_state.
+               d.trigger_settings,
                (SELECT jsonb_build_object('at', a.finished_at, 'commandStatus', a.command_status,
                                           'summary', a.device_response->>'summary', 'blockedReason', a.blocked_reason)
                 FROM app.action_record AS a
@@ -506,6 +599,25 @@ export class PgWorldRepository implements WorldRepository {
       })),
     ].sort((left, right) => right.at.localeCompare(left.at)).slice(0, TIMELINE_LIMIT);
 
+    // Pass on readings that changed: each device's triggers, for the capabilities on it that the owner has not hidden.
+    // Its own model's definition comes first, then its parts' by id, as app.set_trigger_setting finds the trigger.
+    const definitionsOf = new Map(registry.rows.map((row) => [String(row.id), Array.isArray(row.capability_definitions)
+      ? (row.capability_definitions as unknown[]).filter((item): item is TriggerDefinition =>
+        typeof item === "object" && item !== null && typeof (item as { name?: unknown }).name === "string")
+      : []]));
+    const shownOn = new Map<string, Set<string>>();
+    for (const row of capabilities.rows) {
+      if (row.hidden_by_owner === true) continue;
+      const names = shownOn.get(String(row.provider_id)) ?? new Set<string>();
+      names.add(String(row.name));
+      shownOn.set(String(row.provider_id), names);
+    }
+    const triggersOf = (row: Row): DeviceTrigger[] => {
+      const parts = Array.isArray(row.part_model_ids) ? row.part_model_ids.map(String).sort() : [];
+      return deviceTriggers([String(row.device_model_id), ...parts].flatMap((id) => definitionsOf.get(id) ?? []),
+        row.trigger_settings, shownOn.get(String(row.id)) ?? new Set());
+    };
+
     return {
       deviceReports: reports.rows.map((row) => ({
         providerId: String(row.provider_id),
@@ -576,6 +688,7 @@ export class PgWorldRepository implements WorldRepository {
         voice: voiceOf(row),
         bodyFacts: bodyFactsOf(row.body_facts),
         bodySearches: bodySearchesOf(row.body_searches),
+        triggers: triggersOf(row),
         found: row.inventory === null || row.inventory === undefined ? null : {
           inventory: row.inventory,
           reportedAt: isoTime(row.inventory_reported_at),

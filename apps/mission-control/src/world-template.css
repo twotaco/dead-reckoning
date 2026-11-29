@@ -1040,6 +1040,13 @@ dialog.wt-dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 .world-skin .device-page .limit-field label { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s1) var(--s2); }
 .world-skin .device-page .limit-field label > span { grid-column: 1 / -1; }
 .world-skin .device-page .limit-field input { width: 100%; min-width: 0; }
+/* When it tells the World: one panel per trigger, its name and what it watches across the top. */
+.world-skin .trigger-rows { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--s4); }
+.world-skin .trigger-row { padding-top: var(--s3); border-top: 1px solid var(--border); }
+.world-skin .trigger-row:first-child { padding-top: 0; border-top: 0; }
+.world-skin .device-page .trigger-row :is(.trigger-row-name, .trigger-row-buttons) { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere; }
+.world-skin .trigger-row-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); }
+.world-skin .device-page .trigger-values label { display: flex; align-items: center; gap: var(--s2); }
 .world-skin .device-fold {
   padding: var(--s4) var(--s5);
   color: var(--text);

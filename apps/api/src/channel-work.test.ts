@@ -7,7 +7,7 @@ import fc from "fast-check";
 import type {
   ChannelModel, Consolidation, ConsolidationInput, DecideInput, Decided, DirectorChoice, EstablishInput, Established, DirectorInput, MateThought, MateTurn, MateTurnInput, Reflection, ReflectionInput, SearchStepInput, SearchStepResult, SpeechService, SummaryInput, ThoughtInput, ValidatorRescue,
 } from "@dead-reckoning/application";
-import { ROOMBA_960_BOUNDED_MOVEMENT_POLICY, resolveMovementSettings } from "@dead-reckoning/domain";
+import { DEVICE_TIME_UNKNOWN, ROOMBA_960_BOUNDED_MOVEMENT_POLICY, resolveMovementSettings } from "@dead-reckoning/domain";
 import { DECISION_HISTORY_GIVEN, DeviceActionError, FACT_HISTORY_GIVEN, VoiceError } from "@dead-reckoning/postgres";
 import type {
   ChannelMate,
@@ -16,6 +16,7 @@ import type {
   DeviceClip,
   TenantRepositories,
   TenantTransactionRunner,
+  TriggerJudgementRecord,
 } from "@dead-reckoning/postgres";
 import { describe, expect, it, vi } from "vitest";
 
@@ -109,6 +110,10 @@ function harness(options: Readonly<{
   extra?: Record<string, Record<string, unknown>>;
   /** A board's voice: a stand-in speech service and audio store, so a line said aloud is made and queued. */
   voice?: boolean;
+  /** More devices, by provider id, as routing gives them. */
+  devices?: Record<string, { providerAlias: string; mateId: string | null; capabilities: unknown[]; triggerSettings?: Record<string, unknown> }>;
+  /** What was last judged of each State, keyed "providerId capability", as the device's row holds it. */
+  judgements?: Record<string, TriggerJudgementRecord>;
 }> = {}) {
   const addedFacts: Record<string, unknown>[] = [];
   const retiredFacts: unknown[][] = [];
@@ -126,6 +131,9 @@ function harness(options: Readonly<{
   const thoughts: Record<string, unknown>[] = [...(options.thoughts ?? [])];
   let reflectedThoughts = 0;
   const observations = new Map((options.observations ?? [motion, damp]).map((item) => [item.id, item]));
+  const judgements = new Map(Object.entries(options.judgements ?? {}));
+  /** Each judgement taken, as "providerId capability". */
+  const taken: string[] = [];
   const clock = options.now ?? Date.now;
   /** What the stand-in speech service, audio store and voice repository were asked. */
   const voiced = { synthesized: [] as string[], put: [] as string[], deleted: [] as string[], speech: [] as Record<string, unknown>[] };
@@ -133,6 +141,8 @@ function harness(options: Readonly<{
     channel: {
       observation: async (_env: string, id: string) => observations.get(id) ?? null,
       routing: async (_env: string, providerId: string) => {
+        const device = options.devices?.[providerId];
+        if (device !== undefined) return { triggerSettings: {}, ...device };
         if (providerId === "p-cam") return { providerAlias: "Deck cam", mateId: "deep-focus", capabilities: camera.capabilities, triggerSettings: {} };
         if (providerId === "p-roomba") return { providerAlias: "Moulder's chassis", mateId: "moulder", capabilities: roomba.capabilities, triggerSettings: options.roombaTriggers ?? {} };
         if (providerId === "p-humidity") {
@@ -142,6 +152,15 @@ function harness(options: Readonly<{
           };
         }
         return null;
+      },
+      takeTriggerJudgement: async (_env: string, providerId: string, capability: string) => {
+        taken.push(`${providerId} ${capability}`);
+        return judgements.get(`${providerId} ${capability}`) ?? null;
+      },
+      // The database keeps a judgement only when its reading is later than the one it holds.
+      recordTriggerJudgement: async (_env: string, providerId: string, capability: string, judgement: TriggerJudgementRecord) => {
+        const held = judgements.get(`${providerId} ${capability}`);
+        if (held === undefined || Date.parse(judgement.at) > Date.parse(held.at)) judgements.set(`${providerId} ${capability}`, judgement);
       },
       post: async (message: Record<string, unknown>) => {
         posted.push(message);
@@ -295,7 +314,7 @@ function harness(options: Readonly<{
   const run = (kind: ClaimedWork["kind"], payload: Record<string, unknown>, attempts = 1) => handlers[kind]!({
     id: "job", organizationId: "org", environmentId: ENV, kind, payload, attempts, agentPrincipalId: "agent",
   }, as);
-  return { run, logged, thoughts, posted, queued, proposed, model, stills, summaries, continuities, turnInputs, usage, addedFacts, retiredFacts, replacedFacts, addedDecisions, retiredDecisions, supersededDecisions, voiced, speechAudio };
+  return { run, logged, thoughts, posted, queued, proposed, model, stills, summaries, continuities, turnInputs, usage, addedFacts, retiredFacts, replacedFacts, addedDecisions, retiredDecisions, supersededDecisions, voiced, speechAudio, judgements, taken, observations };
 }
 
 /** The step whose number an Urge reaches, for stubs that think in numbers. */
@@ -421,7 +440,7 @@ describe("the Channel's work", () => {
     const { run, queued, posted } = harness();
     await run("observation", { observationId: "obs-damp" });
     expect(posted).toEqual([expect.objectContaining({
-      senderKind: "card", senderLabel: "Humidity sensor", body: "reading 86%. 86 is above 80.", observationIds: ["obs-damp"],
+      senderKind: "card", senderLabel: "Humidity sensor", body: "reading 86%. That is above 80.", observationIds: ["obs-damp"],
     })]);
     expect(queued).toEqual([expect.objectContaining({
       kind: "perceive", payload: expect.objectContaining({ receiverMateIds: ["moulder", "deep-focus", "scullery"], perception: expect.objectContaining({ from: "card", kind: "told" }) }),
@@ -2087,6 +2106,141 @@ describe("a picture reaches only the Thoughts it was shown to", () => {
   });
 });
 
+describe("passing on readings that changed", () => {
+  const smokeAlarm = { "p-smoke": { providerAlias: "Smoke alarm", mateId: null, capabilities: [
+    { name: "tuya.reading.alarm-state", kind: "read", summary: "Alarm.", trigger: {
+      kind: "value", watch: ["alarm"], options: ["alarm", "normal"], summary: "The alarm is sounding.", cleared: "The alarm stopped." } },
+    { name: "tuya.reading.smoke-level", kind: "read", summary: "Smoke.", trigger: { kind: "threshold", above: 0 } },
+    { name: "tuya.reading.battery", kind: "read", summary: "Battery.", trigger: {
+      kind: "value", watch: ["low"], options: ["low", "middle", "high"], summary: "The battery is low.", cleared: "The battery is no longer low." } },
+  ] } };
+  const plug = { "p-plug": { providerAlias: "Moulder's plug", mateId: "moulder",
+    capabilities: [{ name: "tapo.reading.power", kind: "read", summary: "Power.", trigger: { kind: "value" } }] } };
+  let count = 0;
+  /** A Tuya reading with no device time, as the Gateway sends it, reaching Animates a minute after the one before. */
+  const tuya = (capability: string, label: string, value: string | number): ChannelObservation => {
+    count += 1;
+    return { id: `obs-${count}`, providerId: "p-smoke", providerAlias: "Smoke alarm", observationType: capability, mediaIds: [],
+      at: new Date(Date.parse("2026-11-28T00:00:00.000Z") + count * 60_000).toISOString(),
+      fact: { capability, summary: `${label}: ${value}. ${DEVICE_TIME_UNKNOWN}`, value, deviceTime: "unknown" } };
+  };
+  const power = (value: string): ChannelObservation => {
+    count += 1;
+    return { id: `obs-${count}`, providerId: "p-plug", providerAlias: "Moulder's plug", observationType: "tapo.reading.power", mediaIds: [],
+      at: new Date(Date.parse("2026-11-28T00:00:00.000Z") + count * 60_000).toISOString(),
+      fact: { capability: "tapo.reading.power", summary: `Power: ${value}.`, value } };
+  };
+  /** Runs each reading's observation job in turn, as the worker does, against one device row. */
+  const passOn = async (readings: ChannelObservation[], options: Parameters<typeof harness>[0] = {}) => {
+    const built = harness({ devices: { ...smokeAlarm, ...plug }, ...options, observations: readings });
+    for (const reading of readings) await built.run("observation", { observationId: reading.id });
+    return built;
+  };
+  const cards = (posted: Record<string, unknown>[]) => posted.map((message) => message.body);
+  const perceived = (queued: Record<string, unknown>[]) => queued.filter((work) => work.kind === "perceive")
+    .map((work) => (work.payload as { receiverMateIds: string[]; perception: { summary: string } }));
+
+  it("passes a routine repeat on to no one, but still judges it", async () => {
+    const first = tuya("tuya.reading.alarm-state", "Smoke sensor status", "normal");
+    const again = tuya("tuya.reading.alarm-state", "Smoke sensor status", "normal");
+    const { posted, queued, judgements, observations } = await passOn([first, again]);
+    expect([...posted, ...queued]).toEqual([]);
+    expect(judgements.get("p-smoke tuya.reading.alarm-state")).toEqual({ inCondition: false, value: "normal", at: again.at, fired: false,
+      id: again.id, recent: [{ id: first.id, fired: false }, { id: again.id, fired: false }] });
+    // The job only decides: the reading stays stored, for the device page.
+    expect(observations.get(again.id)).toBe(again);
+  });
+
+  it("posts one Card for a change, in words true of the reading and without the device-time sentence, and one for leaving", async () => {
+    const { posted, queued } = await passOn([
+      tuya("tuya.reading.alarm-state", "Smoke sensor status", "normal"),
+      tuya("tuya.reading.alarm-state", "Smoke sensor status", "alarm"),
+      tuya("tuya.reading.alarm-state", "Smoke sensor status", "alarm"),
+      tuya("tuya.reading.alarm-state", "Smoke sensor status", "normal"),
+      tuya("tuya.reading.alarm-state", "Smoke sensor status", "normal"),
+    ]);
+    expect(cards(posted)).toEqual(["Smoke sensor status: alarm. The alarm is sounding.", "Smoke sensor status: normal. The alarm stopped."]);
+    expect(perceived(queued).map((work) => work.receiverMateIds)).toEqual([["moulder", "deep-focus", "scullery"], ["moulder", "deep-focus", "scullery"]]);
+  });
+
+  it("says a threshold reading is above its limit, and then that it no longer is", async () => {
+    const { posted } = await passOn([
+      tuya("tuya.reading.smoke-level", "Smoke sensor value", 12),
+      tuya("tuya.reading.smoke-level", "Smoke sensor value", 14),
+      tuya("tuya.reading.smoke-level", "Smoke sensor value", 0),
+    ]);
+    expect(cards(posted)).toEqual(["Smoke sensor value: 12. That is above 0.", "Smoke sensor value: 0. That is no longer above 0."]);
+  });
+
+  it("gives a Mate's own device's change to that Mate in today's words, and nothing for the repeat", async () => {
+    const { posted, queued } = await passOn([power("on"), power("off"), power("off")]);
+    expect(posted).toEqual([]);
+    expect(perceived(queued)).toEqual([expect.objectContaining({ receiverMateIds: ["moulder"],
+      perception: expect.objectContaining({ kind: "sensed", source: "Moulder's plug", summary: "Power: off.", from: "reading" }) })]);
+  });
+
+  it("passes on nothing when a restarted Gateway resends every value", async () => {
+    const quiet = () => [
+      tuya("tuya.reading.alarm-state", "Smoke sensor status", "normal"),
+      tuya("tuya.reading.smoke-level", "Smoke sensor value", 0),
+      tuya("tuya.reading.battery", "Battery", "high"),
+    ];
+    const { posted, queued } = await passOn([...quiet(), ...quiet(), ...quiet()]);
+    expect([...posted, ...queued]).toEqual([]);
+  });
+
+  it("judges the next reading as a first one after the owner changes a trigger", async () => {
+    // The owner's function cleared the battery's judgement when it saved the new values.
+    const options = { devices: { ...plug, "p-smoke": { ...smokeAlarm["p-smoke"], triggerSettings: { "tuya.reading.battery": { values: ["high"] } } } } };
+    const { posted, taken } = await passOn([tuya("tuya.reading.battery", "Battery", "high")], options);
+    expect(taken).toEqual(["p-smoke tuya.reading.battery"]);
+    expect(cards(posted)).toEqual(["Battery: high. That is high."]);
+  });
+
+  it("passes a reading on once when its job runs again", async () => {
+    const alarm = tuya("tuya.reading.alarm-state", "Smoke sensor status", "alarm");
+    const built = await passOn([alarm]);
+    await built.run("observation", { observationId: alarm.id });
+    expect(cards(built.posted)).toEqual(["Smoke sensor status: alarm. The alarm is sounding."]);
+    // It is not judged a second time: the judgement remembers it once, as the one that fired.
+    expect(built.judgements.get("p-smoke tuya.reading.alarm-state")).toMatchObject({ recent: [{ id: alarm.id, fired: true }] });
+  });
+
+  it("judges a different reading that reached Animates in the same millisecond", async () => {
+    const on = power("on");
+    const off = { ...power("off"), at: on.at };
+    const { queued } = await passOn([on, off], { judgements: { "p-plug tapo.reading.power": { inCondition: false, value: "off", at: "2026-11-27T00:00:00.000Z" } } });
+    expect(perceived(queued).map((work) => work.perception.summary)).toEqual(["Power: on.", "Power: off."]);
+  });
+
+  it("judges with the owner's settings as saved when the device's row is locked, not as first read", async () => {
+    // The owner saves "normal" as the watched value after the routing was read, and before this job takes the lock.
+    const device = { ...smokeAlarm["p-smoke"], triggerSettings: {} as Record<string, unknown> };
+    const saved = { "tuya.reading.alarm-state": { values: ["normal"] } };
+    const extra = { channel: { takeTriggerJudgement: async () => { device.triggerSettings = saved; return null; } } };
+    const { posted } = await passOn([tuya("tuya.reading.alarm-state", "Smoke sensor status", "normal")], { devices: { ...plug, "p-smoke": device }, extra });
+    expect(cards(posted)).toEqual(["Smoke sensor status: normal. That is normal."]);
+  });
+
+  it("does not judge a reading that arrived after a newer one was judged", async () => {
+    const late = tuya("tuya.reading.alarm-state", "Smoke sensor status", "alarm");
+    const newer = { inCondition: false, value: "normal", at: "2026-11-28T23:00:00.000Z" };
+    const { posted, judgements } = await passOn([late], { judgements: { "p-smoke tuya.reading.alarm-state": newer } });
+    expect(posted).toEqual([]);
+    expect(judgements.get("p-smoke tuya.reading.alarm-state")).toEqual(newer);
+  });
+
+  it("still passes on an Event every time, and takes no judgement for it or for a trigger turned off", async () => {
+    const { run, queued, taken } = harness({ observations: [motion] });
+    await run("observation", { observationId: "obs-motion" });
+    await run("observation", { observationId: "obs-motion" });
+    expect(perceived(queued)).toHaveLength(2);
+    const off = await passOn([power("on"), power("off")], { devices: { "p-plug": { ...plug["p-plug"], triggerSettings: { "tapo.reading.power": { enabled: false } } } } });
+    expect([...off.posted, ...off.queued]).toEqual([]);
+    expect([...taken, ...off.taken]).toEqual([]);
+  });
+});
+
 describe("deviceOutput", () => {
   it("gives a Mate what the device sent, apart from its summary, as it sent it", () => {
     expect(deviceOutput({ fact: { summary: "TPSmartEvent: IsPet true.", data: { IsPet: "true" }, topic: "tns1:RuleEngine/TPSmartEventDetector/TPSmartEvent" } }))
@@ -2181,6 +2335,103 @@ describe("how an action went", () => {
     const said = world(outcome({}, { response: { summary: "The motors stalled.", outcome: "failed" } }));
     await said.run("action_outcome", job);
     expect(said.posted[0]).toMatchObject({ body: expect.stringContaining("Playing its sound: not sure it happened.") });
+  });
+
+  describe("a reading the action brought back (pass on readings that changed)", () => {
+    const POWER_ENTRY = { label: "turning on", do: "on", settings: {}, returns: "reading" as const, within: 30 };
+    const plug = { "p-plug": { providerAlias: "Moulder's plug", mateId: "moulder",
+      capabilities: [{ name: "tapo.reading.power", kind: "read", summary: "Power.", trigger: { kind: "value" } }] } };
+    const power = (value: string) => ({ id: `obs-${value}`, providerId: "p-plug", providerAlias: "Moulder's plug", observationType: "tapo.reading.power",
+      fact: { capability: "tapo.reading.power", summary: `Power: ${value}.`, value }, at: "2026-11-07T03:09:50.000Z", mediaIds: [] });
+    const turnOn = outcome({ entry: POWER_ENTRY, deviceAlias: "Moulder's plug" }, { providerId: "p-plug", capability: "tapo.action.on", label: "turning on" });
+    const before = (value: string) => ({ "p-plug tapo.reading.power": { inCondition: false, value, at: "2026-11-07T03:00:00.000Z" } });
+
+    it("leaves waking the Mate to a reading that changed, and records nothing", async () => {
+      const { run, posted, queued, judgements, taken } = world(turnOn, { devices: plug, readings: [power("on")], judgements: before("off") });
+      await run("action_outcome", job);
+      expect(posted).toHaveLength(1);
+      expect(delivered(queued)).toEqual([]);
+      expect(taken).toEqual(["p-plug tapo.reading.power"]);
+      expect(judgements.get("p-plug tapo.reading.power")).toEqual(before("off")["p-plug tapo.reading.power"]);
+    });
+
+    it("tells the Mate how it went when the reading only repeated what it already was", async () => {
+      const { run, queued } = world(turnOn, { devices: plug, readings: [power("on")], judgements: before("on") });
+      await run("action_outcome", job);
+      expect(delivered(queued)).toEqual([["moulder"]]);
+    });
+
+    // The two jobs run in either order. Each way, the Mate perceives the change once, from the reading, and no result line.
+    const perceivedKinds = (queued: Record<string, unknown>[]) => queued.filter((work) => work.kind === "perceive")
+      .map((work) => (work.payload as { perception: { kind: string } }).perception.kind);
+
+    it("gives no result line when the reading's own job judged it first, from what that job recorded", async () => {
+      const reading = power("on");
+      const both = world(turnOn, { devices: plug, readings: [reading], observations: [reading], judgements: before("off") });
+      await both.run("observation", { observationId: reading.id });
+      expect(both.judgements.get("p-plug tapo.reading.power")).toMatchObject({ value: "on", at: reading.at, fired: true });
+      await both.run("action_outcome", job);
+      expect(perceivedKinds(both.queued)).toEqual(["sensed"]);
+      expect(both.posted).toHaveLength(1);
+    });
+
+    it("gives no result line when the outcome job runs first, and the reading's own job then gives the Perception", async () => {
+      const reading = power("on");
+      const both = world(turnOn, { devices: plug, readings: [reading], observations: [reading], judgements: before("off") });
+      await both.run("action_outcome", job);
+      expect(perceivedKinds(both.queued)).toEqual([]);
+      await both.run("observation", { observationId: reading.id });
+      expect(perceivedKinds(both.queued)).toEqual(["sensed"]);
+    });
+
+    it("gives the result line, and no Perception, for a repeat, whichever job runs first", async () => {
+      for (const order of [["observation", "action_outcome"], ["action_outcome", "observation"]] as const) {
+        const reading = power("on");
+        const both = world(turnOn, { devices: plug, readings: [reading], observations: [reading], judgements: before("on") });
+        for (const kind of order) await both.run(kind, kind === "observation" ? { observationId: reading.id } : job);
+        expect(perceivedKinds(both.queued), order.join(" then ")).toEqual(["result"]);
+      }
+    });
+
+    // A later reading of the same capability, judged after the one that fired, does not hide it.
+    const poweredAt = (id: string, value: string, at: string) => ({ ...power(value), id, at });
+    const fired = poweredAt("obs-r1", "on", "2026-11-07T03:09:40.000Z");
+    const repeat = poweredAt("obs-r2", "on", "2026-11-07T03:09:55.000Z");
+
+    it("gives no result line when a reading fired and a later repeat was judged after it", async () => {
+      const both = world(turnOn, { devices: plug, readings: [fired, repeat], observations: [fired, repeat], judgements: before("off") });
+      await both.run("observation", { observationId: fired.id });
+      await both.run("observation", { observationId: repeat.id });
+      expect(both.judgements.get("p-plug tapo.reading.power")).toMatchObject({ id: repeat.id, fired: false,
+        recent: [{ id: fired.id, fired: true }, { id: repeat.id, fired: false }] });
+      await both.run("action_outcome", job);
+      expect(perceivedKinds(both.queued)).toEqual(["sensed"]);
+    });
+
+    it("gives no result line when the outcome job runs before both readings' jobs, which then give one Perception", async () => {
+      const both = world(turnOn, { devices: plug, readings: [fired, repeat], observations: [fired, repeat], judgements: before("off") });
+      await both.run("action_outcome", job);
+      expect(perceivedKinds(both.queued)).toEqual([]);
+      await both.run("observation", { observationId: fired.id });
+      await both.run("observation", { observationId: repeat.id });
+      expect(perceivedKinds(both.queued)).toEqual(["sensed"]);
+    });
+
+    it("gives no result line when the outcome job runs between the two readings' jobs", async () => {
+      const both = world(turnOn, { devices: plug, readings: [fired, repeat], observations: [fired, repeat], judgements: before("off") });
+      await both.run("observation", { observationId: fired.id });
+      await both.run("action_outcome", job);
+      await both.run("observation", { observationId: repeat.id });
+      expect(perceivedKinds(both.queued)).toEqual(["sensed"]);
+    });
+
+    it("decides again from a judgement recorded before it remembered its readings", async () => {
+      const reading = power("on");
+      const { run, queued } = world(turnOn, { devices: plug, readings: [reading],
+        judgements: { "p-plug tapo.reading.power": { inCondition: false, value: "on", at: reading.at } } });
+      await run("action_outcome", job);
+      expect(perceivedKinds(queued)).toEqual(["result"]);
+    });
   });
 
   it("says a command not sent did not go ahead, with the device's reason, and delivers it", async () => {
@@ -2413,6 +2664,26 @@ describe("cardText", () => {
     expect(cardText(reading("unlock password: 1."), "Unlocked by password.")).toBe("unlock password: 1. Unlocked by password.");
     expect(cardText(reading("va humidity: 20 %."), "20 is below 30.")).toBe("va humidity: 20 %. 20 is below 30.");
     expect(cardText(reading("Motion"), "Unlocked by password.")).toBe("Motion. Unlocked by password.");
+  });
+
+  const untimed = (summary: string, deviceTime: string) =>
+    ({ observationType: "tuya.reading.alarm-state", fact: { summary, deviceTime, value: "alarm" } }) as Parameters<typeof cardText>[0];
+  it("leaves out that the device's own time was not available, and nothing else", () => {
+    expect(cardText(untimed(`Smoke sensor status: alarm. ${DEVICE_TIME_UNKNOWN}`, "unknown"), "The alarm is sounding."))
+      .toBe("Smoke sensor status: alarm. The alarm is sounding.");
+    expect(cardText(untimed(`Smoke sensor value: 12. ${DEVICE_TIME_UNKNOWN}`, "unknown"), "That is above 0."))
+      .toBe("Smoke sensor value: 12. That is above 0.");
+    // Only at the very end, and only when the reading says its device time is unknown.
+    expect(cardText(untimed(`${DEVICE_TIME_UNKNOWN} Smoke sensor status: alarm.`, "unknown"), "The alarm is sounding."))
+      .toBe(`${DEVICE_TIME_UNKNOWN} Smoke sensor status: alarm. The alarm is sounding.`);
+    expect(cardText(untimed(`Smoke sensor status: alarm. ${DEVICE_TIME_UNKNOWN}`, "reported"), "The alarm is sounding."))
+      .toBe(`Smoke sensor status: alarm. ${DEVICE_TIME_UNKNOWN} The alarm is sounding.`);
+  });
+
+  it("matches the sentence the Gateway's own test says it sends", () => {
+    const gatewayTest = readFileSync(new URL("../../../packages/gateway/test_animates_gateway.py", import.meta.url), "utf8");
+    const asserted = /self\.assertIn\("(The device's own time[^"]*)", temp\["summary"\]\)/u.exec(gatewayTest)?.[1];
+    expect(asserted).toBe(DEVICE_TIME_UNKNOWN);
   });
 });
 

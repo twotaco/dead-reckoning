@@ -151,6 +151,12 @@ export interface WorldSetupRepository {
    */
   setCapabilityHidden(environmentId: string, providerId: string, capability: string, hidden: boolean): Promise<void>;
   setCapabilityUse(environmentId: string, providerId: string, capability: string, use: CapabilityUse): Promise<void>;
+  /**
+   * Pass on readings that changed: the owner saves one capability's trigger setting (`{enabled?, below?, above?,
+   * values?}`), or puts it back to the registry's default with `{}`. Runs in the owner's `action_approval` transaction;
+   * app.set_trigger_setting checks the rest and refuses with a plain message.
+   */
+  setTriggerSetting(environmentId: string, providerId: string, capability: string, setting: Readonly<Record<string, unknown>>): Promise<void>;
   /** The Director's Scenario and Heartbeat interval (minutes; null for none). */
   setDirector(environmentId: string, input: DirectorSettings): Promise<void>;
   /** Saves a validated skin, or clears it with null. */
@@ -474,6 +480,28 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
     } catch (error) {
       const { code, message } = error as { code?: string; message?: string };
       const text = typeof message === "string" && message ? `${message.charAt(0).toUpperCase()}${message.slice(1)}.` : "That capability can't be set.";
+      if (code === "42501") throw new WorldSetupError("not_authorized", text);
+      if (code === "P0002") throw new WorldSetupError("not_found", text);
+      if (code === "22023") throw new WorldSetupError("invalid_input", text);
+      throw error;
+    }
+  }
+
+  async setTriggerSetting(environmentId: string, providerId: string, capability: string,
+    setting: Readonly<Record<string, unknown>>): Promise<void> {
+    if (!this.context.environmentIds.includes(environmentId)) {
+      throw new WorldSetupError("not_authorized", "That world is outside this session.");
+    }
+    if (!isUuid(providerId)) throw new WorldSetupError("not_found", "Device not found.");
+    try {
+      await this.client.query("SELECT app.set_trigger_setting($1, $2, $3, $4::jsonb)",
+        [environmentId, providerId, capability, JSON.stringify(setting)]);
+    } catch (error) {
+      const { code, message } = error as { code?: string; message?: string };
+      // A message that starts with a capability's name ("tuya.reading.battery has no trigger …") keeps its case.
+      const text = typeof message === "string" && message
+        ? `${/^\S*\./u.test(message) ? message.charAt(0) : message.charAt(0).toUpperCase()}${message.slice(1)}.`
+        : "That trigger can't be changed.";
       if (code === "42501") throw new WorldSetupError("not_authorized", text);
       if (code === "P0002") throw new WorldSetupError("not_found", text);
       if (code === "22023") throw new WorldSetupError("invalid_input", text);

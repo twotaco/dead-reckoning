@@ -15,6 +15,8 @@ import {
   chooseSpeaker,
   MOMENT_CAP,
   evaluateTrigger,
+  judgedCapability,
+  recentJudged,
   readingAge,
   agoWords,
   scaleUrge,
@@ -52,6 +54,7 @@ import {
   noteValidatorRescue,
   type ModelCallUsage,
   type Reflection,
+  type TriggerJudgement,
   type TriggerSettings,
   inQuietHours,
   capabilityBriefs,
@@ -76,6 +79,7 @@ import type {
   DeviceActionSummary,
   ForItselfUse,
   MateSpeechState,
+  ObservationRouting,
   PendingWorkKind,
   PerceivePayload,
   TenantRepositories,
@@ -83,7 +87,7 @@ import type {
   VerifiedPrincipalContext,
 } from "@dead-reckoning/postgres";
 import {
-  actionLabel, BOUNDED_MOVEMENT_CAPABILITY, classifyOutcome, OLD_READING_MINUTES, citedObservationIds, deviceReportOf, expectationOf, forMate, NO_APPROVAL_VERBS,
+  actionLabel, BOUNDED_MOVEMENT_CAPABILITY, classifyOutcome, DEVICE_TIME_UNKNOWN, OLD_READING_MINUTES, citedObservationIds, deviceReportOf, expectationOf, forMate, NO_APPROVAL_VERBS,
   SPEAK_VERB, type ActionOutcome, type CommandStatus, type EvidenceItem,
 } from "@dead-reckoning/domain";
 import { DeviceActionError, MovementCapabilityError, readTalkativeness, VoiceError } from "@dead-reckoning/postgres";
@@ -1020,6 +1024,10 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
             return;
           }
         }
+        // Did one of the device's own readings already wake its Mate? Asked before the action is settled, so this job
+        // takes the device's row lock before the action's, in the order the observation job takes them.
+        const firing = action.forItself !== true && out.mateId !== null && returns !== "nothing" && returns !== "picture"
+          && routing !== null && await anyReadingFired(repositories, job.environmentId, action.providerId, readings, routing, now());
         // The first settlement stays. If another run settled it first, say what was stored, not what this run found.
         let settled: Readonly<{ outcome: ActionOutcome; reason: string; observationIds: readonly string[] }> = {
           outcome: classification.outcome, reason: classification.reason, observationIds: citedObservationIds(classification),
@@ -1108,8 +1116,6 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         // Did the device's own report wake the Mate? A linked result always does; any other reading does when its trigger fires.
         // A failed action, one not sent, or one the device is unsure of has no report to rely on: the line is the perception.
         const reported = commandStatus === "sent" && settled.outcome !== "failed";
-        const firing = returns !== "nothing" && returns !== "picture" && routing !== null && readings.some((reading) =>
-          evaluateTrigger(reading, routing.capabilities as unknown as CapabilityDeclaration[], routing.triggerSettings as TriggerSettings, now()).fires);
         const woke = reported && (out.resultObservationId !== null || firing);
         if (woke) return;
         await deliver(repositories, job.environmentId, {
@@ -1154,8 +1160,24 @@ export function channelWorkHandlers(dependencies: Dependencies): Partial<Record<
         if (observation === null) return;
         const routing = await repositories.channel.routing(job.environmentId, observation.providerId);
         if (routing === null) return;
-        const decision = evaluateTrigger(observation, routing.capabilities as unknown as CapabilityDeclaration[],
-          routing.triggerSettings as TriggerSettings, now());
+        let capabilities = routing.capabilities as unknown as CapabilityDeclaration[];
+        let settings = routing.triggerSettings as TriggerSettings;
+        // A State is judged against what was last judged of it, taken under the device's row lock so that two jobs for
+        // one device take turns, and the new judgement is recorded in the same transaction: each change is passed on once.
+        const judged = judgedCapability(observation, capabilities, settings);
+        const last = judged === null ? null : await repositories.channel.takeTriggerJudgement(job.environmentId, observation.providerId, judged);
+        if (judged !== null) {
+          // The owner may have saved a change after the routing was read and before the lock: judge with what is saved now.
+          const locked = await repositories.channel.routing(job.environmentId, observation.providerId);
+          if (locked !== null) {
+            capabilities = locked.capabilities as unknown as CapabilityDeclaration[];
+            settings = locked.triggerSettings as TriggerSettings;
+          }
+        }
+        const decision = evaluateTrigger(observation, last, capabilities, settings, now());
+        if (judged !== null && decision.judgement !== undefined) {
+          await repositories.channel.recordTriggerJudgement(job.environmentId, observation.providerId, judged, decision.judgement);
+        }
         // A Look_Again always wakes its own Mate, whatever the owner's trigger settings say: its loop depends on it.
         const lookAgain = observation.observationType === LOOK_AGAIN;
         if (lookAgain) await settleLookAgain(repositories, job.environmentId, observation);
@@ -2259,9 +2281,42 @@ export function deviceOutput(observation: Pick<ChannelObservation, "fact">): { r
   return { reported: text.length <= DEVICE_OUTPUT_MAX ? text : `${text.slice(0, DEVICE_OUTPUT_MAX - 1)}…` };
 }
 
+/**
+ * Whether any reading an action brought back fired its trigger, and so already reached the device's Mate. A reading its
+ * own observation job already judged is in the recorded judgement's `recent`, which says whether it fired. Any other is
+ * predicted as its own job will judge it, from the recorded judgement on, in the order the readings arrived. Nothing is
+ * recorded here: each reading's own observation job judges and records it.
+ */
+async function anyReadingFired(
+  repositories: TenantRepositories, environmentId: string, providerId: string,
+  readings: readonly ChannelObservation[], routing: ObservationRouting, at: number,
+): Promise<boolean> {
+  const capabilities = routing.capabilities as unknown as CapabilityDeclaration[];
+  const settings = routing.triggerSettings as TriggerSettings;
+  const last = new Map<string, TriggerJudgement | null>();
+  for (const reading of [...readings].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
+    const judged = judgedCapability(reading, capabilities, settings);
+    if (judged !== null && !last.has(judged)) last.set(judged, await repositories.channel.takeTriggerJudgement(environmentId, providerId, judged));
+    const recorded = judged === null ? null : last.get(judged) ?? null;
+    const known = recentJudged(recorded).find((each) => each.id === reading.id);
+    if (known !== undefined) {
+      if (known.fired) return true;
+      continue;
+    }
+    const decision = evaluateTrigger(reading, recorded, capabilities, settings, at);
+    if (decision.fires) return true;
+    if (judged !== null && decision.judgement !== undefined) last.set(judged, decision.judgement);
+  }
+  return false;
+}
+
 export function cardText(observation: ChannelObservation, reason: string): string {
+  let said = observationSummary(observation);
+  // A Card does not repeat that the device's own time was not available: it tells a reader nothing.
+  const fact = typeof observation.fact === "object" && observation.fact !== null ? observation.fact as Record<string, unknown> : {};
+  if (fact.deviceTime === "unknown" && said.endsWith(DEVICE_TIME_UNKNOWN)) said = said.slice(0, -DEVICE_TIME_UNKNOWN.length).trimEnd();
   // A summary may already end in a full stop, as a Tuya event's does: one stop between the two, never two.
-  return `${observationSummary(observation).replace(/\.$/, "")}. ${reason}`.slice(0, 2_000);
+  return `${said.replace(/\.$/, "")}. ${reason}`.slice(0, 2_000);
 }
 
 /** One of the Mate's own actions that is still waiting for a person or running, told plainly. */

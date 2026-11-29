@@ -1,11 +1,11 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
 
 import { BoundedLimits, BoundedStatusBody, movementLimits, type MovementCapabilityView } from "./BoundedMovement.js";
 import { cardRows, type CardCapability } from "./card-rows.js";
 import { isDefaultLimits, useOf, type Use } from "./device-summary.js";
 import { returnLimits, ReturnLimits, ReturnStatusBody, type ReturnPolicyView } from "./ReturnSafety.js";
 import { ClipPlayer, type ClipLink } from "./ClipPlayer.js";
-import { ChannelPicture, formatWhen, readingAge, STATUS_LABELS, type BodySearchView, type WorldView } from "./Platform.js";
+import { ChannelPicture, formatWhen, readingAge, STATUS_LABELS, type BodySearchView, type DeviceTriggerView, type WorldView } from "./Platform.js";
 import { apiRequest } from "./session.js";
 
 type Device = WorldView["smallWorld"]["devices"][number];
@@ -484,22 +484,223 @@ function SafetyLimits({ alias, owner, returnState, movementState }: Readonly<{ a
   );
 }
 
+/** One trigger setting as the route takes it: `{}` puts the trigger back to the registry's default. */
+export type TriggerSetting = Readonly<{ enabled?: boolean; below?: number; above?: number; values?: readonly string[] }>;
+
+/** What the "When it tells the World" part saves with: which trigger is saving, and each refused save's message. */
+export type TriggerState = Readonly<{
+  save: (capability: string, setting: TriggerSetting) => void;
+  /** The capability whose setting is saving, or null. */
+  saving: string | null;
+  /** The server's message for each capability whose last save was refused. */
+  errors: Readonly<Record<string, string>>;
+}>;
+
+/**
+ * Pass on readings that changed: saves one trigger setting through its route and hands the World view it answers with
+ * to `onView`. A refused save keeps its message for that trigger's row.
+ */
+export function useTriggerSettings<View>(worldId: string, deviceId: string, onView: (view: View) => void): TriggerState {
+  const [saving, setSaving] = useState<string | null>(null);
+  const [errors, setErrors] = useState<Readonly<Record<string, string>>>({});
+  const save = async (capability: string, setting: TriggerSetting) => {
+    setSaving(capability);
+    setErrors((current) => Object.fromEntries(Object.entries(current).filter(([name]) => name !== capability)));
+    try {
+      onView(await apiRequest<View>(`/api/worlds/${worldId}/devices/${deviceId}/triggers/${encodeURIComponent(capability)}`,
+        { method: "PUT", body: setting }));
+    } catch (failure) {
+      setErrors((current) => ({ ...current, [capability]: failure instanceof Error ? failure.message : "That wasn't saved." }));
+    } finally {
+      setSaving(null);
+    }
+  };
+  return { save: (capability, setting) => { void save(capability, setting); }, saving, errors };
+}
+
+/** A registry sentence as a name in a line: without its closing full stop. */
+const triggerName = (trigger: DeviceTriggerView) => trigger.label.replace(/\.$/u, "");
+const sameValues = (left: readonly string[], right: readonly string[]) => {
+  const norm = (list: readonly string[]) => [...new Set(list.map((value) => value.trim().toLowerCase()))].sort().join("\n");
+  return norm(left) === norm(right);
+};
+/** A trigger that watches for any change, or for every reading, has nothing to set but on or off. */
+const onlyASwitch = (trigger: DeviceTriggerView) => trigger.kind === "event"
+  || (trigger.kind === "value" && (trigger.default.values ?? []).length === 0 && trigger.options === undefined);
+
+/**
+ * One trigger's row while changing: its On/Off switch, its limits or values with the registry's default beside each,
+ * Save, and Back to default. What the owner typed stays after a refused save, with the server's message under it.
+ */
+function TriggerRow({ alias, trigger, owner, saving, error, onSave }: Readonly<{
+  alias: string;
+  trigger: DeviceTriggerView;
+  owner: boolean;
+  saving: boolean;
+  error: string | undefined;
+  onSave: (setting: TriggerSetting) => void;
+}>) {
+  const name = triggerName(trigger);
+  const [enabled, setEnabled] = useState(trigger.enabled);
+  const [limits, setLimits] = useState<Readonly<Record<"below" | "above", string>>>({
+    below: String(trigger.yours?.below ?? trigger.default.below ?? ""),
+    above: String(trigger.yours?.above ?? trigger.default.above ?? ""),
+  });
+  const watched = trigger.yours?.values ?? trigger.default.values ?? [];
+  const [values, setValues] = useState<readonly string[]>(watched);
+  const [typed, setTyped] = useState(watched.join(", "));
+  const [problem, setProblem] = useState<string>();
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    setProblem(undefined);
+    const setting: { enabled?: boolean; below?: number; above?: number; values?: readonly string[] } = enabled ? {} : { enabled: false };
+    if (trigger.kind === "threshold") {
+      for (const key of ["below", "above"] as const) {
+        const text = limits[key].trim();
+        if (text === "") continue;
+        const number = Number(text);
+        if (!Number.isFinite(number)) { setProblem("A limit must be a number."); return; }
+        if (number !== trigger.default[key]) setting[key] = number;
+      }
+    }
+    if (trigger.kind === "value" && !onlyASwitch(trigger)) {
+      const chosen = trigger.options === undefined ? typed.split(",").map((value) => value.trim()).filter((value) => value !== "") : values;
+      if (!sameValues(chosen, trigger.default.values ?? [])) setting.values = chosen;
+    }
+    onSave(setting);
+  };
+  const shownError = problem ?? error;
+  return (
+    <li className="trigger-row">
+      <form onSubmit={submit} className="return-settings" aria-label={`When ${alias} tells the World: ${name}`}>
+        <p className="trigger-row-name"><strong>{name}</strong> <span className="muted">{trigger.watches}</span></p>
+        {owner ? (
+          <span className="use-switch-row">
+            <span className="muted">Tells the World</span>{" "}
+            <button type="button" className="small-button control-switch" aria-pressed={enabled} aria-label={`Tells the World: ${name}`}
+              disabled={saving} onClick={() => setEnabled(!enabled)}>{enabled ? "On" : "Off"}</button>
+          </span>
+        ) : <span>{trigger.enabled ? "On" : "Off"}</span>}
+        {trigger.kind === "threshold" && (["below", "above"] as const).map((key) => {
+          const label = key === "below" ? "Below" : "Above";
+          const fallback = trigger.default[key];
+          return (
+            <div className="limit-field" key={key}>
+              {owner ? (
+                <label>
+                  <span>{label}</span>
+                  <input type="number" step="any" aria-label={`${label}, for ${name}`} value={limits[key]} disabled={saving}
+                    {...(fallback === undefined ? {} : { placeholder: String(fallback) })}
+                    onChange={(event) => setLimits({ ...limits, [key]: event.target.value })} />
+                </label>
+              ) : <p><strong>{label}</strong>: {trigger.yours?.[key] ?? fallback ?? "none"}</p>}
+              {/* This story adds no way to remove the registry's limit, so an empty field says what it does. */}
+              <small className="muted">{fallback === undefined ? "Empty means no limit" : `Empty uses the default (${fallback})`}</small>
+            </div>
+          );
+        })}
+        {trigger.kind === "value" && !onlyASwitch(trigger) && (trigger.options !== undefined ? (
+          <fieldset className="limit-field trigger-values" disabled={saving || !owner}>
+            <legend>When it is</legend>
+            {trigger.options.map((option) => (
+              <label key={option}>
+                <input type="checkbox" checked={values.some((value) => value.trim().toLowerCase() === option.toLowerCase())}
+                  onChange={(event) => setValues(event.target.checked ? [...values, option]
+                    : values.filter((value) => value.trim().toLowerCase() !== option.toLowerCase()))} />
+                {" "}{option}
+              </label>
+            ))}
+            <small className="muted">Default {(trigger.default.values ?? []).join(" or ")}</small>
+          </fieldset>
+        ) : (
+          <div className="limit-field">
+            <label>
+              <span>When it is</span>
+              <input type="text" aria-label={`Values to watch for, for ${name}`} value={typed} disabled={saving || !owner}
+                onChange={(event) => setTyped(event.target.value)} />
+            </label>
+            <small className="muted">Separate values with commas. Default {(trigger.default.values ?? []).join(", ")}</small>
+          </div>
+        ))}
+        {shownError !== undefined && <p className="form-error" role="alert">{shownError}</p>}
+        {owner && (
+          <span className="trigger-row-buttons">
+            <button type="submit" className="small-button" disabled={saving}>{saving ? "Saving…" : "Save"}</button>
+            <button type="button" className="link-button" disabled={saving || trigger.yours === null}
+              onClick={() => { setProblem(undefined); onSave({}); }}>Back to default</button>
+          </span>
+        )}
+      </form>
+    </li>
+  );
+}
+
+/**
+ * When it tells the World: each capability of the device with a trigger, what it watches for, and whether it is on.
+ * While the owner has changed none, one line says it uses the registry's settings, with Change for the owner; otherwise
+ * each trigger has its row. A member who is not the owner sees the lines and no buttons.
+ */
+export function WhenItTellsTheWorld({ alias, triggers, owner, state, changing: startChanging = false }: Readonly<{
+  alias: string;
+  triggers: readonly DeviceTriggerView[];
+  owner: boolean;
+  state: TriggerState | undefined;
+  /** Opens with the rows showing, as after Change is pressed. */
+  changing?: boolean;
+}>) {
+  const [changing, setChanging] = useState(startChanging);
+  if (triggers.length === 0) return null;
+  const defaults = triggers.every((trigger) => trigger.yours === null);
+  return (
+    <div className="device-section" aria-label="When it tells the World">
+      <h4>When it tells the World</h4>
+      {defaults && !(changing && owner) ? (
+        <>
+          <p>Uses the registry&apos;s settings</p>
+          <ul className="device-abilities" aria-label={`What makes ${alias} tell the World`}>
+            {triggers.map((trigger) => (
+              <li key={trigger.capability}>
+                <span>{triggerName(trigger)}</span>
+                <span className="muted">{trigger.watches}</span>
+                <span>{trigger.enabled ? "On" : "Off"}</span>
+              </li>
+            ))}
+          </ul>
+          {owner && state !== undefined && <button type="button" className="small-button" onClick={() => setChanging(true)}>Change</button>}
+        </>
+      ) : (
+        <ul className="trigger-rows" aria-label={`What makes ${alias} tell the World`}>
+          {triggers.map((trigger) => (
+            // A saved setting comes back in the World view and starts its row again; a refused one keeps what was typed.
+            <TriggerRow key={`${trigger.capability}:${JSON.stringify(trigger.yours)}`} alias={alias} trigger={trigger}
+              owner={owner && state !== undefined} saving={state?.saving === trigger.capability}
+              error={state?.errors[trigger.capability]} onSave={(setting) => state?.save(trigger.capability, setting)} />
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /**
  * The folded section: the safety limits, the capabilities' technical names, and the capabilities that are Not on this
  * device, each with a way to put it back.
  */
-export function AdvancedFold({ device, owner, setUse, returnState, movementState }: Readonly<{
+export function AdvancedFold({ device, owner, setUse, returnState, movementState, triggerState }: Readonly<{
   device: Device;
   owner: boolean;
   setUse?: SetUse | undefined;
   returnState: ReturnState;
   movementState: MovementState;
+  /** Saves the owner's trigger settings; without it the triggers are shown with no buttons. */
+  triggerState?: TriggerState | undefined;
 }>) {
   const away = device.capabilities.filter((capability) => useOf(capability) === "not_on_device");
   return (
-    <Fold title="Advanced" hint="Safety limits, technical names, and anything this device doesn't have" label="Advanced"
+    <Fold title="Advanced" hint="Safety limits, when it tells the World, technical names, and anything this device doesn't have" label="Advanced"
       className="device-advanced" keepFolded>
       <SafetyLimits alias={device.alias} owner={owner} returnState={returnState} movementState={movementState} />
+      <WhenItTellsTheWorld alias={device.alias} triggers={device.triggers ?? []} owner={owner} state={triggerState} />
       <div className="device-section">
         <h4>Technical names</h4>
         <ul className="device-names">
