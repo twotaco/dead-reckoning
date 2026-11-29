@@ -199,6 +199,7 @@ export {
   type ChannelMessageRecord,
   type ChannelObservation,
   type DeviceClip,
+  type DetectionClip,
   type ChannelPage,
   type ChannelRepository,
   type ChannelSenderKind,

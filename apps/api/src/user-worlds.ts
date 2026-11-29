@@ -241,9 +241,19 @@ export type DeviceClipView = Readonly<{
 /** How many of a device's clips its page lists. */
 export const DEVICE_CLIPS = 10;
 
-/** Which of the lines' media are clips; nothing to look up for lines that carry no media. */
-async function clipIdsOf(repositories: TenantRepositories, environmentId: string, mediaIds: readonly string[]): Promise<ReadonlySet<string>> {
-  return mediaIds.length === 0 ? new Set() : repositories.channel.clipIds(environmentId, mediaIds);
+/**
+ * Which of the lines' media are clips, and the clip of each detection a Mate's line cites, so the line plays it once it
+ * has arrived (Camera detections with clips, Requirement 5.5); nothing to look up for lines that carry or cite nothing.
+ */
+async function clipsOf(repositories: TenantRepositories, environmentId: string, lines: readonly ChannelMessageRecord[]): Promise<Readonly<{
+  ids: ReadonlySet<string>; ofDetection: NonNullable<ClipMedia["ofDetection"]>;
+}>> {
+  const mediaIds = lines.flatMap((line) => line.mediaIds);
+  const cited = lines.filter((line) => line.senderKind === "mate").flatMap((line) => line.observationIds);
+  return {
+    ids: mediaIds.length === 0 ? new Set() : await repositories.channel.clipIds(environmentId, mediaIds),
+    ofDetection: cited.length === 0 ? new Map() : await repositories.channel.detectionClips(environmentId, cited),
+  };
 }
 
 /** The members' route that gives a short-lived link to play a clip. */
@@ -312,7 +322,7 @@ export class UserWorldsService {
 
   async getWorld(accessToken: string | undefined, environmentId: string): Promise<MemberWorldView> {
     const membership = await this.#membership(accessToken, environmentId);
-    const { snapshot, actions, proposals, me, clipIds } = await this.runner.run(contextFor(membership, "tenant_read"), async (repositories) => {
+    const { snapshot, actions, proposals, me, clipMedia } = await this.runner.run(contextFor(membership, "tenant_read"), async (repositories) => {
       const snapshot = await repositories.world.loadWorkspace(environmentId);
       return {
         snapshot,
@@ -320,7 +330,7 @@ export class UserWorldsService {
         proposals: await repositories.deviceActions.proposals(environmentId),
         me: await repositories.people.own(environmentId),
         // Camera detections with clips: which of the lines' media are clips, so members can play them.
-        clipIds: await clipIdsOf(repositories, environmentId, (snapshot?.channel ?? []).flatMap((message) => message.mediaIds)),
+        clipMedia: await clipsOf(repositories, environmentId, snapshot?.channel ?? []),
       };
     });
     if (snapshot === null) throw new UserWorldsError("not_found", "World not found.");
@@ -333,7 +343,7 @@ export class UserWorldsService {
     const steeringOf = new Map(world.smallWorld.devices.map((device) => [device.id, device.steering ?? null]));
     const byMessage = proposalsByMessage(proposals, environmentId, steeringOf);
     const messages = new Map(snapshot.channel.map((message) => [message.id, message]));
-    const clips: ClipMedia = { ids: clipIds, path: memberClipPath(environmentId) };
+    const clips: ClipMedia = { ...clipMedia, path: memberClipPath(environmentId) };
     return {
       ...world,
       smallWorld: {
@@ -342,7 +352,7 @@ export class UserWorldsService {
           const message = messages.get(entry.id);
           return {
             ...entry,
-            ...(message === undefined ? {} : entryMedia(message.mediaIds, memberStillPath(environmentId), clips)),
+            ...(message === undefined ? {} : entryMedia(message.mediaIds, memberStillPath(environmentId), clips, message.senderKind === "mate" ? message : undefined)),
             proposal: byMessage.get(entry.id) ?? null,
             ...ownClientId(message, membership.userId),
           };
@@ -394,7 +404,7 @@ export class UserWorldsService {
     membership: MemberWorld, environmentId: string,
     read: (channel: TenantRepositories["channel"]) => Promise<Readonly<{ lines: readonly ChannelMessageRecord[]; more: boolean }>>,
   ): Promise<ChannelPageView> {
-    const { page, mates, proposals, views, clipIds } = await this.runner.run(contextFor(membership, "tenant_read"), async (repositories) => {
+    const { page, mates, proposals, views, clipMedia } = await this.runner.run(contextFor(membership, "tenant_read"), async (repositories) => {
       const page = await read(repositories.channel);
       return {
         page,
@@ -402,7 +412,7 @@ export class UserWorldsService {
         // Only the proposals made on this page's lines, and each camera's Saved_Views so a look shows where it points.
         proposals: page.lines.length === 0 ? [] : await repositories.deviceActions.proposals(environmentId, page.lines.map((line) => line.id)),
         views: await repositories.deviceActions.savedViews(environmentId),
-        clipIds: await clipIdsOf(repositories, environmentId, page.lines.flatMap((line) => line.mediaIds)),
+        clipMedia: await clipsOf(repositories, environmentId, page.lines),
       };
     });
     const mateNames = new Map(mates.map((mate) => [mate.id, mate.name]));
@@ -414,7 +424,7 @@ export class UserWorldsService {
       viewsOf.set(view.providerId, device);
     }
     const byMessage = proposalsByMessage(proposals, environmentId, viewsOf);
-    const clips: ClipMedia = { ids: clipIds, path: memberClipPath(environmentId) };
+    const clips: ClipMedia = { ...clipMedia, path: memberClipPath(environmentId) };
     return {
       entries: page.lines.map((message) => ({
         ...channelEntry(message, mateNames, stillPath, clips),

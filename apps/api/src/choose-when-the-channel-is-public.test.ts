@@ -368,7 +368,7 @@ describe("Choose when the Channel is public: the owner's setting", () => {
           worldSetup: setup,
           deviceActions: { latest: async () => [], proposals: async () => [] },
           people: { own: async () => null },
-          channel: { clipIds: async () => new Set<string>() },
+          channel: { clipIds: async () => new Set<string>(), detectionClips: async () => new Map() },
         } as unknown as TenantRepositories);
       },
     };

@@ -115,6 +115,9 @@ export type BodyKnowledgeFact = Readonly<{ id: string; capability: string; fact:
 export const BODY_KNOWLEDGE_GIVEN = 24;
 
 /** A clip a device recorded, with the detection Observation it belongs to (Camera detections with clips). */
+/** A detection's clip and the Mate whose Body took it (null when no Mate has that Body). */
+export type DetectionClip = Readonly<{ clipId: string; mateId: string | null }>;
+
 export type DeviceClip = Readonly<{
   /** The clip's media id. */
   id: string;
@@ -252,7 +255,7 @@ export interface ChannelRepository {
   /** A single Mate by ID, including those whose device is paused; null if not found in this World. */
   mateById(environmentId: string, mateId: string): Promise<ChannelMate | null>;
   /**
-   * A Mate learns its own Body (Requirement 6): what the registry says of each named capability of one device, removed or
+   * A Mate learns its own Body (Requirement 5.5): what the registry says of each named capability of one device, removed or
    * not, so a Body_Change can name it as a brief does. From the device's own model and parts first; a capability whose
    * part was taken off is read from any model that gives it; one no model gives is left out.
    */
@@ -276,6 +279,11 @@ export interface ChannelRepository {
   clipKeyForObservation(environmentId: string, observationId: string): Promise<string | null>;
   /** Which of the given media IDs are available clips; for batch channel enrichment. */
   clipIds(environmentId: string, mediaIds: readonly string[]): Promise<ReadonlySet<string>>;
+  /**
+   * The newest available clip of each of these detections, with the Mate whose Body took it, so a line that Mate said
+   * about the detection can play it (Camera detections with clips, Requirement 5.5). Never from a sense the owner hid or switched off.
+   */
+  detectionClips(environmentId: string, observationIds: readonly string[]): Promise<ReadonlyMap<string, DetectionClip>>;
   /** An available clip by its media id: its private key, and the seconds from its detection to its first frame when known. */
   clip(environmentId: string, clipId: string): Promise<Readonly<{ objectKey: string; startsAfterSeconds: number | null }> | null>;
   /** A device's latest available clips, each with the detection Observation it belongs to, newest first. */
@@ -1087,6 +1095,28 @@ export class PgChannelRepository implements ChannelRepository {
         AND media_kind = 'clip' AND status = 'available'
     `, [this.context.organizationId, environmentId, [...mediaIds]]);
     return new Set(result.rows.map((row) => String(row.id)));
+  }
+
+  async detectionClips(environmentId: string, observationIds: readonly string[]): Promise<ReadonlyMap<string, DetectionClip>> {
+    this.#assertScope(environmentId);
+    const ids = [...new Set(observationIds.filter((id) => UUID.test(id)))];
+    if (ids.length === 0) return new Map();
+    const result = await this.client.query<Row>(`
+      SELECT DISTINCT ON (c.observation_id) c.observation_id, c.id, e.mate_id
+      FROM app.media_object AS c
+      JOIN app.observation AS o
+        ON o.organization_id = c.organization_id AND o.environment_id = c.environment_id AND o.id = c.observation_id
+      LEFT JOIN app.embodiment AS e
+        ON e.organization_id = o.organization_id AND e.environment_id = o.environment_id AND e.provider_id = o.provider_id
+      WHERE c.organization_id = $1 AND c.environment_id = $2 AND c.observation_id = ANY($3::uuid[])
+        AND c.media_kind = 'clip' AND c.status = 'available'
+        AND NOT EXISTS (SELECT 1 FROM app.provider_capability AS h
+          WHERE h.provider_id = o.provider_id AND h.name = o.observation_type
+            AND (h.hidden_by_owner OR (NOT h.owner_enabled AND h.kind IN ('read', 'query'))) AND h.removed_at IS NULL)
+      ORDER BY c.observation_id, c.created_at DESC, c.id
+    `, [this.context.organizationId, environmentId, ids]);
+    return new Map(result.rows.map((row) => [String(row.observation_id),
+      { clipId: String(row.id), mateId: row.mate_id === null || row.mate_id === undefined ? null : String(row.mate_id) }]));
   }
 
   async clip(environmentId: string, clipId: string): Promise<Readonly<{ objectKey: string; startsAfterSeconds: number | null }> | null> {

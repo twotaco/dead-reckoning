@@ -26,6 +26,8 @@ const ids = Object.freeze({
   pendingClip: "66000000-0000-4000-8000-000000000044",
   otherClip: "66000000-0000-4000-8000-000000000045",
   detection: "66000000-0000-4000-8000-000000000051",
+  mate: "66000000-0000-4000-8000-000000000061",
+  newerClip: "66000000-0000-4000-8000-000000000046",
   older: "66000000-0000-4000-8000-000000000052",
   otherDetection: "66000000-0000-4000-8000-000000000053",
 });
@@ -36,7 +38,7 @@ const member = (world: string): VerifiedPrincipalContext => ({
 });
 
 async function removeFixture(pool: Pool): Promise<void> {
-  for (const table of ["media_object", "observation", "provider_capability", "installed_device", "provider", "membership", "environment"]) {
+  for (const table of ["pending_work", "media_object", "observation", "provider_capability", "embodiment", "mate", "installed_device", "provider", "membership", "environment"]) {
     await pool.query(`DELETE FROM app.${table} WHERE organization_id = $1`, [ids.organization]);
   }
   await pool.query("DELETE FROM app.app_user WHERE id = $1", [ids.admin]);
@@ -56,6 +58,10 @@ async function createFixture(pool: Pool): Promise<void> {
     await pool.query(`INSERT INTO app.installed_device (provider_id, organization_id, environment_id, device_model_id)
       VALUES ($1, $2, $3, (SELECT id FROM catalog.device_model WHERE slug = 'tplink-tapo-c520ws'))`, [provider, ids.organization, world]);
   }
+  await pool.query(`INSERT INTO app.mate (id, organization_id, environment_id, display_name, profile, continuity)
+    VALUES ($1, $2, $3, 'Porch', '{}'::jsonb, '{}'::jsonb)`, [ids.mate, ids.organization, ids.world]);
+  await pool.query("INSERT INTO app.embodiment (organization_id, environment_id, mate_id, provider_id) VALUES ($1, $2, $3, $4)",
+    [ids.organization, ids.world, ids.mate, ids.camera]);
   await pool.query(`INSERT INTO app.media_object (id, organization_id, environment_id, object_key, media_kind, mime_type, status)
     VALUES ($1, $2, $3, 'clips/world/still.jpg', 'still', 'image/jpeg', 'available')`, [ids.still, ids.organization, ids.world]);
   for (const [id, world, provider, media, receivedAt, summary] of [
@@ -129,6 +135,38 @@ describeDatabase("clips a member plays (Camera detections with clips, group 2)",
     ]);
     expect(foreignDevice).toEqual([]);
     expect(malformed).toEqual([]);
+  });
+
+  it("gives each cited detection its clip and the Mate whose Body took it, in the World only (Requirement 5.5)", async () => {
+    const found = await runner.run(member(ids.world), (repositories) =>
+      repositories.channel.detectionClips(ids.world, [ids.detection, ids.older, ids.otherDetection, ids.still, "not-an-id", ids.detection]));
+    expect(Object.fromEntries(found)).toEqual({
+      [ids.detection]: { clipId: ids.clip, mateId: ids.mate },
+      [ids.older]: { clipId: ids.olderClip, mateId: ids.mate },
+    });
+    expect(await runner.run(member(ids.world), (repositories) => repositories.channel.detectionClips(ids.world, []))).toEqual(new Map());
+  });
+
+  it("gives a detection's newest available clip, never a pending one", async () => {
+    await pool.query(`INSERT INTO app.media_object (id, organization_id, environment_id, object_key, media_kind, mime_type, status, observation_id, created_at)
+      VALUES ($1, $2, $3, 'clips/newer.mp4', 'clip', 'video/mp4', 'available', $4, now() + interval '1 minute')`,
+    [ids.newerClip, ids.organization, ids.world, ids.detection]);
+    try {
+      const found = await runner.run(member(ids.world), (repositories) => repositories.channel.detectionClips(ids.world, [ids.detection]));
+      expect(found.get(ids.detection)).toEqual({ clipId: ids.newerClip, mateId: ids.mate });
+    } finally {
+      await pool.query("DELETE FROM app.media_object WHERE id = $1", [ids.newerClip]);
+    }
+  });
+
+  it("gives no detection clip from a sense the owner hid", async () => {
+    await pool.query(`INSERT INTO app.provider_capability (organization_id, environment_id, provider_id, name, kind, hidden_by_owner)
+      VALUES ($1, $2, $3, 'onvif.event-observation', 'read', true)`, [ids.organization, ids.world, ids.camera]);
+    try {
+      expect(await runner.run(member(ids.world), (repositories) => repositories.channel.detectionClips(ids.world, [ids.detection]))).toEqual(new Map());
+    } finally {
+      await pool.query("DELETE FROM app.provider_capability WHERE provider_id = $1", [ids.camera]);
+    }
   });
 
   it("lists no clip from a sense the owner hid or switched off", async () => {

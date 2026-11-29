@@ -127,3 +127,11 @@ Rules for every group:
     - Checked on 28 November 2026: the Gateway log has no camera address with a login, no password, and no authorization header. A clip upload sends only the Gateway's own token, the device and Observation ids, timings and the MP4. None of the 1,619 Observations of the last three days holds anything login-like.
   - _Requirements: 1.1–1.9, 2.1, 3.1–3.5, 4.3–4.6, 5.1–5.4_
   - Proved by: live observation, the owner's confirmation in this chat.
+
+- [x] 4. A detection's clip plays on its line (Requirement 5.5, added by the owner on 29 November 2026)
+  - [x] 4.1 Add `ChannelRepository.detectionClips(environmentId, observationIds)`: each detection's newest available clip and the Mate whose Body took it, never from a sense the owner hid or switched off.
+  - [x] 4.2 Give `ClipMedia` an `ofDetection` map. `entryMedia()` and `channelEntry()` play it on a Mate's line that cites the detection, when the Mate's Body took it and the line has no clip of its own. Both member views fetch it with the clip ids.
+  - [x] 4.3 Tests: `packages/postgres/src/clips-in-the-channel.integration.test.ts` (the read, in the World only, newest available, hidden senses) and `apps/api/src/camera-detections.test.ts` (which lines play it).
+  - [x] 4.4 Run the checks.
+  - [ ] 4.5 Owner: after deploy, open the Channel and confirm the next detection's line plays its clip.
+

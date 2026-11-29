@@ -275,6 +275,45 @@ describe("channelEntry with clips (Requirements 4.4, 5.1, 5.2)", () => {
   });
 });
 
+describe("a detection's clip follows the line its Mate said about it (Requirement 5.5)", () => {
+  const mateNames = new Map<string, string>();
+  const stillPath = (id: string) => `/api/worlds/${ENV}/stills/${id}.jpg`;
+  const clipPath = (id: string) => `/api/worlds/${ENV}/clips/${id}`;
+  const clips = { ids: new Set(["clip-1"]), path: clipPath,
+    ofDetection: new Map([["detection-1", { clipId: "clip-9", mateId: "mate-1" }], ["detection-2", { clipId: "clip-8", mateId: null }]]) };
+  const line = {
+    id: "msg-1", sequence: 1, senderKind: "mate" as const, senderMateId: "mate-1", senderLabel: "Porch", requestId: null,
+    addresseeMateIds: [], wakeReason: "trigger" as const, body: "Something crossed the deck.",
+    observationIds: ["detection-1"], mediaIds: ["still-1"], createdAt: "2026-11-29T04:56:14Z",
+  };
+
+  it("plays the clip of a detection the camera's own Mate cites, beside the still it showed", () => {
+    expect(channelEntry(line, mateNames, stillPath, clips)).toMatchObject({ pictureUrl: stillPath("still-1"), clipUrl: clipPath("clip-9") });
+    expect(channelEntry({ ...line, mediaIds: [] }, mateNames, stillPath, clips)).toMatchObject({ pictureUrl: null, clipUrl: clipPath("clip-9") });
+  });
+
+  it("keeps the clip a Mate attached itself", () => {
+    expect(channelEntry({ ...line, mediaIds: ["still-1", "clip-1"] }, mateNames, stillPath, clips).clipUrl).toBe(clipPath("clip-1"));
+  });
+
+  it("plays it on no other Mate's line, no member's, no Card, and not for a Body no Mate has", () => {
+    expect(channelEntry({ ...line, senderMateId: "mate-2" }, mateNames, stillPath, clips).clipUrl).toBeNull();
+    expect(channelEntry({ ...line, senderKind: "member", senderMateId: null }, mateNames, stillPath, clips).clipUrl).toBeNull();
+    expect(channelEntry({ ...line, senderKind: "card", senderMateId: null }, mateNames, stillPath, clips).clipUrl).toBeNull();
+    expect(channelEntry({ ...line, observationIds: ["detection-2"] }, mateNames, stillPath, clips).clipUrl).toBeNull();
+    expect(channelEntry({ ...line, observationIds: ["detection-3"] }, mateNames, stillPath, clips).clipUrl).toBeNull();
+  });
+
+  it("plays none without the members' clip lookup, as for a visitor", () => {
+    expect(channelEntry(line, mateNames, stillPath).clipUrl).toBeNull();
+  });
+
+  it("finds it the same way in entryMedia", () => {
+    expect(entryMedia(["still-1"], stillPath, clips, line)).toEqual({ pictureUrl: stillPath("still-1"), clipUrl: clipPath("clip-9") });
+    expect(entryMedia(["still-1"], stillPath, clips)).toEqual({ pictureUrl: stillPath("still-1"), clipUrl: null });
+  });
+});
+
 describe("ControllerService.addClipFor stores a clip as video (Requirement 3.3)", () => {
   it("puts the clip under its server-made key as video/mp4 and registers it with its Observation", async () => {
     const put = vi.fn(async () => undefined);

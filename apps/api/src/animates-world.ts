@@ -1022,13 +1022,21 @@ export function channelEntry(
     }),
     wake: message.wakeReason,
     showedPicture: message.mediaIds.length > 0,
-    ...entryMedia(message.mediaIds, stillPath, clips),
+    ...entryMedia(message.mediaIds, stillPath, clips, message.senderKind === "mate" ? message : undefined),
     ...(message.senderKind === "mate" && message.request?.saidAloud === true ? { saidAloud: true as const } : {}),
   };
 }
 
 /** Which of a line's media are clips, and the path a member plays one through (Camera detections with clips). */
-export type ClipMedia = Readonly<{ ids: ReadonlySet<string>; path: (mediaId: string) => string }>;
+export type ClipMedia = Readonly<{
+  ids: ReadonlySet<string>;
+  path: (mediaId: string) => string;
+  /** Each cited detection's newest clip, with the Mate whose Body took it (Requirement 5.5). */
+  ofDetection?: ReadonlyMap<string, Readonly<{ clipId: string; mateId: string | null }>>;
+}>;
+
+/** The line a clip may follow: what it cites, and the Mate that said it. */
+export type ClipLine = Readonly<{ observationIds: readonly string[]; senderMateId: string | null }>;
 
 /**
  * A line's picture and clip. A clip is played, never shown as a picture, so the picture is the first of its media that
@@ -1038,10 +1046,23 @@ export function entryMedia(
   mediaIds: readonly string[],
   stillPath: (mediaId: string) => string,
   clips?: ClipMedia,
+  /** A line by the Mate whose Body took a detection it cites plays that detection's clip when it carries none of its own. */
+  line?: ClipLine,
 ): Readonly<{ pictureUrl: string | null; clipUrl: string | null }> {
   const picture = mediaIds.find((id) => clips?.ids.has(id) !== true);
-  const clip = clips === undefined ? undefined : mediaIds.find((id) => clips.ids.has(id));
+  const own = clips === undefined ? undefined : mediaIds.find((id) => clips.ids.has(id));
+  const clip = own ?? detectionClip(clips, line);
   return { pictureUrl: picture === undefined ? null : stillPath(picture), clipUrl: clip === undefined ? null : clips!.path(clip) };
+}
+
+/** The clip of the first detection the line cites that its own Mate's Body took; a clip arrives after its line, so it is found when the line is read. */
+function detectionClip(clips: ClipMedia | undefined, line: ClipLine | undefined): string | undefined {
+  if (clips?.ofDetection === undefined || line === undefined || line.senderMateId === null) return undefined;
+  for (const observationId of line.observationIds) {
+    const found = clips.ofDetection.get(observationId);
+    if (found !== undefined && found.mateId === line.senderMateId) return found.clipId;
+  }
+  return undefined;
 }
 
 /**

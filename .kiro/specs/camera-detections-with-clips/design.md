@@ -140,6 +140,10 @@ computed by calling the new `GET /api/worlds/:environmentId/clips/:clipId` route
 
 The `read_events_since` response already returns `mediaIds` on Observation events. Clip mediaIds are added to this array by looking up `app.media_object WHERE observation_id = obs_id AND media_kind = 'clip' AND status = 'available'`. With `see_pictures`, the event's picture URL is a signed still URL; clip URLs are added alongside it via the same `clips` route, also under `see_pictures`.
 
+### A detection's clip follows its line (Requirement 5.5)
+
+A clip arrives about ten seconds after its detection, usually after the camera's Mate has posted its line. Channel lines are append-only, so the clip is joined to the line when the Channel is read, not written into it. `ChannelRepository.detectionClips(environmentId, observationIds)` returns, for each detection, its newest available clip and the Mate embodied in the device that took it, under the same hidden-sense rule as `deviceClips`. The members' World and Channel page views pass it in `ClipMedia.ofDetection`. `entryMedia()` then gives a Mate's line the clip of the first detection it cites whose Mate it is, when the line carries no clip of its own. The public Channel passes no `ClipMedia`, so it shows no clip, as before.
+
 ### Mission Control: `ClipPlayer` component
 
 A `ClipPlayer` component wraps a `<video>` element. It is styled like the `EpisodePlayer` in `Episodes.tsx`: it takes a `link()` async function that fetches the signed URL on demand, shows a "Play" button until the URL is loaded, then hands the URL to `<video src=... controls playsInline />`.

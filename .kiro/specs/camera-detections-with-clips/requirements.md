@@ -87,6 +87,7 @@ This story builds on, and does not redefine:
 2. A CHANNEL entry that carries a clip SHALL show the Clip_Player in the same position as a picture, using the same inline sizing.
 3. MATES SHALL continue to perceive the still of a detection, not the clip; the clip's mediaId does not reach a Mate's perception unless the Mate explicitly includes it in a message it sends.
 4. THE channel-work module's character prompt SHALL list the clip's mediaId alongside the still's when both are associated with the detection's Observation (the still via `observation.media_ids`, the clip via `media_object.observation_id`), so a Mate can choose to share it. THE Demo_Set SHALL run three times and pass before this requirement is marked done in deploy.
+5. WHEN a detection's clip becomes available, THE member's Channel SHALL play it on the line the Mate whose Body took it said citing that detection, in the same position as a clip the Mate shared, unless that line already carries a clip. IT SHALL be found when the Channel is read, so a clip that arrives after its line still plays there, and the stored line, what any Mate is given, and the public Channel stay as they are. A detection that no line of that Mate cites keeps its clip on the device page.
 
 ### Requirement 6: Agent connections can list clips
 

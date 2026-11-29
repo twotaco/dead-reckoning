@@ -133,6 +133,7 @@ function harness() {
       },
       // Camera detections with clips: a member's picture is never a clip.
       clipIds: async () => new Set<string>(),
+      detectionClips: async () => new Map(),
     },
     pendingWork: { enqueue: async (work: unknown) => { queued.push(work); return "job"; } },
   }) as unknown as TenantRepositories;
