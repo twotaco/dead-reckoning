@@ -4,6 +4,7 @@ import { mergeLines, newestSequence, storedCopy } from "./channel-lines.js";
 import { Composer, NameFirst, type Outgoing } from "./Composer.js";
 import type { MemberWorldView } from "./MakerPages.js";
 import { MateMindPanel } from "./MateMindPanel.js";
+import { useOwnProfile } from "./own-profile.js";
 import { OwnEntry } from "./People.js";
 import { Channel, CrewList, EarlierTurns, type ChannelPage, type PendingLine, type WorldView } from "./Platform.js";
 import { ApiError, apiRequest, apiUpload } from "./session.js";
@@ -122,7 +123,25 @@ export function DeviceActivitySwitch({ on, onChange }: Readonly<{ on: boolean; o
  * The Channel tab: the Channel as a chat, the Composer pinned under it for those who may speak, and the crew beside it
  * with the World's people above its Mates.
  */
-export function ChannelTab({ view, member, environmentId, change, setView, portraits }: Readonly<{
+/**
+ * True when someone in the World could reply to a member's line: it has at least one Mate. In a World with no Mates the
+ * page doesn't show the Mates thinking or check back for replies (Get a new World started, Requirement 4.3).
+ */
+export function expectsReplies(view: MemberWorldView | undefined): boolean {
+  return (view?.smallWorld.mates.length ?? 0) > 0;
+}
+
+/** Said above the composer while the World has no Mates; an Editor is offered the way to set up the crew. */
+export function NoMatesYet({ onGetStarted }: Readonly<{ onGetStarted?: (() => void) | undefined }>) {
+  return (
+    <p className="wt-no-mates" role="note">
+      No Mates here yet, so nobody will reply.
+      {onGetStarted !== undefined && <> <button type="button" className="link-button" onClick={onGetStarted}>Set up your crew</button></>}
+    </p>
+  );
+}
+
+export function ChannelTab({ view, member, environmentId, change, setView, portraits, onGetStarted }: Readonly<{
   view: WorldView;
   /** The member's view, when the reader is a member. */
   member?: MemberWorldView | undefined;
@@ -130,6 +149,8 @@ export function ChannelTab({ view, member, environmentId, change, setView, portr
   change: Change;
   setView: (view: MemberWorldView) => void;
   portraits: ReadonlyMap<string, string | null | undefined>;
+  /** Opens where an Editor sets up the crew, for the note in a World with no Mates. */
+  onGetStarted?: (() => void) | undefined;
 }>) {
   const [sending, setSending] = useState<readonly Sending[]>([]);
   const [thinking, setThinking] = useState(false);
@@ -255,7 +276,8 @@ export function ChannelTab({ view, member, environmentId, change, setView, portr
       const channel = addLines(page.entries) ?? page.entries;
       if (!settled.current.has(line.id)) settle(line, channel as WorldView["smallWorld"]["channel"]);
       setSending((lines) => lines.filter((item) => item.id !== line.id));
-      checkBack();
+      // The World as it is now that the line is stored: with no Mate in it, no reply is coming.
+      if (expectsReplies(latest.current)) checkBack();
     } catch (failure) {
       update(line.id, failedLine(mediaId, failure));
     }
@@ -302,29 +324,15 @@ export function ChannelTab({ view, member, environmentId, change, setView, portr
     return line.id !== id;
   }));
 
-  /** Saves the reader's Display_Name; resolves to an error message, or null once saved. */
-  const rename = async (displayName: string): Promise<string | null> => {
-    try {
-      setView(await apiRequest<MemberWorldView>(`${url}/me`, { method: "PUT", body: { displayName } }));
-      return null;
-    } catch (failure) {
-      return messageOf(failure);
-    }
-  };
-  const uploadPortrait = async (picture: Blob): Promise<boolean> => {
-    setView(await apiUpload<MemberWorldView>(`${url}/me/portrait/photo`, picture, "PUT"));
-    return true;
-  };
-  /** Saves the reader's portrait; a failure is thrown, so the portrait dialog shows it where the reader is looking. */
-  const savePortrait: Change = async (path, method, body) => {
-    setView(await apiRequest<MemberWorldView>(`${url}${path}`, { method, body }));
-    return true;
-  };
+  const { rename, uploadPortrait, savePortrait } = useOwnProfile(environmentId, setView);
 
   // A member with no name in this World is asked for one before their first line (Requirement 1.2).
-  const composer = !canSpeak ? undefined : me !== undefined && me.displayName === null
+  const box = !canSpeak ? undefined : me !== undefined && me.displayName === null
     ? <NameFirst onSave={rename} onPortrait={() => setPortraitOpen(true)} />
     : <Composer onSend={send} thinking={thinking} />;
+  // A World with no Mates says so above the composer (Get a new World started, Requirement 4.1).
+  const composer = member === undefined || expectsReplies(member) ? box
+    : <>{<NoMatesYet onGetStarted={owner ? onGetStarted : undefined} />}{box}</>;
 
   return (
     <div className="wt-channel-layout" ref={layoutRef}>
