@@ -131,7 +131,7 @@ export function expectsReplies(view: MemberWorldView | undefined): boolean {
   return (view?.smallWorld.mates.length ?? 0) > 0;
 }
 
-/** Said above the composer while the World has no Mates; an Editor is offered the way to set up the crew. */
+/** Said at the top of the Channel while the World has no Mates; an Editor is offered the way to set up the crew. */
 export function NoMatesYet({ onGetStarted }: Readonly<{ onGetStarted?: (() => void) | undefined }>) {
   return (
     <p className="wt-no-mates" role="note">
@@ -327,18 +327,19 @@ export function ChannelTab({ view, member, environmentId, change, setView, portr
   const { rename, uploadPortrait, savePortrait } = useOwnProfile(environmentId, setView);
 
   // A member with no name in this World is asked for one before their first line (Requirement 1.2).
-  const box = !canSpeak ? undefined : me !== undefined && me.displayName === null
+  const composer = !canSpeak ? undefined : me !== undefined && me.displayName === null
     ? <NameFirst onSave={rename} onPortrait={() => setPortraitOpen(true)} />
     : <Composer onSend={send} thinking={thinking} />;
-  // A World with no Mates says so above the composer (Get a new World started, Requirement 4.1).
-  const composer = member === undefined || expectsReplies(member) ? box
-    : <>{<NoMatesYet onGetStarted={owner ? onGetStarted : undefined} />}{box}</>;
+  // A World with no Mates says so at the top of its Channel, to every member (Get a new World started, Requirement 4.1).
+  const header = member === undefined || expectsReplies(member) ? undefined
+    : <NoMatesYet onGetStarted={owner ? onGetStarted : undefined} />;
 
   return (
     <div className="wt-channel-layout" ref={layoutRef}>
       <div className="wt-channel-main">
         <Channel
           entries={view.smallWorld.channel}
+          header={header}
           composer={composer}
           portraits={portraits}
           people={view.smallWorld.people}

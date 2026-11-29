@@ -156,12 +156,19 @@ describe("a Channel with no Mates (Requirement 4)", () => {
     expect(expectsReplies(world({ smallWorld: { mates: [mate(null)] } }))).toBe(true);
   });
 
-  it("says so above the composer, and offers an Editor the way to set up the crew", () => {
+  it("says so at the top of the Channel, and offers an Editor the way to set up the crew", () => {
     const html = render(world(named), () => undefined);
     expect(html).toContain("No Mates here yet, so nobody will reply.");
     expect(html).toContain(">Set up your crew</button>");
     // Members can still write.
     expect(html).toContain('<form class="wt-composer">');
+  });
+
+  it("tells a member who can't speak, with no link and no Say hello", () => {
+    const html = render(world({ ...named, world: { role: "observer", canEdit: false, canSpeak: false } }), () => undefined);
+    expect(html).toContain("No Mates here yet");
+    expect(html).not.toContain("wt-composer");
+    expect(html).not.toContain("Say hello");
   });
 
   it("tells a member who can't edit, with no link", () => {

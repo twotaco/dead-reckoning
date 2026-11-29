@@ -29,7 +29,7 @@ WorldPage (MakerPages.tsx)
  │    ├─ useGateways(...)              existing hook, for Step 2 only
  │    └─ <NameFirst> + <MemberPortraitDialog>, through useOwnProfile
  └─ <ChannelTab>
-      ├─ the empty-World note (Req 4.1), linking to Get started for Editors
+      ├─ the empty-World note (Req 4.1), in the Channel's header slot, linking to Get started for Editors
       └─ expectsReplies(latest view) gates checkBack() (Req 4.3–4.5)
 ```
 
@@ -60,7 +60,7 @@ In `ChannelTab.tsx`:
 
 ### The Get started tab
 
-`<GetStarted view goTab setView environmentId />`:
+`<GetStarted view goTab setView />`:
 
 1. A welcome: a heading ("Welcome to Animates") and a sentence on what the World becomes once its Mates are set up.
 2. An ordered list of the Steps. Each shows a tick or its number, its title, "Optional" where it applies, and its one sentence. A Step that isn't done has a button that calls `goTab(step.goTo)`. Step 1, while not done, shows `NameFirst` in place of the button.
@@ -74,7 +74,7 @@ Requirement 1.8 is met without a reload. Every setup change already replaces the
 
 ### A Channel with no Mates (Req 4)
 
-- **Note:** when a member's view has no Mates, `ChannelTab` shows a short note above the composer, "No Mates here yet." For an Editor, it also links to "Set up your crew", which opens Get started (or the Mates & devices tab once Get started has gone). `ChannelTab` gets an optional `onGetStarted` prop for this. The composer stays, so members can still write (Req 4.2).
+- **Note:** when a member's view has no Mates, `ChannelTab` passes a short note, "No Mates here yet, so nobody will reply.", to the Channel's `header` slot, above its lines. It goes in the header and not with the composer, so members who can't speak see it too, and the Channel's empty state doesn't offer them "Say hello". For an Editor, it also links to "Set up your crew", which opens Get started (or the Mates & devices tab once Get started has gone). `ChannelTab` gets an optional `onGetStarted` prop for this. The composer stays, so members can still write (Req 4.2).
 - **No waiting:** `deliver` (used by both send and retry) calls `checkBack()` only when `expectsReplies(latest.current)`. It reads `latest.current`, the view as it is after the POST, not the view captured when the line was sent (Req 4.5). The constants that A quick Channel's tests assert are left as they are.
 
 ### Look
@@ -94,6 +94,6 @@ Vitest with `renderToStaticMarkup`, as the existing World page tests do, in a ne
 - `startShown`: a visitor (undefined), a non-Editor member, an Editor with an unfinished World, and an Editor with every required Step done but Steps 2 and 5 not done (hidden).
 - `openingTab`: no tab named with an empty World, no tab named with a Mate, a named tab, Get started named after it has gone, and a visitor to a private Channel.
 - `expectsReplies`: no Mates, one Mate with no device, undefined.
-- Markup: the Get started tab renders the welcome, the six Steps in order with "Optional" on Steps 2 and 5, the name form while there's no name, and the Agent access line. The Channel renders the empty note, with the link for an Editor and without it for a non-Editor.
+- Markup: the Get started tab renders the welcome, the six Steps in order with "Optional" on Steps 2 and 5, the name form while there's no name, and the Agent access line. The Channel renders the empty note, with the link for an Editor, without it for a non-Editor, and with no composer or "Say hello" for a member who can't speak.
 
 The existing tests for tabs, the Channel and A quick Channel keep passing unchanged, apart from those that list the World's tabs, which now see Get started for an unfinished World.

@@ -16,7 +16,7 @@
     - _Requirements: 1.3_
 
 - [x] 2. A Channel with no Mates
-  - [x] 2.1 Show the empty-World note above the composer, with the link for Editors
+  - [x] 2.1 Show the empty-World note at the top of the Channel, with the link for Editors
     - _Requirements: 4.1, 4.2_
   - [x] 2.2 Check back for replies only when `expectsReplies` holds for the view after the line is stored
     - _Requirements: 4.3, 4.4, 4.5_

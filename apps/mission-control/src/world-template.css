@@ -1235,10 +1235,10 @@ dialog.wt-dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
   font-size: 0.75rem;
   font-weight: 600;
 }
-.world-skin .wt-start-name .wt-composer { margin: 0; }
+.world-skin .wt-start-name .wt-composer { margin: 0; padding: 0; background: none; border-top: 0; }
 .world-skin .wt-start-agent { margin: 0; color: var(--text-soft); }
 .world-skin .wt-no-mates {
-  margin: 0 0 var(--s2);
+  margin: var(--s3) var(--s4) 0;
   padding: var(--s2) var(--s3);
   background: var(--tint);
   border-radius: var(--r-inner);
