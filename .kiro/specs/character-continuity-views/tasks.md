@@ -20,22 +20,22 @@ One spec branch; one PR per task group, stacked: Group 1's PR targets the spec b
 
 ## Tasks
 
-- [ ] 1. API: migration, `MateContinuityView`, and the endpoint
-  - [ ] 1.1 Add migration `1762100000090_character_continuity_views.sql` as written in the design's Checks section. Add an entry to `packages/postgres/MIGRATIONS.md`. Confirm the number is free on `origin/main` and in every open PR before creating the file.
+- [x] 1. API: migration, `MateContinuityView`, and the endpoint
+  - [x] 1.1 Add migration `1762100000090_character_continuity_views.sql` as written in the design's Checks section. Add an entry to `packages/postgres/MIGRATIONS.md`. Confirm the number is free on `origin/main` and in every open PR before creating the file.
     - _Requirement: 2.2_
-  - [ ] 1.2 Add `recentThoughtsFor(environmentId: string, mateId: string, limit: number): Promise<readonly MateThoughtRecord[]>` to the `ChannelRepository` interface and to `PgChannelRepository`. Use `ORDER BY created_at DESC, id DESC LIMIT $4`.
+  - [x] 1.2 Add `recentThoughtsFor(environmentId: string, mateId: string, limit: number): Promise<readonly MateThoughtRecord[]>` to the `ChannelRepository` interface and to `PgChannelRepository`. Use `ORDER BY created_at DESC, id DESC LIMIT $4`.
     - _Requirements: 2.4 (thoughts)_
-  - [ ] 1.3 Add the `MateContinuityView` type to `apps/api/src/animates-world.ts`, beside `DeviceActionView` and `MemberWorldView`.
+  - [x] 1.3 Add the `MateContinuityView` type to `apps/api/src/animates-world.ts`, beside `DeviceActionView` and `MemberWorldView`.
     - _Requirement: 2.4_
-  - [ ] 1.4 Add `getMateInnerLife(accessToken, environmentId, mateId)` to `apps/api/src/user-worlds.ts`.
+  - [x] 1.4 Add `getMateInnerLife(accessToken, environmentId, mateId)` to `apps/api/src/user-worlds.ts`.
     - Load the crew via `repositories.channel.crew(environmentId)`. Return 404 when `mateId` is not found.
     - Load thoughts via `repositories.channel.recentThoughtsFor(environmentId, mateId, 10)`.
     - Load recent actions: query `app.action_record` where `organization_id = $org AND environment_id = $env AND mate_id = $mateId ORDER BY created_at DESC, id DESC LIMIT 5`, map through `deviceActionView()`.
     - Project `MateContinuityView` as the design describes. Use `isRetired` from `packages/application/src/memory.ts` to filter beliefs and memories. Memories are sorted newest first, limited to 20.
     - _Requirements: 2.1, 2.3, 2.4, 2.5, 2.6_
-  - [ ] 1.5 Register `GET /api/worlds/:environmentId/mates/:mateId/continuity` in `apps/api/src/app.ts` using the `send(reply, () => ...)` helper, matching the pattern of the other World routes.
+  - [x] 1.5 Register `GET /api/worlds/:environmentId/mates/:mateId/continuity` in `apps/api/src/app.ts` using the `send(reply, () => ...)` helper, matching the pattern of the other World routes.
     - _Requirements: 2.1, 2.2_
-  - [ ] 1.6 Write a unit test for `getMateInnerLife`:
+  - [x] 1.6 Write a unit test for `getMateInnerLife`:
     - A Mate with continuity returns `MateContinuityView` with the right fields.
     - A Mate not in the World returns 404.
     - A Mate with no Body returns `embodiment.status === "unavailable"`.
@@ -48,12 +48,12 @@ One spec branch; one PR per task group, stacked: Group 1's PR targets the spec b
     - _Requirements: 2.1, 2.2, 2.3, 2.4, 2.5, 2.6_
   - Run `npm run build`, `npm run lint`, `npm test` (with `POSTGRES_TEST_DATABASE_URL` set). Confirm all pass and report the exact number of tests that ran. Confirm database tests ran (not skipped).
 
-- [ ] 2. Web app: `MateMindPanel` and crew list integration
-  - [ ] 2.1 Add `MateContinuityView` as a TypeScript type to `apps/mission-control/src/Platform.tsx` (or import it from a shared types file if the builder prefers), so the panel can be typed.
+- [x] 2. Web app: `MateMindPanel` and crew list integration
+  - [x] 2.1 Add `MateContinuityView` as a TypeScript type to `apps/mission-control/src/Platform.tsx` (or import it from a shared types file if the builder prefers), so the panel can be typed.
     - _Requirements: 1.1, 1.2_
-  - [ ] 2.2 Update `CrewList` props in `apps/mission-control/src/Platform.tsx`: add `onSelect?: (mateId: string) => void`. When given, wrap each Mate's row in a `<button>` that calls `onSelect(mate.id)`. The existing `deviceLink` prop is not removed from `CrewList`; `ChannelTab.tsx` simply stops passing it.
+  - [x] 2.2 Update `CrewList` props in `apps/mission-control/src/Platform.tsx`: add `onSelect?: (mateId: string) => void`. When given, wrap each Mate's row in a `<button>` that calls `onSelect(mate.id)`. The existing `deviceLink` prop is not removed from `CrewList`; `ChannelTab.tsx` simply stops passing it.
     - _Requirements: 1.1, 1.3_
-  - [ ] 2.3 Create `apps/mission-control/src/MateMindPanel.tsx`:
+  - [x] 2.3 Create `apps/mission-control/src/MateMindPanel.tsx`:
     - Fetches `GET /api/worlds/${worldId}/mates/${mateId}/continuity` on mount.
     - Shows a loading state while fetching and an error state on failure.
     - Shows sections: Thinking (thoughts), Believes (beliefs), Knows (relationships then people), Remembers (memory titles newest first), Body (embodiment + "Open device" link when `deviceHref` is set), Actions (recent actions).
@@ -61,14 +61,14 @@ One spec branch; one PR per task group, stacked: Group 1's PR targets the spec b
     - Has a header with the Mate's name, a Refresh button (re-fetches), and a close button (calls `onClose`).
     - Accepts `deviceHref?: string | undefined`; when present, renders an "Open device" link in the Body section.
     - _Requirements: 1.2, 1.4, 1.5_
-  - [ ] 2.4 Update `apps/mission-control/src/ChannelTab.tsx`:
+  - [x] 2.4 Update `apps/mission-control/src/ChannelTab.tsx`:
     - Add `selectedMateId: string | null` state.
     - Remove the `deviceLink` prop passed to `CrewList`; pass `onSelect={(id) => setSelectedMateId(id)}` instead.
     - When `selectedMateId !== null`, compute `deviceHref` from the World's device list for that Mate (same logic as the removed `deviceLink`), then render `<MateMindPanel worldId={environmentId} mateId={selectedMateId} mateName={...} deviceHref={deviceHref} onClose={() => setSelectedMateId(null)} />`.
     - _Requirements: 1.1, 1.3, 1.5_
-  - [ ] 2.5 Add CSS for `.mate-mind-panel` using only the skin's CSS custom properties — no hardcoded hex values or font names. Include: panel header, section headings, thought cards, disposition chips, status badges, Refresh and close buttons, loading and error states, full-width layout at phone-width breakpoints (no fixed widths; no horizontal overflow).
+  - [x] 2.5 Add CSS for `.mate-mind-panel` using only the skin's CSS custom properties — no hardcoded hex values or font names. Include: panel header, section headings, thought cards, disposition chips, status badges, Refresh and close buttons, loading and error states, full-width layout at phone-width breakpoints (no fixed widths; no horizontal overflow).
     - _Requirements: 1.2, 1.4, 1.7, 1.8_
-  - [ ] 2.6 Write tests covering:
+  - [x] 2.6 Write tests covering:
     - `MateMindPanel` renders sections from loaded data.
     - `MateMindPanel` shows "nothing yet" for empty thoughts, beliefs, relationships, memories, and actions.
     - `MateMindPanel` shows an error state when the fetch fails.
