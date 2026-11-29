@@ -108,6 +108,7 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       { table_schema: "app", table_name: "world_event_sequence" },
       { table_schema: "app", table_name: "world_fact" },
       { table_schema: "app", table_name: "world_summary" },
+      { table_schema: "app", table_name: "world_summary_version" },
       { table_schema: "catalog", table_name: "connection_protocol" },
       { table_schema: "catalog", table_name: "device_model" },
     ]);
@@ -481,8 +482,8 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       ORDER BY relation.relname
     `);
 
-    // 53 since A World keeps its decisions (migration 87) added world_decision.
-    expect(tables.rows).toHaveLength(53);
+    // 54 since Episodes tell the World's story (migration 96) added world_summary_version, after world_decision (87).
+    expect(tables.rows).toHaveLength(54);
     for (const table of tables.rows) {
       expect(table, table.table_name).toMatchObject({
         row_security: true,

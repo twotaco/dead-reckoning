@@ -4,19 +4,26 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-import type { EpisodeMaterial, EpisodePlan, MaterialItem, Shot } from "./types.js";
-import { visualItems } from "./validate.js";
+import type { Capture, DayMaterial, EpisodePlan, Shot } from "./types.js";
+import { shotSeconds } from "./timing.js";
+import { dayKeys } from "./validate.js";
 
 const run = promisify(execFile);
 
 export const WIDTH = 1080;
 export const HEIGHT = 1920;
 const FPS = 30;
-const PAUSE_AFTER_LINE = 0.45;
 const MEDIA_TOP = 230;
 const MEDIA_HEIGHT = 1000;
 const ACCENT = "0xF28C28"; // pumpkin
 const BACKGROUND = "0x0D0F12";
+export { memberTextSeconds, PAUSE_AFTER_LINE, shotSeconds, SPEECH_WORDS_PER_SECOND } from "./timing.js";
+
+/** A Thought's label and caption: grey, on a box at half the opacity of a said line's. */
+const THOUGHT_GREY = "0xB8BEC6";
+const CAPTION_BOX = "black@0.55";
+const THOUGHT_BOX = "black@0.28";
+const LABEL_BOX = "black@0.7";
 
 const DEFAULT_FONTS = fileURLToPath(new URL("../assets/fonts/", import.meta.url));
 
@@ -32,10 +39,21 @@ export type RenderOptions = Readonly<{
 
 export type RenderedEpisode = Readonly<{ path: string; seconds: number; shots: number }>;
 
-/** Renders each shot to a segment, then joins them into one MP4. */
+
+
+/** The name a shot's speaker shows under, as the World names it: a Mate of the Crew or a member. */
+export function speakerName(material: DayMaterial, speaker: string): string | undefined {
+  return material.crew.find((mate) => mate.key === speaker)?.name ?? material.members.find((member) => member.key === speaker)?.name;
+}
+
+/**
+ * Renders each shot to a segment, then joins them into one MP4. A said line shows its Mate's name; a Thought shows
+ * "NAME · THINKING" in grey over a lighter box, in its Mate's own voice; a member's words show under their name, in white,
+ * with no voice. The World's name is the series on the title and end cards.
+ */
 export async function renderEpisode(
   plan: EpisodePlan,
-  material: EpisodeMaterial,
+  material: DayMaterial,
   options: RenderOptions,
 ): Promise<RenderedEpisode> {
   const ffmpeg = options.ffmpeg ?? "ffmpeg";
@@ -44,20 +62,18 @@ export async function renderEpisode(
   const fontCard = join(fonts, "SpecialElite-Regular.ttf");
   const fontCaption = join(fonts, "Anton-Regular.ttf");
   await mkdir(options.workDir, { recursive: true });
-  const visuals = visualItems(material);
+  const keys = dayKeys(material);
+  const captureOf = (key: string): Capture | undefined => { const item = keys.get(key); return item?.kind === "capture" ? item.capture : undefined; };
   // The title strip shows the day's conditions, not detector scores.
-  const readings = material.items.filter((item) => item.kind === "reading"
-    && /temp|humid|weather|rain|wind/i.test(item.reading?.label ?? ""));
+  const readings = material.moments.flatMap((moment) => moment.captures).filter((capture) => capture.kind === "reading"
+    && /temp|humid|weather|rain|wind/iu.test(capture.reading?.label ?? ""));
 
   const segments: string[] = [];
   let total = 0;
   for (const [index, shot] of plan.shots.entries()) {
     const voice = options.voices.get(index);
-    const voiceSeconds = voice ? await mediaSeconds(ffprobe, voice) : 0;
-    const seconds = round(voice
-      ? Math.max(voiceSeconds + PAUSE_AFTER_LINE, 1.5)
-      : Math.min(Math.max(shot.seconds, 1.2), 4));
-    const item = shot.materialId ? visuals.get(shot.materialId) : undefined;
+    const seconds = voice ? shotSeconds(shot, await mediaSeconds(ffprobe, voice)) : shotSeconds({ ...shot, kind: shot.kind === "member_text" ? "member_text" : "none" });
+    const item = shot.captureKey === "" ? undefined : captureOf(shot.captureKey);
     const text = (name: string, value: string) => writeText(options.workDir, `${index}-${name}.txt`, value);
 
     const layers: string[] = [];
@@ -68,15 +84,15 @@ export async function renderEpisode(
       layers.push(graph);
       base = "[framed]";
       const stamp = await text("stamp", stampText(shot, item, material));
-      layers.push(`${base}${drawText(stamp, fontCard, 40, "white", "60", "150", true)}[stamped]`);
+      layers.push(`${base}${drawText(stamp, fontCard, 40, "white", "60", "150", CAPTION_BOX)}[stamped]`);
       base = "[stamped]";
     } else {
       inputs.push("-f", "lavfi", "-t", String(seconds), "-i", `color=c=${BACKGROUND}:s=${WIDTH}x${HEIGHT}:r=${FPS}`);
       layers.push(`[0:v]null[card0]`);
       base = "[card0]";
-      const cards = shot.beat === "title"
+      const cards = shot.part === "title"
         ? await titleCard(material, readings, text, fontCard, fontCaption)
-        : shot.beat === "end_card"
+        : shot.part === "end_card"
           ? await endCard(material, text, fontCard)
           : item?.kind === "reading"
             ? await readingCard(item, text, fontCard, fontCaption)
@@ -87,11 +103,17 @@ export async function renderEpisode(
       });
     }
 
-    if (shot.speaker !== "none" && shot.line.trim()) {
-      const name = await text("speaker", shot.speaker.toUpperCase());
-      const caption = await text("caption", wrap(shot.line, 22));
-      layers.push(`${base}${drawText(name, fontCard, 44, ACCENT, "(w-text_w)/2", "1290")}[named]`);
-      layers.push(`[named]${drawText(caption, fontCaption, 72, "white", "(w-text_w)/2", "1360", true, "C")}[captioned]`);
+    if (shot.kind !== "none" && shot.line.trim()) {
+      const named = (speakerName(material, shot.speaker) ?? shot.speaker).toUpperCase();
+      const thought = shot.kind === "thought";
+      const label = await text("speaker", thought ? `${named} · THINKING` : named);
+      const layout = captionLayout(shot.line);
+      const caption = await text("caption", layout.text);
+      const color = thought ? THOUGHT_GREY : shot.kind === "member_text" ? "white" : ACCENT;
+      // The speaker's name, large and on a dark backing so it reads over any picture, sits just above its caption; the
+      // whole block ends above the safe line and grows upward.
+      layers.push(`${base}${drawText(label, fontCard, LABEL_SIZE, color, "(w-text_w)/2", String(layout.labelY), LABEL_BOX)}[named]`);
+      layers.push(`[named]${drawText(caption, fontCaption, layout.size, "white", "(w-text_w)/2", layout.captionYExpression, thought ? THOUGHT_BOX : CAPTION_BOX, "C")}[captioned]`);
       base = "[captioned]";
     }
     layers.push(`${base}format=yuv420p[v]`);
@@ -100,7 +122,7 @@ export async function renderEpisode(
     if (voice) {
       inputs.push("-i", voice);
       layers.push(`[${audioInput}:a]aresample=48000,aformat=channel_layouts=stereo,apad,atrim=0:${seconds}[a]`);
-    } else if (shot.beat === "title") {
+    } else if (shot.part === "title") {
       inputs.push("-f", "lavfi", "-i", `sine=frequency=55:duration=${seconds}:sample_rate=48000`);
       layers.push(`[${audioInput}:a]volume=0.5,afade=t=out:st=0.15:d=${round(seconds - 0.15)},aformat=channel_layouts=stereo[a]`);
     } else {
@@ -134,8 +156,8 @@ export async function renderEpisode(
 }
 
 /** Real still or clip, framed on a blurred copy of itself. Output label [framed]. */
-async function mediaGraph(item: MaterialItem, seconds: number, inputs: string[]): Promise<string> {
-  if (!item.mediaPath) throw new Error(`Material ${item.id} has no media file.`);
+async function mediaGraph(item: Capture, seconds: number, inputs: string[]): Promise<string> {
+  if (!item.mediaPath) throw new Error(`Capture ${item.key} has no media file.`);
   // Fill a large frame above the captions; crop rather than letterbox.
   const fgHeight = MEDIA_HEIGHT;
   const y = MEDIA_TOP;
@@ -160,8 +182,8 @@ async function mediaGraph(item: MaterialItem, seconds: number, inputs: string[])
 type TextWriter = (name: string, value: string) => Promise<string>;
 
 async function titleCard(
-  material: EpisodeMaterial,
-  readings: readonly MaterialItem[],
+  material: DayMaterial,
+  readings: readonly Capture[],
   text: TextWriter,
   fontCard: string,
   fontCaption: string,
@@ -170,34 +192,34 @@ async function titleCard(
     .map((item) => `${item.reading?.value ?? ""}${item.reading?.unit ?? ""}`.trim())
     .filter(Boolean).join("  ·  ");
   const filters = [
-    drawText(await text("series", material.series.toUpperCase()), fontCard, 76, "white", "(w-text_w)/2", "640"),
-    drawText(await text("day", `DAY ${material.dayNumber}`), fontCaption, 230, ACCENT, "(w-text_w)/2", "760"),
-    drawText(await text("date", `${material.localDate}  ·  ${material.environmentName}`), fontCard, 40, "0xB8BEC6", "(w-text_w)/2", "1060"),
+    drawText(await text("series", material.world.name.toUpperCase()), fontCard, 76, "white", "(w-text_w)/2", "640"),
+    drawText(await text("day", `DAY ${material.world.dayNumber}`), fontCaption, 230, ACCENT, "(w-text_w)/2", "760"),
+    drawText(await text("date", material.world.localDate), fontCard, 40, THOUGHT_GREY, "(w-text_w)/2", "1060"),
   ];
   if (strip) filters.push(drawText(await text("strip", strip), fontCard, 48, "white", "(w-text_w)/2", "1140"));
   return filters;
 }
 
-async function endCard(material: EpisodeMaterial, text: TextWriter, fontCard: string): Promise<string[]> {
+async function endCard(material: DayMaterial, text: TextWriter, fontCard: string): Promise<string[]> {
   return [
     drawText(await text("brand", "animates.world"), fontCard, 84, ACCENT, "(w-text_w)/2", "860"),
-    drawText(await text("show", `${material.series} · a continuing story`), fontCard, 40, "0xB8BEC6", "(w-text_w)/2", "980"),
+    drawText(await text("show", `${material.world.name} · a continuing story`), fontCard, 40, THOUGHT_GREY, "(w-text_w)/2", "980"),
   ];
 }
 
-async function readingCard(item: MaterialItem, text: TextWriter, fontCard: string, fontCaption: string): Promise<string[]> {
+async function readingCard(item: Capture, text: TextWriter, fontCard: string, fontCaption: string): Promise<string[]> {
   const reading = item.reading;
   return [
-    drawText(await text("label", (reading?.label ?? item.text).toUpperCase()), fontCard, 56, "0xB8BEC6", "(w-text_w)/2", "520"),
+    drawText(await text("label", (reading?.label ?? item.text).toUpperCase()), fontCard, 56, THOUGHT_GREY, "(w-text_w)/2", "520"),
     drawText(await text("value", `${reading?.value ?? ""}${reading?.unit ?? ""}`), fontCaption, 240, ACCENT, "(w-text_w)/2", "640"),
     drawText(await text("source", `${item.source.toUpperCase()} · ${item.localTime}`), fontCard, 40, "white", "(w-text_w)/2", "960"),
   ];
 }
 
-function stampText(shot: Shot, item: MaterialItem, material: EpisodeMaterial): string {
-  const earlier = material.previousEpisodes.find((episode) => episode.coverItem?.id === item.id);
+function stampText(shot: Shot, item: Capture, material: DayMaterial): string {
+  const earlier = material.previousEpisodes.find((episode) => episode.cover?.key === item.key);
   const stamp = `${item.source.toUpperCase()} · ${item.localTime}`;
-  return shot.beat === "previously" && earlier ? `PREVIOUSLY · DAY ${earlier.dayNumber}\n${stamp}` : stamp;
+  return shot.part === "previously" && earlier ? `PREVIOUSLY · DAY ${earlier.dayNumber}\n${stamp}` : stamp;
 }
 
 function drawText(
@@ -207,7 +229,7 @@ function drawText(
   color: string,
   x: string,
   y: string,
-  box = false,
+  box: string | false = false,
   align?: "C",
 ): string {
   const options = [
@@ -222,8 +244,41 @@ function drawText(
     "expansion=none",
   ];
   if (align) options.push(`text_align=${align}`);
-  if (box) options.push("box=1", "boxcolor=black@0.55", `boxborderw=${Math.round(size * 0.35)}`);
+  if (box) options.push("box=1", `boxcolor=${box}`, `boxborderw=${Math.round(size * 0.35)}`);
   return `drawtext=${options.join(":")}`;
+}
+
+/** The line the speaker's name and caption end above: the bottom fifth of the frame stays clear (the platforms' own controls). */
+export const SAFE_BOTTOM = Math.round(HEIGHT * 0.8);
+const LABEL_SIZE = 60;
+const CAPTION_SIZES = [72, 64, 56, 50] as const;
+const CAPTION_CHARS_AT_72 = 22;
+const CAPTION_MAX_LINES = 4;
+const GAP = 18;
+/** The height drawtext gives one line of the caption font (its ascent and descent), as a share of the font size: measured for Anton. */
+const CAPTION_LINE_HEIGHT = 1.36;
+
+/**
+ * Where a caption and its speaker's name go: the caption at the largest size that fits in four lines (72, then 64, 56,
+ * down to 50, which stays readable), wrapped to the frame, its box's bottom on SAFE_BOTTOM, and the name's box just above.
+ * Heights follow drawtext: each line is CAPTION_LINE_HEIGHT of the font size, with line_spacing (0.18 of it) between lines
+ * and a box border (0.35 of it) all round. The render anchors the caption by drawtext's own text_h (`captionYExpression`), so
+ * its bottom is on the line whatever the font measures; the estimate places the name just above.
+ */
+export function captionLayout(line: string): Readonly<{
+  size: number; text: string; lines: number; captionY: number; captionYExpression: string; labelY: number; top: number; bottom: number;
+}> {
+  const at = (size: number) => wrap(line, Math.round((CAPTION_CHARS_AT_72 * 72) / size));
+  const size = CAPTION_SIZES.find((candidate) => at(candidate).split("\n").length <= CAPTION_MAX_LINES) ?? CAPTION_SIZES.at(-1)!;
+  const text = at(size);
+  const lines = text.split("\n").length;
+  const border = Math.round(size * 0.35);
+  const height = lines * Math.round(size * CAPTION_LINE_HEIGHT) + (lines - 1) * Math.round(size * 0.18);
+  const captionY = SAFE_BOTTOM - border - height;
+  const captionYExpression = `${SAFE_BOTTOM - border}-text_h`;
+  const labelBorder = Math.round(LABEL_SIZE * 0.35);
+  const labelY = captionY - border - GAP - labelBorder - LABEL_SIZE;
+  return { size, text, lines, captionY, captionYExpression, labelY, top: labelY - labelBorder, bottom: captionY + height + border };
 }
 
 /** Greedy word wrap for captions. */
@@ -248,7 +303,8 @@ async function writeText(dir: string, name: string, value: string): Promise<stri
   return path;
 }
 
-async function mediaSeconds(ffprobe: string, path: string): Promise<number> {
+/** A media file's length in seconds, by ffprobe. */
+export async function mediaSeconds(ffprobe: string, path: string): Promise<number> {
   const { stdout } = await run(ffprobe, ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path]);
   return Number.parseFloat(stdout.trim());
 }

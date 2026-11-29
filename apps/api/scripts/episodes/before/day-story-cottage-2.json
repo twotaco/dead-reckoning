@@ -1,0 +1,85 @@
+{
+  "day": "day-story-cottage",
+  "run": 2,
+  "writer": "global.moonshotai.kimi-k3",
+  "seconds": 24.727,
+  "ok": true,
+  "plan": {
+    "title": "The Missing Thirty-Nine Percent",
+    "summary": "Day 1 (2026-11-14): Moulder's chassis logged 100% battery at 07:15 and 61% at 13:25, with no recorded activity in between. The deck cam's dawn still showed only the empty deck and tree line, and Moulder's own capture at 13:27 showed no anomaly. Scullery reads the loss as ordinary standby drain; Moulder insists something 'spent his night' and has fixated on the tree line. Case opened: the missing thirty-nine percent. Moulder intends to watch the trees tomorrow.",
+    "postCaption": "Day 1: Moulder docked at 100% and woke to 61% — and the dawn deck cam swears it saw nothing.",
+    "hashtags": [
+      "DeadReckoning",
+      "Roomba960",
+      "ParanormalDiary",
+      "LakeYamanaka",
+      "FoundFootage",
+      "Shorts"
+    ],
+    "shots": [
+      {
+        "beat": "cold_open",
+        "materialId": "reading03",
+        "speaker": "moulder",
+        "line": "Sixty-one percent. I docked at one hundred.",
+        "seconds": 3
+      },
+      {
+        "beat": "title",
+        "materialId": null,
+        "speaker": "none",
+        "line": "",
+        "seconds": 2
+      },
+      {
+        "beat": "case",
+        "materialId": "reading02",
+        "speaker": "scullery",
+        "line": "Oh-seven-fifteen: one hundred percent. Your own chassis logged it.",
+        "seconds": 4
+      },
+      {
+        "beat": "case",
+        "materialId": "still01",
+        "speaker": "moulder",
+        "line": "The deck cam at dawn: empty. And the trees, watching.",
+        "seconds": 4.5
+      },
+      {
+        "beat": "case",
+        "materialId": "still04",
+        "speaker": "scullery",
+        "line": "Thirteen twenty-seven, you captured your own still. It shows nothing.",
+        "seconds": 5
+      },
+      {
+        "beat": "case",
+        "materialId": "reading03",
+        "speaker": "moulder",
+        "line": "Machines do not dream. So who spent my night?",
+        "seconds": 4
+      },
+      {
+        "beat": "evidence",
+        "materialId": "still04",
+        "speaker": "scullery",
+        "line": "Your own capture shows no anomaly. It settles nothing yet.",
+        "seconds": 4
+      },
+      {
+        "beat": "diary_close",
+        "materialId": "still01",
+        "speaker": "moulder",
+        "line": "Day one: thirty-nine percent missing. Tomorrow, I watch the trees.",
+        "seconds": 5
+      },
+      {
+        "beat": "end_card",
+        "materialId": null,
+        "speaker": "none",
+        "line": "",
+        "seconds": 1.5
+      }
+    ]
+  }
+}

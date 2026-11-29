@@ -11,6 +11,10 @@ Requirements here that a later story has taken over. The story named in a row is
 | Requirement | Replaced by | Date |
 |---|---|---|
 | 21.8 | [Share Daily Episodes to Instagram](../share-daily-episodes-to-instagram/requirements.md), Requirement 6 | 2026-11-20 |
+| 21.1 | [Episodes tell the World's story](../episodes-tell-the-world-s-story/requirements.md), Requirement 1 | 2026-11-27 |
+| 21.2 | [Episodes tell the World's story](../episodes-tell-the-world-s-story/requirements.md), Requirement 3 | 2026-11-27 |
+| 21.4 | [Episodes tell the World's story](../episodes-tell-the-world-s-story/requirements.md), Requirements 4 and 5 | 2026-11-27 |
+| 21.5 | [Episodes tell the World's story](../episodes-tell-the-world-s-story/requirements.md), Requirement 6 | 2026-11-27 |
 | 3.11 | [Mates choose when to speak](../mates-choose-when-to-speak/requirements.md), Requirements 1 and 2 | 2026-11-18 |
 | 3.12 | [Mates choose when to speak](../mates-choose-when-to-speak/requirements.md), Requirements 1 and 2 | 2026-11-18 |
 | 3.13 (the spending-alarm sentence) | [Mates choose when to speak](../mates-choose-when-to-speak/requirements.md), Requirement 7 | 2026-11-18 |

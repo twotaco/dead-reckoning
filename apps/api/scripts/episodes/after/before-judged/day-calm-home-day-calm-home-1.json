@@ -1,0 +1,20 @@
+{
+  "file": "day-calm-home-1.json",
+  "verdict": {
+    "scores": {
+      "story": 4,
+      "fitsWorld": 4,
+      "inCharacter": 5,
+      "grounded": 3,
+      "newcomer": 5
+    },
+    "added": [
+      "\"The tree line is suspiciously quiet.\" — the still description says nothing about suspicion or unusual quiet; it simply describes the deck and tree line.",
+      "\"I cleaned nothing — remember nothing.\" — the records show battery drop but never state Moulder cannot recall or that he tried to recall a cleaning run.",
+      "\"Something in this cottage is drawing power.\" — the records do not show Moulder suspecting the cottage is draining him; this motive is invented in the plan summary but absent from the actual material records.",
+      "\"Tomorrow I log hourly readings. Data first, ghosts second.\" — no record shows Scullery planning hourly readings or making this commitment; this is fabricated in the summary.",
+      "\"Moulder suspects the cottage itself is drawing power, possibly from him; Scullery reads it as ordinary self-discharge in a retired vacuum's aging cell.\" — the summary attributes beliefs and dialogue positions to both characters that appear nowhere in the material records."
+    ],
+    "notes": "The plan builds a genuinely entertaining, well-paced episode with strong character contrast (Moulder paranoid, Scullery empirical) and excellent newcomer accessibility — the cold open hook and X-Files–style dynamic work well. However, it invents significant narrative content: Moulder's suspicion that the cottage drains power, Scullery's self-discharge diagnosis, and the promise of hourly readings tomorrow are all fabricated from whole cloth. The actual records only show a dawn still, two battery readings (100% → 61%), and a chassis photo. The characters are perfectly voiced for their profiles, and the tone fits the World well, but the gap between what the records contain and what the lines claim is notable."
+  }
+}

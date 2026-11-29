@@ -2,32 +2,18 @@ import type { EpisodeRepository, TenantRepositories, TenantTransactionRunner } f
 import { describe, expect, it, vi } from "vitest";
 
 import { runDailyEpisode } from "../daily-job.js";
-import type { EpisodePlan } from "../types.js";
+import { fixtureRecords, fixtureStoredPlan as plan } from "../records.fixture.js";
 import { PLATFORM_NAMES } from "./platforms.js";
 
 /** The daily job hands the database one draft for each Platform every time, and never reads the World's accounts. */
 describe("the daily job and the post drafts (Requirement 4.1, 5.1)", () => {
-  const plan: EpisodePlan = { title: "The Deer Question", summary: "A deer, or not.", postCaption: "Day 3.", hashtags: ["deadreckoning"], shots: [] };
-
   it("passes a draft for every Platform with the finished episode, drafted from its post text", async () => {
     const finishEpisode = vi.fn(async () => ({ title: plan.title }));
     const touched: string[] = [];
     const repositories = new Proxy({
       episodes: {
         beginEpisode: async () => "e1",
-        loadDay: async () => ({
-          environment: { name: "Cottage", timeZone: "Asia/Tokyo" },
-          observations: [{
-            id: "o1", at: "2026-11-05T22:14:00.000Z", providerAlias: "Deck cam", observationType: "frame_change",
-            fact: { summary: "Something crossed the deck.", temperature: 7.25, humidity: 81 },
-            media: [{ id: "m1", kind: "still", mimeType: "image/jpeg", objectKey: "org/x/env/y/media/m1", capturedAt: "2026-11-05T22:14:00.000Z" }],
-          }],
-          turns: [{
-            id: "o1", at: "2026-11-05T22:15:00.000Z", inputKind: "genuine_physical",
-            record: { interpretations: [{ mateId: "m", content: [{ text: "Something is circling the cottage." }] }] },
-          }],
-          mateNames: { m: "Moulder" }, previousEpisodes: [],
-        }),
+        loadDay: async () => fixtureRecords(),
         endEpisode: async () => undefined,
         finishEpisode,
       } as unknown as EpisodeRepository,

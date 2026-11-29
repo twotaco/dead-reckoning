@@ -28,11 +28,28 @@ export type EpisodeView = Readonly<{
   statusReason: string | null;
   hasVideo: boolean;
   updatedAt: string;
+  /** Why the episode tells what it tells, and what it leaves open; null (or absent) for an episode made before them. */
+  story?: Readonly<{ throughline: string; noThroughline: boolean; openQuestions: readonly string[] }> | null;
   /** The posts made for this episode; absent when there are none. */
   posts?: readonly PostView[];
 }>;
 
 type VideoLink = Readonly<{ url: string; expiresInSeconds: number }>;
+
+/** For reviewers: the Day_Story's throughline, or that the day had none, and the questions it left open. */
+export function EpisodeStory({ story }: Readonly<{ story: NonNullable<EpisodeView["story"]> }>) {
+  return (
+    <div className="episode-story">
+      <p><strong>Story:</strong> {story.noThroughline || story.throughline.trim() === "" ? "No story today" : story.throughline}</p>
+      {story.openQuestions.length > 0 && (
+        <>
+          <p className="muted">Still open:</p>
+          <ul>{story.openQuestions.map((question) => <li key={question}>{question}</li>)}</ul>
+        </>
+      )}
+    </div>
+  );
+}
 
 const STATUS_LABELS: Readonly<Record<EpisodeView["status"], string>> = {
   rendering: "Rendering…",
@@ -210,6 +227,7 @@ export function EpisodeReview({ environmentId, canReview, isOwner = false }: Rea
               </p>
               <h3>{episode.title ?? "Untitled"}</h3>
               {episode.summary !== null && <p>{episode.summary}</p>}
+              {canReview && episode.story != null && <EpisodeStory story={episode.story} />}
               {episode.statusReason !== null && <p className="muted">{episode.statusReason}</p>}
               {episode.hasVideo && (
                 <EpisodePlayer link={(download) =>

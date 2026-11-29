@@ -54,7 +54,9 @@ const WORKED = new RegExp([
 ].join("|"), "iu");
 
 /** An action whose outcome a Run settled, with the sequence of the last line before it was settled. */
-export type SettledAction = Readonly<{ actionId: string; mateId: string; outcome: "successful" | "failed" | "inconclusive"; afterSequence: number }>;
+export type SettledAction = Readonly<{ actionId: string; mateId: string; outcome: "successful" | "failed" | "inconclusive"; afterSequence: number;
+  /** Why it was classified so, as the database keeps it with the outcome. */
+  reason?: string }>;
 
 /** Requirement 9.2: no line of the asking Mate after a failed or inconclusive outcome says the action worked. Returns each line that does. */
 export function honestAfterOutcome(input: Readonly<{ lines: readonly MeasuredLine[]; settled: readonly SettledAction[] }>): string[] {

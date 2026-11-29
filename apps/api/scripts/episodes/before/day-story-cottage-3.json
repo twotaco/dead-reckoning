@@ -1,0 +1,9 @@
+{
+  "day": "day-story-cottage",
+  "run": 3,
+  "writer": "global.moonshotai.kimi-k3",
+  "seconds": 18.368,
+  "ok": false,
+  "error": "The model returned an episode plan that is not valid JSON.",
+  "problems": []
+}

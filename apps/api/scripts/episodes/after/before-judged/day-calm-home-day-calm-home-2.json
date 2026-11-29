@@ -1,0 +1,19 @@
+{
+  "file": "day-calm-home-2.json",
+  "verdict": {
+    "scores": {
+      "story": 4,
+      "fitsWorld": 5,
+      "inCharacter": 5,
+      "grounded": 4,
+      "newcomer": 5
+    },
+    "added": [
+      "\"Six forty-one. The deck is clear; the tree line is not.\" — the still shows the deck and tree line but the records never say the tree line is 'not clear' or suspicious; this adds a claim not in the material.",
+      "\"Something fed on me, Scullery.\" — the records show the battery drop but no character thought or line about something 'feeding' on Moulder.",
+      "\"He's underlined 'tree line' twice.\" — no record shows Moulder underlining anything or keeping written notes.",
+      "\"Tomorrow: hourly readings.\" — no record shows Scullery scheduling hourly readings for the next day."
+    ],
+    "notes": "Strong episode structure: the cold open hooks immediately, the believer-vs-skeptic dynamic is well-drawn, and a newcomer would instantly grasp both characters. The title 'The Thirty-Nine Percent' is clever and fitting. Character voices are spot-on — Moulder paranoid and dramatic, Scullery dry and rational. The main weakness is fabrication: the plan invents several details (the tree line being suspicious, something 'feeding,' underlined notes, scheduled hourly readings) that aren't in the records. These inventions are plausible and in-character but still go beyond what the material actually contains. The story arc is well-shaped from the available data, turning a simple battery discharge into a compelling micro-mystery."
+  }
+}

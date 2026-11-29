@@ -6,7 +6,7 @@ A Daily Episode is finished, reviewed in the web app, and then goes nowhere. The
 
 This story lets the owner connect the World's own Instagram account and post each Daily Episode to it as a Reel. Instagram is the first Platform; Threads, X, YouTube and TikTok are later stories in the same epic, and each adds one Platform to what this story builds. The owner chooses **Ask** (a finished episode waits for the owner's approval) or **Auto** (it is posted as soon as it is finished). Each post gets a caption and hashtags drafted from the episode and cut to fit the Platform, which the owner can edit before approving. Each episode shows where it was posted, with a link to the post, or why a post failed, and a failed post can be tried again. The login is kept per World and is never shown again after it is saved; the owner can disconnect the account at any time. Setup tells the owner what Instagram needs before it allows posting.
 
-The story is in the epic [Feed Management](../../../docs/epics/feed-management.md). It builds on the Daily Episode pipeline built under the frozen Dead Reckoning spec (Requirements 21.1 to 21.9), which it does not redesign.
+The story is in the epic [Feed Management](../../../docs/epics/feed-management.md). It builds on the Daily Episode pipeline built under the frozen Dead Reckoning spec (Requirements 21.1 to 21.9), which it does not redesign. What an episode tells is now the story [Episodes tell the World's story](../episodes-tell-the-world-s-story/requirements.md), which replaces Requirements 21.1, 21.2, 21.4 and 21.5. A post still takes its caption and hashtags from the episode's post text, so that story changes nothing here.
 
 This story replaces **Dead Reckoning Requirement 21.8**: "WHEN a draft is ready, THE World_Page SHALL let the owner watch, download, approve, regenerate, or discard it, and THE Dead_Reckoning_System SHALL NOT publish an episode automatically." Requirement 6 below restates it in full: the owner still watches, downloads, approves, regenerates and discards a draft, and nothing is published unless the owner connected that account and chose Auto for it, or approved that post. The "Replaced requirements" table in the frozen spec gets one row for 21.8.
 
@@ -24,7 +24,7 @@ This story includes:
 
 This story excludes:
 
-- any change to how an episode is planned, voiced, rendered or approved as an episode (Requirement 21.1 to 21.7 and 21.9 stand);
+- any change to how an episode is planned, voiced, rendered or approved as an episode (Requirements 21.3, 21.6, 21.7 and 21.9 stand, and Episodes tell the World's story owns 21.1, 21.2, 21.4 and 21.5);
 - posting anything that is not a finished Daily Episode, such as stills, clips or Channel lines;
 - reading anything back from a platform: comments, counts, followers;
 - scheduling a post for a later time, and posting one episode to one account more than once;
