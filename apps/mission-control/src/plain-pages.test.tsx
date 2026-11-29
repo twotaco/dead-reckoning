@@ -85,6 +85,18 @@ describe("Sign-in", () => {
     expect(daytime).not.toContain("focus-ghost");
   });
 
+  it("lets someone who was given a password sign in with it", () => {
+    const linkFirst = renderToStaticMarkup(<SignIn session={signedOut} navigate={navigate} />);
+    expect(linkFirst).toContain(">I have a password</button>");
+    expect(linkFirst).not.toContain("sign-in-password");
+    const html = renderToStaticMarkup(<SignIn session={signedOut} navigate={navigate} initialWithPassword />);
+    expect(html).toContain('<input id="sign-in-email" type="email"');
+    expect(html).toContain('<input id="sign-in-password" type="password"');
+    expect(html).toContain(">Sign in</button>");
+    expect(html).toContain(">Email me a link instead</button>");
+    expect(html).not.toContain(">Email me a link</button>");
+  });
+
   it("says where the link went once it is sent", () => {
     const html = renderToStaticMarkup(<SignIn session={signedOut} navigate={navigate} initialSentTo="maker@example.com" />);
     expect(html).toContain("Check maker@example.com for your sign-in link. You can close this tab.");

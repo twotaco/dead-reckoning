@@ -15,7 +15,7 @@ import {
   needsLogin, RemoteUnlockNote, REMOTE_UNLOCK, TapoSilentNote, TapoSteps, TuyaSteps, useGateways,
   type GatewaySummary,
 } from "./Gateways.js";
-import { apiRequest, sendSignInLink, type SessionState } from "./session.js";
+import { apiRequest, sendSignInLink, signInWithPassword, type SessionState } from "./session.js";
 import { BoundedPermission, useBoundedMovement, type MovementCapabilityView } from "./BoundedMovement.js";
 import {
   AdvancedFold, useTriggerSettings, Connection, ConnectionTest, DeviceActivity, DeviceChannelFeed, DeviceTabBar, DeviceTabPanel, Fold, SafetyStatus,
@@ -95,13 +95,17 @@ function CastPicture() {
   );
 }
 
-export function SignIn({ session, navigate, initialSentTo }: Readonly<{
+export function SignIn({ session, navigate, initialSentTo, initialWithPassword = false }: Readonly<{
   session: SessionState;
   navigate: Navigate;
   /** For tests: the link already sent to this address. */
   initialSentTo?: string;
+  /** For tests: the form opens on email and password. */
+  initialWithPassword?: boolean;
 }>) {
   const [email, setEmail] = useState(initialSentTo ?? "");
+  const [password, setPassword] = useState("");
+  const [withPassword, setWithPassword] = useState(initialWithPassword);
   const [status, setStatus] = useState<"idle" | "sending" | "sent">(initialSentTo === undefined ? "idle" : "sent");
   const [error, setError] = useState<string>();
 
@@ -110,12 +114,23 @@ export function SignIn({ session, navigate, initialSentTo }: Readonly<{
     setError(undefined);
     setStatus("sending");
     try {
+      if (withPassword) {
+        await signInWithPassword(email.trim(), password);
+        window.location.assign("/my-worlds");
+        return;
+      }
       await sendSignInLink(email.trim(), "/my-worlds");
       setStatus("sent");
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Couldn't send the link.");
+      setError(failure instanceof Error ? failure.message : withPassword ? "Couldn't sign in." : "Couldn't send the link.");
       setStatus("idle");
     }
+  }
+
+  function switchMethod() {
+    setWithPassword(!withPassword);
+    setPassword("");
+    setError(undefined);
   }
 
   const card = session.kind === "signed_in" ? (
@@ -132,21 +147,41 @@ export function SignIn({ session, navigate, initialSentTo }: Readonly<{
   ) : (
     <>
       <h1>Sign in to Animates</h1>
-      <p>
-        We'll email you a sign-in link. New here? The same link creates your account, and then you can set up your
-        own world.
-      </p>
+      {withPassword ? (
+        <p>Sign in with the email and password you were given.</p>
+      ) : (
+        <p>
+          We'll email you a sign-in link. New here? The same link creates your account, and then you can set up your
+          own world.
+        </p>
+      )}
       {status === "sent" ? (
         <p className="notice" role="status">Check {email.trim()} for your sign-in link. You can close this tab.</p>
       ) : (
         <form className="pp-email" onSubmit={submit}>
           <label htmlFor="sign-in-email">Email</label>
-          <div>
-            <input id="sign-in-email" type="email" required autoComplete="email" value={email}
-              onChange={(event) => setEmail(event.target.value)} />
-            <button type="submit" disabled={status === "sending"} data-own-feedback="">{status === "sending" ? "Sending…" : "Email me a link"}</button>
-          </div>
+          {withPassword ? (
+            <>
+              <input id="sign-in-email" type="email" required autoComplete="username" value={email}
+                onChange={(event) => setEmail(event.target.value)} />
+              <label htmlFor="sign-in-password">Password</label>
+              <div>
+                <input id="sign-in-password" type="password" required autoComplete="current-password" value={password}
+                  onChange={(event) => setPassword(event.target.value)} />
+                <button type="submit" disabled={status === "sending"} data-own-feedback="">{status === "sending" ? "Signing in…" : "Sign in"}</button>
+              </div>
+            </>
+          ) : (
+            <div>
+              <input id="sign-in-email" type="email" required autoComplete="email" value={email}
+                onChange={(event) => setEmail(event.target.value)} />
+              <button type="submit" disabled={status === "sending"} data-own-feedback="">{status === "sending" ? "Sending…" : "Email me a link"}</button>
+            </div>
+          )}
           {error !== undefined && <p className="form-error" role="alert">{error}</p>}
+          <button type="button" className="link-button pp-switch" onClick={switchMethod}>
+            {withPassword ? "Email me a link instead" : "I have a password"}
+          </button>
         </form>
       )}
     </>

@@ -80,6 +80,14 @@ export async function sendSignInLink(email: string, returnPath: string): Promise
   if (error) throw new Error(error.message);
 }
 
+/** Signs in an account that was given a password, such as one made for a judge or a tester. */
+export async function signInWithPassword(email: string, password: string): Promise<void> {
+  const supabase = await supabaseClient();
+  if (supabase === null) throw new Error("Sign-in isn't available on this server.");
+  const { error } = await supabase.auth.signInWithPassword({ email, password });
+  if (error) throw new Error(error.message === "Invalid login credentials" ? "That email and password don't match." : error.message);
+}
+
 export async function signOut(): Promise<void> {
   const supabase = await supabaseClient();
   await supabase?.auth.signOut();
