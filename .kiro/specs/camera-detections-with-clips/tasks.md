@@ -133,5 +133,6 @@ Rules for every group:
   - [x] 4.2 Give `ClipMedia` an `ofDetection` map. `entryMedia()` and `channelEntry()` play it on a Mate's line that cites the detection, when the Mate's Body took it and the line has no clip of its own. Both member views fetch it with the clip ids.
   - [x] 4.3 Tests: `packages/postgres/src/clips-in-the-channel.integration.test.ts` (the read, in the World only, newest available, hidden senses) and `apps/api/src/camera-detections.test.ts` (which lines play it).
   - [x] 4.4 Run the checks.
-  - [ ] 4.5 Owner: after deploy, open the Channel and confirm the next detection's line plays its clip.
+  - [x] 4.5 Owner: after deploy, open the Channel and confirm the next detection's line plays its clip.
+    - Confirmed by the owner on 29 November 2026, after deploying 9a6f14c: Deep Focus's 04:56 line plays the clip that arrived a second after it.
 
