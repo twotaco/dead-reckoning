@@ -37,11 +37,11 @@ describe("the age of a Tuya reading", () => {
 
 describe("an old reading and triggers", () => {
   it("wakes no one, while a new reading over the threshold does", () => {
-    expect(evaluateTrigger(tuya(5), hot, {}, NOW).fires).toBe(true);
-    expect(evaluateTrigger(tuya(500), hot, {}, NOW)).toMatchObject({ fires: false, reason: "An old reading." });
+    expect(evaluateTrigger(tuya(5), null, hot, {}, NOW).fires).toBe(true);
+    expect(evaluateTrigger(tuya(500), null, hot, {}, NOW)).toMatchObject({ fires: false, reason: "An old reading." });
   });
 
   it("is unchanged when no clock is given", () => {
-    expect(evaluateTrigger(tuya(500), hot).fires).toBe(true);
+    expect(evaluateTrigger(tuya(500), null, hot).fires).toBe(true);
   });
 });

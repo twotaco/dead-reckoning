@@ -12,6 +12,7 @@ const databaseUrl = process.env.POSTGRES_TEST_DATABASE_URL;
 const describeDatabase = databaseUrl ? describe : describe.skip;
 
 const MIGRATION = new URL("../migrations/1762100000057_tuya_cloud_gateway.sql", import.meta.url);
+const LATER_TRIGGERS_MIGRATION = new URL("../migrations/1762100000096_pass_on_readings_that_changed.sql", import.meta.url);
 const migrations = (name: string) => readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8");
 
 const seed = Object.freeze({
@@ -544,6 +545,8 @@ describeDatabase("PostgreSQL: Tuya devices through the Gateway (the database)", 
       expect(before.lock).toContain(UNLOCK);
 
       await client.query("BEGIN");
+      // 096 came later and refuses 057's event trigger on the lock's state, so its Down runs first, as a real rollback would.
+      await client.query(laterTriggersDown());
       await client.query(down);
       const after = await state();
       await client.query("ROLLBACK");
@@ -600,4 +603,10 @@ async function cleanup(pool: Pool): Promise<void> {
   await pool.query("DELETE FROM app.environment WHERE name LIKE 'Tuya gateway test%'");
   await pool.query("DELETE FROM app.membership WHERE user_id = $1", [ids.operator]);
   await pool.query("DELETE FROM app.app_user WHERE id = $1", [ids.operator]);
+}
+
+/** The Down section of 1762100000096 (Pass on readings that changed), whose trigger check refuses older entries. */
+function laterTriggersDown(): string {
+  const sql = readFileSync(LATER_TRIGGERS_MIGRATION, "utf8");
+  return sql.slice(sql.indexOf("-- Down Migration"));
 }

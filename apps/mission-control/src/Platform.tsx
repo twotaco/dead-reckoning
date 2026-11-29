@@ -203,6 +203,8 @@ export type WorldView = Readonly<{
       }> | null;
       /** The latest physical action on it (Try it, or a Mate's); members only. */
       lastAction?: DeviceActionView | null;
+      /** What makes it tell the World: each capability on it with a trigger; members only, and absent from an older server. */
+      triggers?: readonly DeviceTriggerView[];
       /** Where a camera that turns may look; null or absent for any other device, and for the public. */
       steering?: SteeringView | null;
       /** A board's voice: its speaker and microphones and the owner's settings; null or absent without them, and for the public. */
@@ -596,6 +598,22 @@ export type ChannelEntry = Readonly<{
 
 /** Steer gateway cameras: a camera's saved views, the owner's ranges, where it points and whether it moves on its own. */
 /** A board's voice and sense of motion: a device's speaker and microphones, as the card shows them. */
+/**
+ * Pass on readings that changed: one capability's trigger. `watches` says in plain words what it watches for with the
+ * owner's settings in force; `default` is the registry's; `yours` is the owner's setting, or null while it is the default.
+ */
+export type DeviceTriggerView = Readonly<{
+  capability: string;
+  label: string;
+  kind: "event" | "threshold" | "value";
+  watches: string;
+  default: Readonly<{ below?: number; above?: number; values?: readonly string[] }>;
+  yours: Readonly<{ enabled?: boolean; below?: number; above?: number; values?: readonly string[] }> | null;
+  /** The values the registry lists for a value trigger, to choose from; absent when it lists none. */
+  options?: readonly string[];
+  enabled: boolean;
+}>;
+
 export type VoiceView = Readonly<{
   /** The speak capability's name, or null without a speaker. */
   speaker: string | null;

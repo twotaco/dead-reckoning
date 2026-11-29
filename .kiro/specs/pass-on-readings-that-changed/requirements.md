@@ -45,7 +45,7 @@ This story excludes:
 
 - any change to the Gateway, a board agent, or what or how often a device reports. The routine reading stays;
 - any change to Events (`reports: "event"`, a board's knock or tip, a camera's motion): each occurrence still fires;
-- a robot's state reading. Its board sends one only when something happens (stuck, an error, bin full, back on the dock), so it is an Event, and is marked as one;
+- a robot's state reading. Its board sends one only when something happens (stuck, an error, bin full, back on the dock), so it fires every time, as now. It stays a State, so its Mate is still told its latest battery and phase (A Mate knows its Body, Requirement 1.7), and its trigger says the device sends it only when something happens (Requirement 2.5);
 - reminders while a reading stays in its condition, such as a low battery repeated each day;
 - alerts that reach a person outside Animates (Complete approvals and mobile alerting);
 - an agent changing triggers through the Animates MCP;
@@ -93,7 +93,8 @@ This story excludes:
 1. A registry entry SHALL be able to declare a Value_Trigger on a read capability, with the values it watches for and a short summary of what it watches for.
 2. A reading SHALL be in a Value_Trigger's Watched_Condition when its value equals one of the named values. Values SHALL be compared as text, ignoring case and surrounding spaces.
 3. WHEN a Value_Trigger names no values, THE Dead_Reckoning_System SHALL fire it whenever a reading's value differs from the Previous_Reading's, and SHALL NOT fire it for the first reading.
-4. A registry entry SHALL NOT declare an Event_Trigger on a State_Capability. THE registry's checks SHALL refuse an entry that does.
+4. A registry entry SHALL NOT declare an Event_Trigger on a State_Capability, except as Requirement 2.5 allows. THE registry's checks SHALL refuse an entry that does.
+5. An Event_Trigger MAY be declared on a State_Capability whose device sends a reading only when something happens, when the trigger itself says so. THE registry's checks SHALL accept it only with that statement. (Owner, 28 November 2026: chosen for a robot's state reading, so its Mate keeps being told its latest state.)
 
 ### Requirement 3: A Card says what is true of its reading
 
@@ -135,7 +136,7 @@ This story excludes:
    - on its battery state, a Value_Trigger watching for `low`;
    - on its battery percentage, a Threshold_Trigger below 20.
 2. A plug's or light's power reading SHALL declare a Value_Trigger that names no values, so it is Passed_On when the power goes on or off and not on a routine reading.
-3. EVERY other registry entry that declares an Event_Trigger on a State_Capability SHALL be corrected in the same way. A capability whose device sends a reading only when something happens, such as a robot's state reading, a board's knock or a camera's motion, is an Event, and its entry SHALL say so.
+3. EVERY other registry entry that declares an Event_Trigger on a State_Capability SHALL be corrected in the same way. A capability whose device sends a reading only when something happens, such as a board's knock, a camera's motion or what a board heard, is an Event, and its entry SHALL say so. A robot's state reading is handled by Requirement 2.5.
 4. THE correction SHALL reach the devices already installed, and SHALL keep each device's Trigger_Settings, except a setting that no longer applies to its corrected Trigger, which SHALL be dropped.
 
 ### Requirement 6: It is proved on the real World

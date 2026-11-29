@@ -73,7 +73,10 @@ export {
   type DeviceBodyFact,
   type DeviceBodySearch,
   type DeviceSteering,
+  type DeviceTrigger,
+  type DeviceTriggerSetting,
   type DeviceViewRecord,
+  deviceTriggers,
   type RegistryDeviceModel,
   type SettingRangeRecord,
   type TimelineRecord,
@@ -198,6 +201,7 @@ export {
   type NewChannelMessage,
   type NewMateThought,
   type ObservationRouting,
+  type TriggerJudgementRecord,
   type WorldDirection,
 } from "./channel-repository.js";
 

@@ -38,7 +38,7 @@ import {
 } from "@dead-reckoning/application";
 import type {
   ChannelCapability, ChannelMate, ChannelMessageRecord, ChannelObservation, ClaimedWork, MateThoughtRecord, NewMateThought, PendingWorkKind, TenantRepositories,
-  TenantTransactionRunner, VerifiedPrincipalContext, WorldDecision, WorldFact,
+  TenantTransactionRunner, TriggerJudgementRecord, VerifiedPrincipalContext, WorldDecision, WorldFact,
 } from "@dead-reckoning/postgres";
 
 import { DECISION_HISTORY_GIVEN, DeviceActionError, FACT_HISTORY_GIVEN } from "@dead-reckoning/postgres";
@@ -249,6 +249,7 @@ async function play(file: string): Promise<Played> {
   const now = () => new Date(clock).toISOString();
   const messages: ChannelMessageRecord[] = [];
   const observations = new Map<string, ChannelObservation>();
+  const judgements = new Map<string, TriggerJudgementRecord>();
   let summary: { summary: string; throughSequence: number } | null = null;
   let factCount = 0;
   const worldFacts: WorldFact[] = [];
@@ -299,6 +300,12 @@ async function play(file: string): Promise<Played> {
         const alias = aliasOf(providerId);
         if (!scene.bodies[alias]) return null;
         return { providerAlias: alias, mateId: mateOn(providerId)?.id ?? null, capabilities: scene.bodies[alias], triggerSettings: {} };
+      },
+      // What was last judged of each State, as the device's row holds it: a later reading replaces it, an earlier one does not.
+      takeTriggerJudgement: async (_env: string, providerId: string, capability: string) => judgements.get(`${providerId} ${capability}`) ?? null,
+      recordTriggerJudgement: async (_env: string, providerId: string, capability: string, judgement: TriggerJudgementRecord) => {
+        const held = judgements.get(`${providerId} ${capability}`);
+        if (held === undefined || Date.parse(judgement.at) > Date.parse(held.at)) judgements.set(`${providerId} ${capability}`, judgement);
       },
       direction: async () => ({ name: config.name, description: config.description, scenario: config.director.scenario,
         heartbeatMinutes: config.director.heartbeatMinutes ?? null, actsOnItsOwn: config.director.actsOnItsOwn === true, timeZone: config.timeZone ?? "UTC" }),
