@@ -22,7 +22,7 @@ import { draftPost, fitsLimit, PLATFORMS, PLATFORM_NAMES, PostError, type Platfo
 import type { ChannelMessageRecord, PostMode } from "@dead-reckoning/postgres";
 
 import {
-  CHANNEL_PAGE, channelEntry, deviceActionView, deviceConnected, entryMedia, GATEWAY_ONLINE_MS, projectWorld, proposalView, viewPicture,
+  CHANNEL_PAGE, channelEntry, clipsOf, deviceActionView, deviceConnected, entryMedia, GATEWAY_ONLINE_MS, projectWorld, proposalView, viewPicture,
   type ChannelPageView, type ClipMedia, type MateContinuityView, type ProposalView, type WorldView,
 } from "./animates-world.js";
 import { installCommand, MAX_STILL_BYTES, newPairingCode } from "./controllers.js";
@@ -263,21 +263,6 @@ export type DeviceClipView = Readonly<{
 
 /** How many of a device's clips its page lists. */
 export const DEVICE_CLIPS = 10;
-
-/**
- * Which of the lines' media are clips, and the clip of each detection a Mate's line cites, so the line plays it once it
- * has arrived (Camera detections with clips, Requirement 5.5); nothing to look up for lines that carry or cite nothing.
- */
-async function clipsOf(repositories: TenantRepositories, environmentId: string, lines: readonly ChannelMessageRecord[]): Promise<Readonly<{
-  ids: ReadonlySet<string>; ofDetection: NonNullable<ClipMedia["ofDetection"]>;
-}>> {
-  const mediaIds = lines.flatMap((line) => line.mediaIds);
-  const cited = lines.filter((line) => line.senderKind === "mate").flatMap((line) => line.observationIds);
-  return {
-    ids: mediaIds.length === 0 ? new Set() : await repositories.channel.clipIds(environmentId, mediaIds),
-    ofDetection: cited.length === 0 ? new Map() : await repositories.channel.detectionClips(environmentId, cited),
-  };
-}
 
 /** The members' route that gives a short-lived link to play a clip. */
 export function memberClipPath(environmentId: string): (mediaId: string) => string {

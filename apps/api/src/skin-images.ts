@@ -75,6 +75,8 @@ export const memberImagePath = (environmentId: string) => (imageId: string) =>
 export const publicImagePath = (imageId: string) => `/api/world/skin/${imageId}.jpg`;
 /** Where a device's still loads from: the public world, or a member's world. */
 export const publicStillPath = (mediaId: string) => `/api/world/stills/${mediaId}.jpg`;
+/** Where a visitor asks for a short-lived link to a clip a public line shows. */
+export const publicClipPath = (clipId: string) => `/api/world/clips/${clipId}`;
 export const memberStillPath = (environmentId: string) => (mediaId: string) =>
   `/api/worlds/${environmentId}/stills/${mediaId}.jpg`;
 

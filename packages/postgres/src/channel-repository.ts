@@ -289,6 +289,12 @@ export interface ChannelRepository {
    * Channel is public, Requirement 3.6).
    */
   publicStillKey(environmentId: string, mediaId: string, from: string): Promise<string | null>;
+  /**
+   * An available clip that a line at or after `from` shows, with the seconds from its detection to its first frame: one
+   * the line carries, or the newest clip of a detection a Mate's line cites when that Mate's Body took it and the sense is
+   * not hidden or switched off. Null for any other clip (Camera detections with clips, Requirement 9).
+   */
+  publicClipKey(environmentId: string, clipId: string, from: string): Promise<Readonly<{ objectKey: string; startsAfterSeconds: number | null }> | null>;
   /** The object key of the first available clip among the given media ids, or null. */
   clipKey(environmentId: string, mediaIds: readonly string[]): Promise<string | null>;
   /** The object key of the first available clip linked to a detection Observation via observation_id, or null. */
@@ -1110,6 +1116,41 @@ export class PgChannelRepository implements ChannelRepository {
       LIMIT 1
     `, [this.context.organizationId, environmentId, mediaId, from, mediaId.toLowerCase()]);
     return result.rows[0] ? String(result.rows[0].object_key) : null;
+  }
+
+  async publicClipKey(environmentId: string, clipId: string, from: string): Promise<Readonly<{ objectKey: string; startsAfterSeconds: number | null }> | null> {
+    this.#assertScope(environmentId);
+    if (!UUID.test(clipId)) return null;
+    const result = await this.client.query<Row>(`
+      SELECT c.object_key, c.captured_offset_seconds FROM app.media_object AS c
+      WHERE c.organization_id = $1 AND c.environment_id = $2 AND c.id = $3::uuid
+        AND c.media_kind = 'clip' AND c.mime_type = 'video/mp4' AND c.status = 'available'
+        AND (
+          -- A clip a public line carries.
+          EXISTS (SELECT 1 FROM app.channel_message AS m
+            WHERE m.organization_id = $1 AND m.environment_id = $2 AND m.created_at >= $4::timestamptz
+              AND $3::uuid = ANY (m.media_ids))
+          -- A detection's newest clip, on a public line its own Mate said citing it (Requirement 5.5), as detectionClips finds it.
+          OR EXISTS (SELECT 1 FROM app.observation AS o
+            JOIN app.embodiment AS e
+              ON e.organization_id = o.organization_id AND e.environment_id = o.environment_id AND e.provider_id = o.provider_id
+            JOIN app.channel_message AS m
+              ON m.organization_id = o.organization_id AND m.environment_id = o.environment_id
+             AND m.sender_kind = 'mate' AND m.sender_mate_id = e.mate_id AND o.id = ANY (m.observation_ids)
+            WHERE o.organization_id = $1 AND o.environment_id = $2 AND o.id = c.observation_id
+              AND m.created_at >= $4::timestamptz
+              AND NOT EXISTS (SELECT 1 FROM app.provider_capability AS h
+                WHERE h.provider_id = o.provider_id AND h.name = o.observation_type
+                  AND (h.hidden_by_owner OR (NOT h.owner_enabled AND h.kind IN ('read', 'query'))) AND h.removed_at IS NULL)
+              AND NOT EXISTS (SELECT 1 FROM app.media_object AS newer
+                WHERE newer.organization_id = c.organization_id AND newer.environment_id = c.environment_id
+                  AND newer.observation_id = c.observation_id AND newer.media_kind = 'clip' AND newer.status = 'available'
+                  AND (newer.created_at > c.created_at OR (newer.created_at = c.created_at AND newer.id < c.id))))
+        )
+    `, [this.context.organizationId, environmentId, clipId, from]);
+    const row = result.rows[0];
+    if (row === undefined) return null;
+    return { objectKey: String(row.object_key), startsAfterSeconds: row.captured_offset_seconds === null ? null : Number(row.captured_offset_seconds) };
   }
 
   async clipKey(environmentId: string, mediaIds: readonly string[]): Promise<string | null> {

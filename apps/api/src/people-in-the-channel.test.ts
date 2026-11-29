@@ -545,6 +545,9 @@ describe("People in the Channel: the public World", () => {
             const earlier = lines.filter((item) => item.sequence < before);
             return { lines: earlier.slice(-limit), more: earlier.length > limit };
           },
+          // Support only: the public Channel asks which of its lines' media are clips (Camera detections with clips, Requirement 9).
+          clipIds: async () => new Set<string>(),
+          detectionClips: async () => new Map(),
         },
         deviceActions: { proposals: async () => [] },
       } as unknown as TenantRepositories),

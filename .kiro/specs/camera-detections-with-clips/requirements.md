@@ -53,7 +53,7 @@ This story builds on, and does not redefine:
 
 ### Requirement 3: Upload the clip to private storage
 
-**User Story:** As an owner, I want clips stored privately with a size cap, so that my storage stays bounded and no clip is public.
+**User Story:** As an owner, I want clips stored privately with a size cap, so that my storage stays bounded and no clip's file is public. A clip is only ever played through a short-lived link (Requirements 4 and 9).
 
 #### Acceptance Criteria
 
@@ -75,7 +75,7 @@ This story builds on, and does not redefine:
 4. FROM the Channel, WHEN a message carries a clip (via its `mediaIds`), THE Clip_Player SHALL be shown inline in the message, in the same position as a picture.
 5. THE Clip_Player SHALL be an HTML `<video>` element that requests the signed URL on demand (not on page load), loads it via the same fetch-and-proxy pattern the episode player uses, and respects `prefers-reduced-motion` for its play/pause control.
 6. THE Clip_Player SHALL never autoplay; the maker or member taps or clicks to play.
-7. A MEMBER or OWNER calling the clip play route SHALL receive the signed URL. A caller without environment access SHALL receive 404 ("World not found"), as on every other member route, so a non-member cannot tell whether the World exists.
+7. A MEMBER or OWNER calling the clip play route SHALL receive the signed URL. A caller without environment access SHALL receive 404 ("World not found"), as on every other member route, so a non-member cannot tell whether the World exists. A visitor plays a clip on a public line through the public World's own route instead (Requirement 9).
 
 ### Requirement 5: Share a clip in the Channel
 
@@ -87,7 +87,7 @@ This story builds on, and does not redefine:
 2. A CHANNEL entry that carries a clip SHALL show the Clip_Player in the same position as a picture, using the same inline sizing.
 3. MATES SHALL continue to perceive the still of a detection, not the clip; the clip's mediaId does not reach a Mate's perception unless the Mate explicitly includes it in a message it sends.
 4. THE channel-work module's character prompt SHALL list the clip's mediaId alongside the still's when both are associated with the detection's Observation (the still via `observation.media_ids`, the clip via `media_object.observation_id`), so a Mate can choose to share it. THE Demo_Set SHALL run three times and pass before this requirement is marked done in deploy.
-5. WHEN a detection's clip becomes available, THE member's Channel SHALL play it on the line the Mate whose Body took it said citing that detection, in the same position as a clip the Mate shared, unless that line already carries a clip. IT SHALL be found when the Channel is read, so a clip that arrives after its line still plays there, and the stored line, what any Mate is given, and the public Channel stay as they are. A detection that no line of that Mate cites keeps its clip on the device page.
+5. WHEN a detection's clip becomes available, THE member's Channel SHALL play it on the line the Mate whose Body took it said citing that detection, in the same position as a clip the Mate shared, unless that line already carries a clip. IT SHALL be found when the Channel is read, so a clip that arrives after its line still plays there, and the stored line, what any Mate is given, and the public Channel's lines stay as they are; a visitor plays it on a public line as Requirement 9 says. A detection that no line of that Mate cites keeps its clip on the device page.
 
 ### Requirement 6: Agent connections can list clips
 
@@ -123,3 +123,18 @@ This story builds on, and does not redefine:
 2. WHEN a device is not reachable or its still check has not passed, THE Gateway SHALL not attempt to record a clip for it.
 3. ONE failing device's clip recording SHALL never stop other devices' clips or detections.
 4. THE Gateway SHALL never upload a clip for a device that has since been unassigned from it.
+
+### Requirement 9: A visitor plays a clip on a public line
+
+Added by the owner on 30 November 2026. A visitor to a public Channel saw a broken picture where a Mate had shared a clip, because the public Channel did not know the media was a clip. A clip follows the same rule as a picture: a visitor sees it only on a line they can already see.
+
+**User Story:** As a visitor to a World whose Channel is public, I want to play a clip a Mate shared on a public line, so that I see the same footage the members see on that line.
+
+#### Acceptance Criteria
+
+1. THE public Channel, in the World view and in its earlier-lines page, SHALL show a clip in the Clip_Player on a public line that carries it, and SHALL play a detection's clip on a public Mate line as Requirement 5.5 says, in the same position as for a member. A clip SHALL never be shown as a picture.
+2. THE public API SHALL provide `GET /api/world/clips/:clipId`, which returns a time-limited signed URL for the clip, valid for 5 minutes, with the seconds before its first frame, as the members' route does.
+3. THE route SHALL give the link only for an available clip that a public line shows: one in the `mediaIds` of a line at or after the Channel's public time, or the newest available clip of a detection that a Mate line at or after that time cites, when that Mate's Body took it and the sense is not hidden or switched off by the owner.
+4. FOR any other clip, any clip while the Channel is private, or any id that is not a clip, THE route SHALL answer 404 "Not found.", the same as for a still a visitor may not see, so a visitor cannot tell a hidden clip from a missing one.
+5. THE clip's file SHALL stay in the World's private storage; the visitor gets only the short-lived link, and only when they press play.
+6. WHEN the owner makes the Channel private or moves its public time later, THE route SHALL stop giving links for the clips of the lines no longer public, on the next request.

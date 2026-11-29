@@ -250,6 +250,16 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
     return sendImage(reply, image, "public, max-age=300");
   });
 
+  // A clip a public line of the public world's Channel shows (Camera detections with clips, Requirement 9).
+  api.get<{ Params: { clipId: string } }>("/api/world/clips/:clipId", async (request, reply) => {
+    const clip = options.world?.clip !== undefined
+      ? await options.world.clip(request.params.clipId).catch(() => null)
+      : null;
+    if (clip === null) return reply.code(404).send({ status: "error", message: "Not found." });
+    // The link expires, so the answer is never kept.
+    return reply.header("cache-control", "no-store").send(clip);
+  });
+
   api.get("/api/config", async () => ({
     auth: options.publicConfig ?? null,
     // Said only when the fixture flow is reachable, so anyone checking a deploy can see fixture data is being served.

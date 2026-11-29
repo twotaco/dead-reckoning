@@ -136,3 +136,12 @@ Rules for every group:
   - [x] 4.5 Owner: after deploy, open the Channel and confirm the next detection's line plays its clip.
     - Confirmed by the owner on 29 November 2026, after deploying 9a6f14c: Deep Focus's 04:56 line plays the clip that arrived a second after it.
 
+- [ ] 5. A visitor plays a clip on a public line (Requirement 9, added by the owner on 30 November 2026)
+  - [x] 5.1 Add `ChannelRepository.publicClipKey(environmentId, clipId, from)` as in the design, and its database tests in `packages/postgres/src/public-clips.integration.test.ts`: a shared clip on a public line, a detection's clip on its Mate's public line, and none for a clip on an earlier line, another World's clip, an older clip of the same detection, a clip from a hidden sense, a line by another Mate, or a still.
+  - [x] 5.2 Move `clipsOf` to `animates-world.ts`. Give the public World view and the public earlier-lines page `ClipMedia` with `publicClipPath`. Add `PgWorldService.clip(clipId)` and `GET /api/world/clips/:clipId`.
+  - [x] 5.3 API tests in `apps/api/src/choose-when-the-channel-is-public.test.ts`: a public line's clip has a `clipUrl` and no `pictureUrl`; the route gives a link for it, and 404 "Not found." for a clip not on a public line and while the Channel is private.
+  - [x] 5.4 Run the checks.
+    - 30 November 2026: build and lint pass; on a fresh database migrated from nothing, 3,362 tests ran with the database tests, and the one fake the new lookups broke (`people-in-the-channel.test.ts`) was given them and passes.
+  - [ ] 5.5 Owner: after deploy, open the World signed out and play the clip a Mate shared on a public line.
+  - _Requirements: 3, 4.7, 5.5, 9.1–9.6_
+

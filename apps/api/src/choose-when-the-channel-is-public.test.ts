@@ -82,8 +82,11 @@ type Setting = { from: string | null };
  */
 function publicWorld(lines: readonly ChannelMessageRecord[], setting: Setting, extra: Readonly<{
   timeZone?: string; timeline?: readonly Readonly<{ id: string; at: string }>[]; episodes?: readonly EpisodeRecord[];
+  /** Which media ids are clips (Camera detections with clips). */
+  clips?: ReadonlySet<string>;
 }> = {}) {
   const asked: (readonly string[] | undefined)[] = [];
+  const clips = extra.clips ?? new Set<string>();
   const stillsAsked: string[] = [];
   const loads = { workspace: 0 };
   const repositories = {
@@ -114,6 +117,13 @@ function publicWorld(lines: readonly ChannelMessageRecord[], setting: Setting, e
         const shown = lines.some((item) => Date.parse(item.createdAt) >= Date.parse(from) && item.mediaIds.includes(mediaId));
         return shown ? `stills/${mediaId}.jpg` : null;
       },
+      clipIds: async (_world: string, mediaIds: readonly string[]) => new Set(mediaIds.filter((id) => clips.has(id))),
+      detectionClips: async () => new Map(),
+      // A clip is public when a line at or after `from` carries it, as the database's read says.
+      publicClipKey: async (_world: string, clipId: string, from: string) => {
+        const shown = clips.has(clipId) && lines.some((item) => Date.parse(item.createdAt) >= Date.parse(from) && item.mediaIds.includes(clipId));
+        return shown ? { objectKey: `clips/${clipId}.mp4`, startsAfterSeconds: 2 } : null;
+      },
     },
   } as unknown as TenantRepositories;
   const runner: TenantTransactionRunner = { run: async (_context, operation) => operation(repositories) };
@@ -121,7 +131,10 @@ function publicWorld(lines: readonly ChannelMessageRecord[], setting: Setting, e
     putDraft: async () => undefined, keep: async () => "kept" as const, keepDraft: async () => false, remove: async () => undefined,
     read: async () => null, readStill: async () => ({ body: new Uint8Array([0xff, 0xd8]) }),
   };
-  const media = { videoUrl: vi.fn(async (key: string) => `https://signed.example/${key}`) };
+  const media = {
+    videoUrl: vi.fn(async (key: string) => `https://signed.example/${key}`),
+    signedLink: vi.fn(async (key: string, seconds: number, type?: string) => `https://signed.example/${key}?s=${seconds}&t=${type ?? ""}`),
+  };
   const api = createApi({ missionControl: new LocalMissionControlService(), world: new PgWorldService(runner, PUBLIC, WORLD, media, images) });
   return { api, asked, stillsAsked, media, loads };
 }
@@ -285,6 +298,59 @@ describe("Choose when the Channel is public: stills", () => {
     expect(response.statusCode).toBe(404);
     expect(response.json()).toEqual({ status: "error", message: "Not found." });
     expect(stillsAsked).toEqual([]);
+    await api.close();
+  });
+});
+
+describe("Camera detections with clips: a visitor plays a clip on a public line (Requirement 9)", () => {
+  const clipOf = (sequence: number) => `5f000000-0000-4000-8000-${String(sequence).padStart(12, "0")}`;
+
+  it("plays a public line's clip in the player, never as a picture, in the World and in the earlier lines", async () => {
+    const lines = Array.from({ length: 70 }, (_, index) => line(index + 1, index));
+    const clips = new Set([clipOf(68), clipOf(4)]);
+    const { api } = publicWorld(lines, { from: new Date(START).toISOString() }, { clips });
+    const view = (await api.inject({ method: "GET", url: "/api/world" })).json();
+    const latest = (view.smallWorld.channel as (Entry & { clipUrl: string | null })[]).find((entry) => entry.sequence === 68)!;
+    expect(latest.clipUrl).toBe(`/api/world/clips/${clipOf(68)}`);
+    expect(latest.pictureUrl).toBeNull();
+    const still = (view.smallWorld.channel as (Entry & { clipUrl: string | null })[]).find((entry) => entry.sequence === 67)!;
+    expect(still.pictureUrl).toBe(`/api/world/stills/${clipOf(67)}.jpg`);
+    expect(still.clipUrl).toBeNull();
+    const page = (await api.inject({ method: "GET", url: "/api/world/channel?before=11" })).json();
+    const earlier = (page.entries as (Entry & { clipUrl: string | null })[]).find((entry) => entry.sequence === 4)!;
+    expect(earlier.clipUrl).toBe(`/api/world/clips/${clipOf(4)}`);
+    expect(earlier.pictureUrl).toBeNull();
+    await api.close();
+  });
+
+  it("gives a five-minute link only for a clip a public line shows, and answers every other id as an unknown one", async () => {
+    const lines = Array.from({ length: 10 }, (_, index) => line(index + 1, index));
+    const clips = new Set([clipOf(8), clipOf(2)]);
+    const { api, media } = publicWorld(lines, { from: new Date(START + 5 * 60_000).toISOString() }, { clips });
+    const shown = await api.inject({ method: "GET", url: `/api/world/clips/${clipOf(8)}` });
+    expect(shown.statusCode).toBe(200);
+    expect(shown.headers["cache-control"]).toBe("no-store");
+    expect(shown.json()).toEqual({ url: `https://signed.example/clips/${clipOf(8)}.mp4?s=300&t=video/mp4`, expiresInSeconds: 300, startsAfterSeconds: 2 });
+    const earlier = await api.inject({ method: "GET", url: `/api/world/clips/${clipOf(2)}` });
+    const still = await api.inject({ method: "GET", url: `/api/world/clips/${clipOf(9)}` });
+    const notAnId = await api.inject({ method: "GET", url: "/api/world/clips/not-a-clip" });
+    for (const response of [earlier, still, notAnId]) {
+      expect(response.statusCode).toBe(404);
+      expect(response.json()).toEqual({ status: "error", message: "Not found." });
+    }
+    expect(media.signedLink).toHaveBeenCalledTimes(1);
+    await api.close();
+  });
+
+  it("gives no link while the Channel is private, and stops on the next request once it is made private", async () => {
+    const lines = Array.from({ length: 10 }, (_, index) => line(index + 1, index));
+    const setting: Setting = { from: new Date(START).toISOString() };
+    const { api } = publicWorld(lines, setting, { clips: new Set([clipOf(8)]) });
+    expect((await api.inject({ method: "GET", url: `/api/world/clips/${clipOf(8)}` })).statusCode).toBe(200);
+    setting.from = null;
+    const after = await api.inject({ method: "GET", url: `/api/world/clips/${clipOf(8)}` });
+    expect(after.statusCode).toBe(404);
+    expect(after.json()).toEqual({ status: "error", message: "Not found." });
     await api.close();
   });
 });

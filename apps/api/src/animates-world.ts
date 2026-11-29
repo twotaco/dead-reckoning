@@ -4,6 +4,7 @@ import type {
   ConnectionProtocolRecord,
   DeviceActionSummary,
   DeviceTrigger,
+  TenantRepositories,
   TenantTransactionRunner,
   TimelineRecord,
   VerifiedPrincipalContext,
@@ -12,7 +13,7 @@ import type {
 
 import { parseWorldTheme, SPEECH_VOICES } from "@dead-reckoning/application";
 import { actionEntryOf, splitReason, type ActionEntry } from "@dead-reckoning/domain";
-import { isImageId, publicImagePath, publicStillPath, themeView, type SkinImage, type SkinImageStore, type ThemeView } from "./skin-images.js";
+import { isImageId, publicClipPath, publicImagePath, publicStillPath, themeView, type SkinImage, type SkinImageStore, type ThemeView } from "./skin-images.js";
 
 import type { MissionControlView } from "./mission-control.js";
 import type { EpisodeMedia } from "./episodes.js";
@@ -586,6 +587,8 @@ export interface WorldService {
   skinImage?(imageId: string): Promise<SkinImage | null>;
   /** A still a Mate or a member showed in the public world's Channel. */
   still?(mediaId: string): Promise<SkinImage | null>;
+  /** A short-lived link to a clip a public line of the public world's Channel shows, or null for any other. */
+  clip?(clipId: string): Promise<Readonly<{ url: string; expiresInSeconds: number; startsAfterSeconds: number | null }> | null>;
   /** Up to 60 of the public world's Channel lines before a sequence, oldest first. */
   channelBefore?(before: number): Promise<ChannelPageView>;
 }
@@ -628,10 +631,12 @@ export class PgWorldService implements WorldService {
   ) {}
 
   async getWorld(): Promise<WorldView> {
-    const { snapshot, episodes, actions } = await this.runner.run(this.viewer, async (repositories) => {
+    const { snapshot, episodes, actions, clipMedia } = await this.runner.run(this.viewer, async (repositories) => {
       const snapshot = await repositories.world.loadWorkspace(this.environmentId);
       const from = snapshot === null ? null : publicFrom(snapshot.environment);
       return {
+        // Which of the public lines' media are clips, so a visitor plays them as a member does (Requirement 9).
+        clipMedia: await clipsOf(repositories, this.environmentId, from === null ? [] : publicLines(snapshot!.channel, from)),
         snapshot,
         // The public only sees episodes the owner approved, and only while the Channel is public.
         episodes: from === null ? [] : await repositories.episodes.list(this.environmentId, { approvedOnly: true }),
@@ -645,6 +650,8 @@ export class PgWorldService implements WorldService {
     const from = publicFrom(snapshot.environment);
     const fromDate = publicFromDate(snapshot.environment);
     const isPublic = (at: string) => from !== null && Date.parse(at) >= from.getTime();
+    const messages = new Map(snapshot.channel.map((message) => [message.id, message]));
+    const clips: ClipMedia = { ...clipMedia, path: publicClipPath };
     return {
       ...world,
       smallWorld: {
@@ -652,7 +659,11 @@ export class PgWorldService implements WorldService {
         // Choose when the Channel is public: a visitor sees the lines and earlier turns from the owner's chosen time, and
         // none while the Channel is private.
         channelPublic: from !== null,
-        channel: world.smallWorld.channel.filter((entry) => isPublic(entry.at)).map((entry) => withPublicAction(entry, actions)),
+        channel: world.smallWorld.channel.filter((entry) => isPublic(entry.at)).map((entry) => {
+          const message = messages.get(entry.id);
+          return withPublicAction(message === undefined ? entry
+            : { ...entry, ...entryMedia(message.mediaIds, publicStillPath, clips, message.senderKind === "mate" ? message : undefined) }, actions);
+        }),
         timeline: world.smallWorld.timeline.filter((entry) => isPublic(entry.at)),
         // A Mate's background is its owner's notes, for the World's members.
         mates: world.smallWorld.mates.map((mate) => ({ ...mate, character: null })),
@@ -726,6 +737,7 @@ export class PgWorldService implements WorldService {
         lines,
         more: page.more,
         mates: await repositories.channel.crew(this.environmentId),
+        clipMedia: await clipsOf(repositories, this.environmentId, lines),
         // Only the actions made on this page's Mate lines.
         actions: await publicActionsOf(lines, (messageIds) => repositories.deviceActions.proposals(this.environmentId, messageIds)),
       };
@@ -733,9 +745,23 @@ export class PgWorldService implements WorldService {
     if (result === null) return { entries: [], more: false };
     const mateNames = new Map(result.mates.map((mate) => [mate.id, mate.name]));
     return {
-      entries: result.lines.map((message) => withPublicAction(channelEntry(message, mateNames, publicStillPath), result.actions)),
+      entries: result.lines.map((message) => withPublicAction(
+        channelEntry(message, mateNames, publicStillPath, { ...result.clipMedia, path: publicClipPath }), result.actions)),
       more: result.more,
     };
+  }
+
+  async clip(clipId: string): Promise<Readonly<{ url: string; expiresInSeconds: number; startsAfterSeconds: number | null }> | null> {
+    if (this.media === undefined || !isImageId(clipId)) return null;
+    // Only a clip a public line shows (Camera detections with clips, Requirement 9); any other is not found.
+    const clip = await this.runner.run(this.viewer, async (repositories) => {
+      const setting = await repositories.world.readChannelSetting(this.environmentId);
+      const from = setting === null ? null : publicFrom(setting);
+      return from === null ? null : repositories.channel.publicClipKey(this.environmentId, clipId, from.toISOString());
+    });
+    if (clip === null) return null;
+    // The file stays private: the visitor gets a link that lasts five minutes, as a member does (Requirement 9.5).
+    return { url: await this.media.signedLink(clip.objectKey, 300, "video/mp4"), expiresInSeconds: 300, startsAfterSeconds: clip.startsAfterSeconds };
   }
 
   async episodeVideo(episodeId: string, download: boolean): Promise<Readonly<{ url: string; expiresInSeconds: number }>> {
@@ -1033,7 +1059,22 @@ export function channelEntry(
   };
 }
 
-/** Which of a line's media are clips, and the path a member plays one through (Camera detections with clips). */
+/**
+ * Which of the lines' media are clips, and the clip of each detection a Mate's line cites, so the line plays it once it
+ * has arrived (Camera detections with clips, Requirement 5.5); nothing to look up for lines that carry or cite nothing.
+ */
+export async function clipsOf(repositories: TenantRepositories, environmentId: string, lines: readonly ChannelMessageRecord[]): Promise<Readonly<{
+  ids: ReadonlySet<string>; ofDetection: NonNullable<ClipMedia["ofDetection"]>;
+}>> {
+  const mediaIds = lines.flatMap((line) => line.mediaIds);
+  const cited = lines.filter((line) => line.senderKind === "mate").flatMap((line) => line.observationIds);
+  return {
+    ids: mediaIds.length === 0 ? new Set() : await repositories.channel.clipIds(environmentId, mediaIds),
+    ofDetection: cited.length === 0 ? new Map() : await repositories.channel.detectionClips(environmentId, cited),
+  };
+}
+
+/** Which of a line's media are clips, and the path a member or visitor plays one through (Camera detections with clips). */
 export type ClipMedia = Readonly<{
   ids: ReadonlySet<string>;
   path: (mediaId: string) => string;

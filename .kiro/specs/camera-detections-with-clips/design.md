@@ -116,7 +116,7 @@ Returns a time-limited signed URL. Available to environment members.
 - Returns `{ url: string; expiresInSeconds: number }`.
 - 404 when the clip is not found in that environment, and 404 ("World not found") when the caller is not a member, as on every member route.
 
-The same route exists on the agent-connection side under `/api/world/clips/:clipId` (without `:environmentId`) for the authenticated-to-one-world pattern the agent MCP uses.
+A visitor to a public Channel plays a clip through `GET /api/world/clips/:clipId` instead (Requirement 9, below).
 
 ### Channel view: `clipUrl` on entries and observations
 
@@ -142,7 +142,16 @@ The `read_events_since` response already returns `mediaIds` on Observation event
 
 ### A detection's clip follows its line (Requirement 5.5)
 
-A clip arrives about ten seconds after its detection, usually after the camera's Mate has posted its line. Channel lines are append-only, so the clip is joined to the line when the Channel is read, not written into it. `ChannelRepository.detectionClips(environmentId, observationIds)` returns, for each detection, its newest available clip and the Mate embodied in the device that took it, under the same hidden-sense rule as `deviceClips`. The members' World and Channel page views pass it in `ClipMedia.ofDetection`. `entryMedia()` then gives a Mate's line the clip of the first detection it cites whose Mate it is, when the line carries no clip of its own. The public Channel passes no `ClipMedia`, so it shows no clip, as before.
+A clip arrives about ten seconds after its detection, usually after the camera's Mate has posted its line. Channel lines are append-only, so the clip is joined to the line when the Channel is read, not written into it. `ChannelRepository.detectionClips(environmentId, observationIds)` returns, for each detection, its newest available clip and the Mate embodied in the device that took it, under the same hidden-sense rule as `deviceClips`. The members' World and Channel page views pass it in `ClipMedia.ofDetection`. `entryMedia()` then gives a Mate's line the clip of the first detection it cites whose Mate it is, when the line carries no clip of its own. The public Channel passes the same `ClipMedia` for its public lines, with the visitors' path (Requirement 9).
+
+### A visitor plays a clip on a public line (Requirement 9)
+
+Added on 30 November 2026. The public Channel passed no `ClipMedia`, so `entryMedia()` took a shared clip's id for a picture and the page asked `/api/world/stills/{id}.jpg` for it, which answered 404.
+
+- `clipsOf(repositories, environmentId, lines)` moves from `user-worlds.ts` to `animates-world.ts` and is exported, so both views use it. `PgWorldService.getWorld()` and `channelBefore()` call it with the public lines only, and pass `{ ...clipMedia, path: publicClipPath }` to `entryMedia()` / `channelEntry()`. `publicClipPath` (`/api/world/clips/{id}`) sits beside `publicStillPath` in `skin-images.ts`.
+- `ChannelRepository.publicClipKey(environmentId, clipId, from)` returns the clip's object key and offset only when the clip is available and either a line at or after `from` carries it in `media_ids`, or a Mate line at or after `from` cites its detection, the Mate is embodied in the device that took it, the sense is not hidden or switched off, and no newer available clip of that detection exists (the one `detectionClips` gives). It is written like `publicStillKey`.
+- `PgWorldService.clip(clipId)` reads the Channel setting and `publicClipKey`, then signs a 300-second link with `EpisodeMedia.signedLink(key, 300, "video/mp4")`, as `clipVideo` does for members. The route `GET /api/world/clips/:clipId` answers 404 "Not found." whenever it returns null, and sends `Cache-Control: no-store`, since the link expires.
+- Mission Control needs no change: the public page renders the same Channel line, and `ClipPlayer` asks for the link with `apiRequest`, which sends no token when signed out.
 
 ### Mission Control: `ClipPlayer` component
 
