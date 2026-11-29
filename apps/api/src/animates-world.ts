@@ -3,6 +3,7 @@ import type {
   ChannelMessageRecord,
   ConnectionProtocolRecord,
   DeviceActionSummary,
+  DeviceTrigger,
   TenantTransactionRunner,
   TimelineRecord,
   VerifiedPrincipalContext,
@@ -113,6 +114,11 @@ export type WorldView = Readonly<{
       gateway?: GatewayLink | null;
       /** The latest physical action on it (Try it, or a Mate's); members only. */
       lastAction?: DeviceActionView | null;
+      /**
+       * Pass on readings that changed: each capability on it with a trigger, what it watches for, the registry's default
+       * and the owner's setting; members only, and never in the public view.
+       */
+      triggers?: readonly DeviceTrigger[];
       /** Steer gateway cameras: where a device that turns may look; null for any other device. */
       steering?: SteeringView | null;
       /** A board's voice and sense of motion: speaking and listening on a device with a speaker or microphones; null otherwise, and for the public. */

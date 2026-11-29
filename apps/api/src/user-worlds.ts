@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
-  DeviceActionError, MAX_CLIENT_LINE_ID, MovementCapabilityError, PeopleError, ReturnPolicyError, VoiceError, displayNameOf,
+  DeviceActionError, MAX_CLIENT_LINE_ID, MovementCapabilityError, PeopleError, ReturnPolicyError, VoiceError, WorldSetupError, displayNameOf,
   type MemberStillStanding, type VoiceSettings,
 } from "@dead-reckoning/postgres";
 import { parseOwnerReturnRequest, returnPolicyFor, returnPolicyView, ReturnPolicyInputError, type ReturnPolicyView } from "./return-policy.js";
@@ -137,6 +137,29 @@ export type UserWorldsErrorCode = "unauthenticated" | "not_found" | "forbidden" 
 const DEVICE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 /** The longest capability name the switch route accepts; the registry's names are far shorter. */
 const MAX_CAPABILITY_NAME = 100;
+
+/**
+ * Pass on readings that changed: an owner's trigger setting, checked for shape only: an object with no keys but
+ * `enabled` (true or false), `below` and `above` (numbers) and `values` (a list of text). `{}` puts it back.
+ */
+function triggerSettingOf(input: unknown): Readonly<Record<string, unknown>> {
+  const refuse = (message: string): never => { throw new UserWorldsError("invalid_input", message); };
+  if (input === undefined || input === null) return {};
+  if (typeof input !== "object" || Array.isArray(input)) return refuse("A trigger setting is on or off, limits, or values to watch for.");
+  const setting = input as Record<string, unknown>;
+  for (const key of Object.keys(setting)) {
+    if (!["enabled", "below", "above", "values"].includes(key)) refuse(`A trigger setting has no ${key.slice(0, 40)}.`);
+  }
+  if (setting.enabled !== undefined && typeof setting.enabled !== "boolean") refuse("A trigger is turned on or off.");
+  for (const key of ["below", "above"] as const) {
+    if (setting[key] !== undefined && (typeof setting[key] !== "number" || !Number.isFinite(setting[key]))) refuse("A limit must be a number.");
+  }
+  if (setting.values !== undefined && (!Array.isArray(setting.values) || setting.values.length > 50
+    || !setting.values.every((value) => typeof value === "string" && value.length <= 100))) {
+    refuse("The values to watch for are a list of words.");
+  }
+  return setting;
+}
 
 export class UserWorldsError extends Error {
   constructor(readonly code: UserWorldsErrorCode, message: string) {
@@ -340,6 +363,7 @@ export class UserWorldsService {
       : null;
     const world = projectWorld(snapshot, memberImagePath(environmentId), new Date(), memberStillPath(environmentId));
     const lastActions = new Map(actions.map((action) => [action.providerId, deviceActionView(action)]));
+    const triggersOf = new Map(snapshot.devices.map((device) => [device.providerId, device.triggers ?? []]));
     const steeringOf = new Map(world.smallWorld.devices.map((device) => [device.id, device.steering ?? null]));
     const byMessage = proposalsByMessage(proposals, environmentId, steeringOf);
     const messages = new Map(snapshot.channel.map((message) => [message.id, message]));
@@ -357,7 +381,10 @@ export class UserWorldsService {
             ...ownClientId(message, membership.userId),
           };
         }),
-        devices: world.smallWorld.devices.map((device) => ({ ...device, lastAction: lastActions.get(device.id) ?? null })),
+        // Pass on readings that changed: what makes each device tell the World is for its members only.
+        devices: world.smallWorld.devices.map((device) => ({
+          ...device, lastAction: lastActions.get(device.id) ?? null, triggers: triggersOf.get(device.id) ?? [],
+        })),
       },
       world: {
         id: environmentId,
@@ -799,6 +826,37 @@ export class UserWorldsService {
     }
     await this.runner.run(contextFor(membership, "action_approval"), (repositories) =>
       repositories.worldSetup.setCapabilityUse(environmentId, providerId, capability, use));
+    return this.getWorld(accessToken, environmentId);
+  }
+
+  /**
+   * Pass on readings that changed: the owner changes when one capability of a device tells the World (`enabled`,
+   * `below`, `above`, `values`), or puts it back to the registry's default with `{}`. Only the shape is checked here;
+   * the database checks the rest against the trigger and refuses in its own words.
+   */
+  async setTriggerSetting(
+    accessToken: string | undefined,
+    environmentId: string,
+    providerId: string,
+    capability: string,
+    input: unknown,
+  ): Promise<MemberWorldView> {
+    const membership = await this.#owner(accessToken, environmentId);
+    if (!DEVICE_ID.test(providerId) || capability.length === 0 || capability.length > MAX_CAPABILITY_NAME) {
+      throw new UserWorldsError("invalid_input", "That is not a device and capability of this world.");
+    }
+    const setting = triggerSettingOf(input);
+    try {
+      await this.runner.run(contextFor(membership, "action_approval"), (repositories) =>
+        repositories.worldSetup.setTriggerSetting(environmentId, providerId, capability, setting));
+    } catch (error) {
+      if (error instanceof WorldSetupError) {
+        // The repository already made the database's words a sentence, keeping a capability's name as it is.
+        throw new UserWorldsError(error.code === "not_authorized" ? "forbidden" : error.code === "not_found" ? "not_found" : "invalid_input",
+          error.message);
+      }
+      throw error;
+    }
     return this.getWorld(accessToken, environmentId);
   }
 

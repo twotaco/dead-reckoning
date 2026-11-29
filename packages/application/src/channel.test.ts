@@ -57,22 +57,22 @@ const turnInput: MateTurnInput = {
 
 describe("triggers", () => {
   it("fires on registry events, and on readings outside the bounds", () => {
-    expect(evaluateTrigger({ observationType: "onvif.event-observation", fact: {} }, [motion]))
-      .toEqual({ fires: true, capability: "onvif.event-observation", reason: "Motion in view." });
-    expect(evaluateTrigger({ observationType: "reading", fact: { capability: "tuya.reading.humidity", value: 86 } }, [humidity]).fires).toBe(true);
-    expect(evaluateTrigger({ observationType: "reading", fact: { capability: "tuya.reading.humidity", value: 15 } }, [humidity]).fires).toBe(true);
-    expect(evaluateTrigger({ observationType: "reading", fact: { capability: "tuya.reading.humidity", value: 55 } }, [humidity]).fires).toBe(false);
+    expect(evaluateTrigger({ observationType: "onvif.event-observation", fact: {} }, null, [motion]))
+      .toEqual({ fires: true, capability: "onvif.event-observation", reason: "Motion in view.", transition: "event" });
+    expect(evaluateTrigger({ observationType: "reading", fact: { capability: "tuya.reading.humidity", value: 86 } }, null, [humidity]).fires).toBe(true);
+    expect(evaluateTrigger({ observationType: "reading", fact: { capability: "tuya.reading.humidity", value: 15 } }, null, [humidity]).fires).toBe(true);
+    expect(evaluateTrigger({ observationType: "reading", fact: { capability: "tuya.reading.humidity", value: 55 } }, null, [humidity]).fires).toBe(false);
   });
 
   it("never fires on capabilities the registry does not declare as triggers", () => {
-    expect(evaluateTrigger({ observationType: "rtsp.frame-observation", fact: {} }, [still]).fires).toBe(false);
-    expect(evaluateTrigger({ observationType: "unknown", fact: {} }, [motion]).fires).toBe(false);
+    expect(evaluateTrigger({ observationType: "rtsp.frame-observation", fact: {} }, null, [still]).fires).toBe(false);
+    expect(evaluateTrigger({ observationType: "unknown", fact: {} }, null, [motion]).fires).toBe(false);
   });
 
   it("follows the owner's changes to the defaults", () => {
     const reading = { observationType: "reading", fact: { capability: "tuya.reading.humidity", value: 86 } };
-    expect(evaluateTrigger(reading, [humidity], { "tuya.reading.humidity": { above: 90 } }).fires).toBe(false);
-    expect(evaluateTrigger(reading, [humidity], { "tuya.reading.humidity": { enabled: false } }).reason).toBe("Turned off by the owner.");
+    expect(evaluateTrigger(reading, null, [humidity], { "tuya.reading.humidity": { above: 90 } }).fires).toBe(false);
+    expect(evaluateTrigger(reading, null, [humidity], { "tuya.reading.humidity": { enabled: false } }).reason).toBe("Turned off by the owner.");
   });
 });
 

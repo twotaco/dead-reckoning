@@ -1040,6 +1040,13 @@ dialog.wt-dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 .world-skin .device-page .limit-field label { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s1) var(--s2); }
 .world-skin .device-page .limit-field label > span { grid-column: 1 / -1; }
 .world-skin .device-page .limit-field input { width: 100%; min-width: 0; }
+/* When it tells the World: one panel per trigger, its name and what it watches across the top. */
+.world-skin .trigger-rows { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--s4); }
+.world-skin .trigger-row { padding-top: var(--s3); border-top: 1px solid var(--border); }
+.world-skin .trigger-row:first-child { padding-top: 0; border-top: 0; }
+.world-skin .device-page .trigger-row :is(.trigger-row-name, .trigger-row-buttons) { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere; }
+.world-skin .trigger-row-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); }
+.world-skin .device-page .trigger-values label { display: flex; align-items: center; gap: var(--s2); }
 .world-skin .device-fold {
   padding: var(--s4) var(--s5);
   color: var(--text);
@@ -1183,4 +1190,69 @@ dialog.wt-dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 }
 @media (prefers-reduced-motion: reduce) {
   .world-skin :is(.wt-switch-track, .wt-switch-thumb) { transition: none; }
+}
+
+/* ── Get started (Get a new World started) ───────────────────────────────── */
+.world-skin .wt-start {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s5);
+  max-width: 44rem;
+  margin: var(--s5) auto;
+  padding: var(--s6) var(--s5);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--r-outer);
+}
+.world-skin .wt-start-head { display: flex; flex-direction: column; gap: var(--s2); }
+.world-skin .wt-start-head h2 { font-family: var(--font-heading); text-transform: var(--heading-case); font-size: 1.75rem; }
+.world-skin .wt-start-head p { margin: 0; color: var(--text-soft); }
+.world-skin .wt-start-steps { display: flex; flex-direction: column; gap: var(--s3); margin: 0; padding: 0; list-style: none; }
+.world-skin .wt-start-step {
+  display: flex;
+  gap: var(--s4);
+  align-items: flex-start;
+  padding: var(--s4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+}
+.world-skin .wt-start-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  color: var(--accent);
+  font-weight: 700;
+}
+.world-skin .wt-start-step.is-done .wt-start-mark { background: var(--positive); border-color: var(--positive); color: var(--bg); }
+.world-skin .wt-start-step.is-done h3 { color: var(--text-soft); }
+.world-skin .wt-start-body { display: flex; flex-direction: column; gap: var(--s2); flex: 1; min-width: 0; }
+.world-skin .wt-start-body h3 { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin: 0; font-size: 1.125rem; }
+.world-skin .wt-start-body p { margin: 0; }
+.world-skin .wt-start-body > .small-button { align-self: flex-start; }
+.world-skin .wt-start-optional {
+  padding: 0 var(--s2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-inner);
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.world-skin .wt-start-name .wt-composer { margin: 0; padding: 0; background: none; border-top: 0; }
+.world-skin .wt-start-agent { margin: 0; color: var(--text-soft); }
+.world-skin .wt-no-mates {
+  margin: var(--s3) var(--s4) 0;
+  padding: var(--s2) var(--s3);
+  background: var(--tint);
+  border-radius: var(--r-inner);
+  color: var(--text-soft);
+  font-size: 0.875rem;
+}
+@media (max-width: 40rem) {
+  .world-skin .wt-start { padding: var(--s5) var(--s4); margin: var(--s3) 0; }
+  .world-skin .wt-start-step { padding: var(--s3); gap: var(--s3); }
 }

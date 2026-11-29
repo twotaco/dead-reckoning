@@ -31,50 +31,191 @@ import { MAX_SPOKEN_CHARACTERS } from "./speech.js";
 
 // ── Triggers ────────────────────────────────────────────────────────────────
 
+/**
+ * A registry entry's trigger. An `event` fires on every reading. A `threshold` and a `value` trigger watch a State: they
+ * fire when a reading enters their condition, and once more when it leaves it. A `value` trigger watches for the values in
+ * `watch`, saying `summary` on entering and `cleared` on leaving, or, with no `watch`, for any change. An `event` with
+ * `sent: "when-something-happens"` marks a State its device sends only when something happens; it fires the same way.
+ */
 export type TriggerDeclaration =
-  | Readonly<{ kind: "event"; summary?: string }>
-  | Readonly<{ kind: "threshold"; summary?: string; below?: number; above?: number }>;
+  | Readonly<{ kind: "event"; summary?: string; sent?: "when-something-happens" }>
+  | Readonly<{ kind: "threshold"; summary?: string; below?: number; above?: number }>
+  | Readonly<{ kind: "value"; watch?: readonly string[]; options?: readonly string[]; summary?: string; cleared?: string }>;
 
 export type CapabilityDeclaration = Readonly<{ name: string; kind: string; summary?: string; trigger?: TriggerDeclaration }>;
 
-/** Owner changes to a device's registry defaults, keyed by capability name. */
-export type TriggerSettings = Readonly<Record<string, Readonly<{ enabled?: boolean; below?: number; above?: number }>>>;
-
-export type TriggerDecision = Readonly<{ fires: boolean; capability: string | null; reason: string }>;
+/** Owner changes to a device's registry defaults, keyed by capability name. `values` replaces a `value` trigger's `watch`. */
+export type TriggerSettings = Readonly<Record<string, Readonly<{ enabled?: boolean; below?: number; above?: number; values?: readonly string[] }>>>;
 
 /**
- * Whether an Observation wakes the World. It names its capability in
- * `fact.capability` (or its observation type); threshold readings carry a
- * numeric `fact.value`. Only capabilities the registry declares as triggers can
- * fire, and they are on unless the owner turned them off.
+ * What was last judged of a State's reading: whether it was in the trigger's condition, its value as compared, when it
+ * arrived, whether it fired, and which reading it was. `recent` holds the last RECENT_JUDGED readings of the capability
+ * that were judged, this one included, oldest first, with whether each fired: a job asking later about one of them reads
+ * the answer instead of deciding it again. A judgement recorded without `fired` did not fire.
+ */
+export type TriggerJudgement = Readonly<{
+  inCondition: boolean; value: string; at: string; fired?: boolean;
+  id?: string; recent?: readonly Readonly<{ id: string; fired: boolean }>[];
+}>;
+
+/** How many judged readings of a capability its judgement remembers. */
+export const RECENT_JUDGED = 20;
+
+export type TriggerDecision = Readonly<{
+  fires: boolean;
+  capability: string | null;
+  reason: string;
+  /** For a `threshold` or `value` trigger: the judgement to record as the next reading's `last`. */
+  judgement?: TriggerJudgement;
+  transition: "entering" | "leaving" | "event" | null;
+}>;
+
+/**
+ * Whether an Observation wakes the World. It names its capability in `fact.capability` (or its observation type) and
+ * carries its reading in `fact.value`. Only capabilities the registry declares as triggers can fire, and they are on
+ * unless the owner turned them off. A State's trigger is judged against `last`, the judgement recorded for the reading
+ * before, so a reading that repeats what was already said fires nothing.
  */
 export function evaluateTrigger(
-  observation: Readonly<{ observationType: string; fact: unknown }> & ReadingTime,
+  observation: Readonly<{ id?: string; observationType: string; fact: unknown }> & ReadingTime,
+  last: TriggerJudgement | null,
   capabilities: readonly CapabilityDeclaration[],
   settings: TriggerSettings = {},
   now?: number,
 ): TriggerDecision {
-  // An old Tuya reading is not news: it wakes no one as if it were new.
+  // An old Tuya reading is not news: it wakes no one as if it were new, and is not judged.
   if (now !== undefined && readingAge(observation, now)?.old === true) {
-    return { fires: false, capability: null, reason: "An old reading." };
+    return { fires: false, capability: null, reason: "An old reading.", transition: null };
   }
   const fact = isRecord(observation.fact) ? observation.fact : {};
-  const name = typeof fact.capability === "string" ? fact.capability : observation.observationType;
+  const name = triggerName(observation);
   const declaration = capabilities.find((capability) => capability.name === name);
   const trigger = declaration?.trigger;
   if (declaration === undefined || trigger === undefined) {
-    return { fires: false, capability: declaration?.name ?? null, reason: "Not a trigger." };
+    return { fires: false, capability: declaration?.name ?? null, reason: "Not a trigger.", transition: null };
   }
-  const override = settings[name] ?? {};
-  if (override.enabled === false) return { fires: false, capability: name, reason: "Turned off by the owner." };
-  if (trigger.kind === "event") return { fires: true, capability: name, reason: trigger.summary ?? "Event." };
-  const value = typeof fact.value === "number" ? fact.value : Number.NaN;
-  if (!Number.isFinite(value)) return { fires: false, capability: name, reason: "No numeric reading." };
-  const below = override.below ?? trigger.below;
-  const above = override.above ?? trigger.above;
-  if (below !== undefined && value < below) return { fires: true, capability: name, reason: `${value} is below ${below}.` };
-  if (above !== undefined && value > above) return { fires: true, capability: name, reason: `${value} is above ${above}.` };
-  return { fires: false, capability: name, reason: "Within its normal range." };
+  const override = isRecord(settings[name]) ? settings[name] : {};
+  if (override.enabled === false) return { fires: false, capability: name, reason: "Turned off by the owner.", transition: null };
+  if (trigger.kind === "event") return { fires: true, capability: name, reason: trigger.summary ?? "Event.", transition: "event" };
+
+  // A reading already judged (a job run again) has spoken once, and is not judged again.
+  const recent = recentJudged(last);
+  if (observation.id !== undefined && recent.some((each) => each.id === observation.id)) {
+    return { fires: false, capability: name, reason: "Already judged.", transition: null };
+  }
+  // A reading that reached us before the one last judged arrived out of order: the newer one has already spoken. One that
+  // reached us in the same millisecond is judged when it is a different reading, which only its id can say.
+  const arrived = observation.at === undefined ? Number.NaN : Date.parse(observation.at);
+  const lastAt = last === null ? Number.NaN : Date.parse(last.at);
+  if (!Number.isNaN(arrived) && !Number.isNaN(lastAt) && (arrived < lastAt || (arrived === lastAt && observation.id === undefined))) {
+    return { fires: false, capability: name, reason: "Arrived after a newer reading.", transition: null };
+  }
+  const at = Number.isNaN(arrived) ? new Date(now ?? Date.now()).toISOString() : new Date(arrived).toISOString();
+  const value = normalise(fact.value);
+  const watch = watching(trigger, override);
+  const inNow = watch.inCondition(fact.value);
+  // What is recorded says whether this reading fired, so a job asking about it later need not decide it again.
+  const judged = (fired: boolean): TriggerJudgement => ({
+    inCondition: inNow, value, at, fired,
+    ...(observation.id === undefined ? { recent } : { id: observation.id, recent: [...recent, { id: observation.id, fired }].slice(-RECENT_JUDGED) }),
+  });
+  const quiet = (reason: string): TriggerDecision => ({ fires: false, capability: name, reason, judgement: judged(false), transition: null });
+
+  if (watch.anyChange) {
+    if (last === null || last.value === value) return quiet(last === null ? "A first reading." : "No change.");
+    return { fires: true, capability: name, reason: "It changed.", judgement: judged(true), transition: "entering" };
+  }
+  const inBefore = last?.inCondition ?? false;
+  if (inNow && !inBefore) return { fires: true, capability: name, reason: watch.entering(fact.value), judgement: judged(true), transition: "entering" };
+  if (!inNow && inBefore) return { fires: true, capability: name, reason: watch.leaving, judgement: judged(true), transition: "leaving" };
+  return quiet(inNow ? "Still in its condition." : "Within its normal range.");
+}
+
+/**
+ * The capability whose last judgement an Observation is decided against: one with a `threshold` or `value` trigger that
+ * the owner has not turned off. Null for an Event, a trigger turned off, or no trigger, which are decided without one.
+ */
+export function judgedCapability(
+  observation: Readonly<{ observationType: string; fact: unknown }>,
+  capabilities: readonly CapabilityDeclaration[],
+  settings: TriggerSettings = {},
+): string | null {
+  const name = triggerName(observation);
+  const trigger = capabilities.find((capability) => capability.name === name)?.trigger;
+  if (trigger === undefined || trigger.kind === "event") return null;
+  return isRecord(settings[name]) && settings[name].enabled === false ? null : name;
+}
+
+/** The capability an Observation is a reading of: `fact.capability`, or its observation type. */
+function triggerName(observation: Readonly<{ observationType: string; fact: unknown }>): string {
+  const fact = isRecord(observation.fact) ? observation.fact : {};
+  return typeof fact.capability === "string" ? fact.capability : observation.observationType;
+}
+
+type Watch = Readonly<{ anyChange: boolean; inCondition: (value: unknown) => boolean; entering: (value: unknown) => string; leaving: string }>;
+
+/**
+ * What a `threshold` or `value` trigger watches for, with the owner's settings in force. A setting that does not fit the
+ * trigger's kind, or is malformed (it is stored jsonb), is ignored.
+ */
+function watching(
+  trigger: Extract<TriggerDeclaration, { kind: "threshold" | "value" }>,
+  override: Readonly<Record<string, unknown>>,
+): Watch {
+  if (trigger.kind === "threshold") {
+    const below = finite(override.below) ?? trigger.below;
+    const above = finite(override.above) ?? trigger.above;
+    const isBelow = (value: unknown) => below !== undefined && finite(value) !== undefined && (value as number) < below;
+    const isAbove = (value: unknown) => above !== undefined && finite(value) !== undefined && (value as number) > above;
+    return {
+      anyChange: false,
+      // A reading without a number is never in the condition, so it can be Leaving.
+      inCondition: (value) => isBelow(value) || isAbove(value),
+      entering: (value) => isBelow(value) ? `That is below ${below}.` : `That is above ${above}.`,
+      leaving: below !== undefined && above !== undefined ? `That is back between ${below} and ${above}.`
+        : below !== undefined ? `That is no longer below ${below}.` : `That is no longer above ${above}.`,
+    };
+  }
+  const owners = strings(override.values);
+  const watched = owners ?? trigger.watch ?? [];
+  const set = new Set(watched.map(normalise));
+  // The registry's words are true only of the registry's own values, not of values the owner chose.
+  const registryWords = owners === undefined && trigger.summary !== undefined && trigger.cleared !== undefined;
+  return {
+    anyChange: set.size === 0,
+    inCondition: (value) => set.has(normalise(value)),
+    entering: (value) => registryWords ? trigger.summary! : `That is ${shown(value)}.`,
+    leaving: registryWords ? trigger.cleared! : `That is no longer ${watched.map((each) => each.trim()).join(" or ")}.`,
+  };
+}
+
+/** The readings a judgement remembers, ignoring any entry that is not well formed (it is stored jsonb). */
+export function recentJudged(judgement: TriggerJudgement | null): readonly Readonly<{ id: string; fired: boolean }>[] {
+  const recent: unknown = judgement?.recent;
+  if (!Array.isArray(recent)) return [];
+  return recent.filter((each): each is { id: string; fired: boolean } =>
+    isRecord(each) && typeof each.id === "string" && typeof each.fired === "boolean");
+}
+
+/** A reading's value as compared: text, trimmed and lowercased, so "Alarm " and "alarm" are the same and `true` is "true". */
+function normalise(value: unknown): string {
+  if (value === undefined || value === null) return "";
+  return (typeof value === "object" ? JSON.stringify(value) : String(value)).trim().toLowerCase();
+}
+
+/** A reading's value as the device said it, for a Card. */
+function shown(value: unknown): string {
+  if (value === undefined || value === null) return "";
+  return (typeof value === "object" ? JSON.stringify(value) : String(value)).trim();
+}
+
+function finite(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+/** A non-empty list of strings, or undefined for anything else, which is treated as no setting. */
+function strings(value: unknown): readonly string[] | undefined {
+  return Array.isArray(value) && value.length > 0 && value.every((each) => typeof each === "string") ? value as string[] : undefined;
 }
 
 /** What the age of a reading needs: when it reached us, when the device said it reported it, and whether it is an Event. */

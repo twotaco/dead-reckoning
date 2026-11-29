@@ -310,7 +310,8 @@ describeDatabase("initial PostgreSQL schema and hackathon seed", () => {
       capability_definitions: [
         {
           name: "local.telemetry.robot-state", kind: "read", summary: "Battery, mission phase, errors, and bin.",
-          trigger: { kind: "event", summary: "Started, stuck, an error, bin full, or back on the dock." },
+          // Pass on readings that changed (migration 96): a state its board sends only when something happens.
+          trigger: { kind: "event", sent: "when-something-happens", summary: "Started, stuck, an error, bin full, or back on the dock." },
           verbs: [],
           // A Mate knows its Body (migration 75): it wakes its Mate on events, but it reports a state, so its latest
           // value is given.

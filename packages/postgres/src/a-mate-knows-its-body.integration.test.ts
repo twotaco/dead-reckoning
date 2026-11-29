@@ -580,6 +580,9 @@ describeDatabase("PostgreSQL: a Mate knows its Body (the database)", () => {
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
+        // 097 came later and refuses entries 075's Down puts back, so its Down runs first, as a real rollback would.
+        const later = migrations("1762100000097_pass_on_readings_that_changed.sql");
+        await client.query(later.slice(later.indexOf("-- Down Migration")));
         const before = await definitions(client);
         const shippedBefore = await registry(client);
         await client.query(down);

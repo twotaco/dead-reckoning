@@ -18,7 +18,7 @@ import {
 import { apiRequest, sendSignInLink, type SessionState } from "./session.js";
 import { BoundedPermission, useBoundedMovement, type MovementCapabilityView } from "./BoundedMovement.js";
 import {
-  AdvancedFold, Connection, ConnectionTest, DeviceActivity, DeviceChannelFeed, DeviceTabBar, DeviceTabPanel, Fold, SafetyStatus,
+  AdvancedFold, useTriggerSettings, Connection, ConnectionTest, DeviceActivity, DeviceChannelFeed, DeviceTabBar, DeviceTabPanel, Fold, SafetyStatus,
   useDeviceTab, WhatItCanDo, type SetUse,
 } from "./DevicePage.js";
 import { BodyKnowledge } from "./BodyKnowledge.js";
@@ -31,6 +31,7 @@ import { Avatar } from "./ui/Avatar.js";
 import { ConfirmDialog, Dialog } from "./ui/Dialog.js";
 import { PortraitDialog } from "./ui/Portrait.js";
 import { ChannelTab } from "./ChannelTab.js";
+import { GetStarted, startShown } from "./GetStarted.js";
 import type { Me } from "./People.js";
 
 export type MemberWorld = Readonly<{
@@ -438,9 +439,12 @@ export function WorldPage({ session, navigate, address, initialWorld, deviceId }
   };
   const portraits = new Map(view.smallWorld.mates.map((mate) => [mate.id, mate.portraitUrl ?? null]));
   // Choose when the Channel is public: a visitor sees the Channel, read-only, only while the owner has made it public.
+  const starting = startShown(member);
   const tabs = WORLD_TABS.filter((item) => ((item.id !== "settings" && item.id !== "access") || member?.world.canEdit === true)
-    && (item.id !== "channel" || member !== undefined || view.smallWorld.channelPublic === true));
-  const shown = tabs.some((item) => item.id === tab) ? tab : tabs[0]!.id;
+    && (item.id !== "channel" || member !== undefined || view.smallWorld.channelPublic === true)
+    && (item.id !== "start" || starting));
+  // Get a new World started: an Editor's World with no Mates opens on Get started; any other opens on the Channel.
+  const shown = openingTab(tab, tabs.map((item) => item.id), starting && view.smallWorld.mates.length === 0);
   return (
     <Skinned theme={preview === undefined ? view.theme : preview}>
       {member !== undefined && <p className="breadcrumb"><a href="/my-worlds" onClick={navigate("/my-worlds")}>My worlds</a> / {view.smallWorld.name}</p>}
@@ -464,10 +468,14 @@ export function WorldPage({ session, navigate, address, initialWorld, deviceId }
       {member?.world.canEdit === true && warning !== undefined && <SpendWarning warning={warning} onClose={() => setKept(undefined)} />}
 
       {deviceId !== undefined && (member !== undefined
-        ? <DevicePage view={member} deviceId={deviceId} change={change} owner={member.world.canEdit} goBack={() => goTab("crew")} />
+        ? <DevicePage view={member} deviceId={deviceId} change={change} setView={setView} owner={member.world.canEdit} goBack={() => goTab("crew")} />
         : <DeviceNotFound href={`/worlds/${view.worldSlug}`} label="Back to the World" onGo={() => goTab("channel")} />)}
       {deviceId === undefined && shown === "channel" && (
-        <ChannelTab view={view} member={member} environmentId={environmentId} change={change} setView={setView} portraits={portraits} />
+        <ChannelTab view={view} member={member} environmentId={environmentId} change={change} setView={setView} portraits={portraits}
+          onGetStarted={() => goTab(starting ? "start" : "crew")} />
+      )}
+      {deviceId === undefined && shown === "start" && member !== undefined && (
+        <GetStarted view={member} goTab={goTab} setView={setView} />
       )}
       {deviceId === undefined && shown === "crew" && (member?.world.canEdit ? <WorldSetup view={member} change={change} open={openDevice} /> : (
         <>
@@ -514,8 +522,9 @@ export function WorldPage({ session, navigate, address, initialWorld, deviceId }
   );
 }
 
-type WorldTab = "channel" | "crew" | "episodes" | "access" | "settings";
+type WorldTab = "start" | "channel" | "crew" | "episodes" | "access" | "settings";
 export const WORLD_TABS: readonly Readonly<{ id: WorldTab; label: string }>[] = [
+  { id: "start", label: "Get started" },
   { id: "channel", label: "Channel" },
   { id: "crew", label: "Mates & devices" },
   { id: "episodes", label: "Episodes" },
@@ -523,13 +532,25 @@ export const WORLD_TABS: readonly Readonly<{ id: WorldTab; label: string }>[] = 
   { id: "settings", label: "Settings" },
 ];
 
-/** The open tab lives in the address (#settings), so it survives a reload and can be linked. */
-function useWorldTab(): [WorldTab, (tab: WorldTab) => void] {
-  const read = (): WorldTab => {
+/**
+ * The tab the World page shows (Get a new World started, Requirement 3). A tab the address names is shown while it is
+ * one of the reader's tabs. With none named, an Editor's World with no Mates opens on Get started, and any other on the
+ * Channel. A tab that isn't the reader's, such as Get started once it has gone, gives way to the Channel, or to the first
+ * tab when the reader has no Channel.
+ */
+export function openingTab(named: WorldTab | null, tabs: readonly WorldTab[], emptyEditorStart: boolean): WorldTab {
+  const wanted = named ?? (emptyEditorStart ? "start" : "channel");
+  if (tabs.includes(wanted)) return wanted;
+  return tabs.includes("channel") ? "channel" : tabs[0]!;
+}
+
+/** The open tab lives in the address (#settings), so it survives a reload and can be linked; null while it names none. */
+function useWorldTab(): [WorldTab | null, (tab: WorldTab) => void] {
+  const read = (): WorldTab | null => {
     const hash = typeof window === "undefined" ? "" : window.location.hash.slice(1);
-    return WORLD_TABS.some((item) => item.id === hash) ? hash as WorldTab : "channel";
+    return WORLD_TABS.some((item) => item.id === hash) ? hash as WorldTab : null;
   };
-  const [tab, setTab] = useState<WorldTab>(read);
+  const [tab, setTab] = useState<WorldTab | null>(read);
   useEffect(() => {
     const follow = () => setTab(read());
     window.addEventListener("hashchange", follow);
@@ -1729,10 +1750,12 @@ export function DeviceNotFound({ href, label, onGo }: Readonly<{ href: string; l
  * One device's page: the way back, its summary, What it can do, Activity and checks, Connection and Advanced. Every
  * device gets the same layout from its registry entry and the owner's choices.
  */
-export function DevicePage({ view, deviceId, change, owner, goBack }: Readonly<{
+export function DevicePage({ view, deviceId, change, setView, owner, goBack }: Readonly<{
   view: MemberWorldView;
   deviceId: string;
   change: Change;
+  /** Shows the World view a save answered with; without it the page reads the World again. */
+  setView?: (next: MemberWorldView) => void;
   owner: boolean;
   /** Goes back to the World's Mates and devices tab. */
   goBack: () => void;
@@ -1747,12 +1770,13 @@ export function DevicePage({ view, deviceId, change, owner, goBack }: Readonly<{
   return (
     <DevicePageBody key={device.id} worldId={worldId} slug={view.worldSlug} device={device} mate={mate}
       waiting={view.smallWorld.mates.filter((item) => item.bodyDeviceId === null)} registry={view.registry}
-      gateways={gateways.gateways} change={change} owner={owner} goBack={goBack} voices={view.speechVoices ?? []} />
+      gateways={gateways.gateways} change={change} setView={setView} owner={owner} goBack={goBack} voices={view.speechVoices ?? []} />
   );
 }
 
-function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gateways, change, owner, goBack, voices = [] }: Readonly<{
+function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gateways, change, setView, owner, goBack, voices = [] }: Readonly<{
   worldId: string;
+  setView?: ((next: MemberWorldView) => void) | undefined;
   /** A board's voice: the voices a Mate's lines may be said aloud in. */
   voices?: readonly string[];
   slug: string;
@@ -1787,6 +1811,10 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
   refresh.current = change;
   const returnState = useReturnPolicy(worldId, device.id);
   const movementState = useBoundedMovement(worldId, device.id);
+  // When it tells the World: a saved trigger setting answers with the World view, shown as it is.
+  const triggerState = useTriggerSettings<MemberWorldView>(worldId, device.id, (next) => {
+    if (setView !== undefined) setView(next); else void refresh.current("", "GET");
+  });
   useEffect(() => {
     if (waitingFor === null) return;
     if (heard) {
@@ -1963,7 +1991,7 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
         )}
       </Connection>
 
-      <AdvancedFold device={device} owner={owner} {...(owner ? { setUse } : {})} returnState={returnState} movementState={movementState} />
+      <AdvancedFold device={device} owner={owner} {...(owner ? { setUse, triggerState } : {})} returnState={returnState} movementState={movementState} />
       </DeviceTabPanel>
       {back}
 

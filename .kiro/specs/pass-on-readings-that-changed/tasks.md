@@ -17,32 +17,32 @@ Rules that hold for every group:
 
 ## Tasks
 
-- [ ] 1. The decision: the reading before, the `value` kind, and true reasons
-  - [ ] 1.1 In `packages/application/src/channel.ts`:
+- [x] 1. The decision: the reading before, the `value` kind, and true reasons
+  - [x] 1.1 In `packages/application/src/channel.ts`:
     - extend `TriggerDeclaration` and `TriggerSettings` as in the design;
     - add `TriggerJudgement`;
     - give `evaluateTrigger` the `last` argument, the decision table, the out-of-order rule, `inCondition`, `normalise` and the reason words;
     - add `judgement` and `transition` to `TriggerDecision`.
     Keep the old-reading rule first and the Event_Trigger path as it is. Update every caller in the same change so the build passes.
     - _Requirements: 1.1, 1.2, 1.3, 1.4, 1.6, 1.8, 2.1, 2.2, 2.3, 3.1, 3.2, 4.8_
-  - [ ] 1.2 Export `DEVICE_TIME_UNKNOWN` from `@dead-reckoning/domain`. In `cardText`, drop that sentence from the end of the reading words when `fact.deviceTime === "unknown"`. Leave `observationSummary` and `readingAge` as they are.
+  - [x] 1.2 Export `DEVICE_TIME_UNKNOWN` from `@dead-reckoning/domain`. In `cardText`, drop that sentence from the end of the reading words when `fact.deviceTime === "unknown"`. Leave `observationSummary` and `readingAge` as they are.
     - _Requirements: 3.3_
-  - [ ] 1.3 Write unit tests for every row of the design's decision table and reason table, both limits, both value forms, owner overrides, the registry words versus the generated words, `true`/`false`, case and spaces, a non-numeric reading as Leaving, the old-reading rule, a reading not after `last.at`, `enabled: false` (no judgement returned), and Event_Triggers firing on every reading with no judgement.
+  - [x] 1.3 Write unit tests for every row of the design's decision table and reason table, both limits, both value forms, owner overrides, the registry words versus the generated words, `true`/`false`, case and spaces, a non-numeric reading as Leaving, the old-reading rule, a reading not after `last.at`, `enabled: false` (no judgement returned), and Event_Triggers firing on every reading with no judgement.
     - _Requirements: 1.1–1.4, 1.6, 1.8, 2.2, 2.3, 3.1, 3.2, 4.8, 6.1_
-  - [ ]* 1.4 Write the property test
+  - [x]* 1.4 Write the property test
     - **Property 1: Over any sequence of readings of one capability, firings equal the number of changes of `inCondition`, plus one when the first reading is in the condition. Equal consecutive values never fire.**
     - **Validates: Requirements 1.1–1.4, 2.3**
-  - [ ] 1.5 Write a test that reads the device-time sentence the Gateway's own test asserts (`packages/gateway/test_animates_gateway.py`) and fails if it differs from `DEVICE_TIME_UNKNOWN`.
+  - [x] 1.5 Write a test that reads the device-time sentence the Gateway's own test asserts (`packages/gateway/test_animates_gateway.py`) and fails if it differs from `DEVICE_TIME_UNKNOWN`.
     - _Requirements: 3.3_
-  - [ ] 1.6 Run the checks.
+  - [x] 1.6 Run the checks.
 
-- [ ] 2. The database: the registry check, the corrected entries, the reading before, and the owner's function
-  - [ ] 2.1 Read:
+- [x] 2. The database: the registry check, the corrected entries, the reading before, and the owner's function
+  - [x] 2.1 Read:
     - the latest form of `catalog.check_gateway_ways` (`...094`) and `catalog.check_verb_entries` (`...066`);
     - `app.set_capability_switch` and `app.set_capability_hidden` (`...057`, `...062`);
     - every curated model's capability definitions.
     From a database with every migration applied, list each definition with an `event` trigger and no `reports: "event"`, and each definition with a `threshold` trigger. If any event is not in the design's table, or any threshold is sent per occurrence rather than as a State, stop and take it to the owner. Confirm whether anything sends `pi.sound.level`, and tell the owner either way.
-  - [ ] 2.2 Add the migration, with a `-- Down Migration` section that removes what it added and restores every changed definition exactly as it was:
+  - [x] 2.2 Add the migration, with a `-- Down Migration` section that removes what it added and restores every changed definition exactly as it was:
     - `catalog.check_trigger_entries` and its trigger, with a plain message for each rule in the design;
     - the corrected definitions in the design's table;
     - the `trigger_settings` backfill;
@@ -51,10 +51,10 @@ Rules that hold for every group:
     - `app.set_trigger_setting`, owner only, with each refusal in the design, clearing the capability's judgement on every save and reset;
     - for each function, `REVOKE ALL … FROM PUBLIC` and a grant to the runtime role only.
     - _Requirements: 1.5, 1.6, 2.1, 2.4, 4.3, 4.4, 4.5, 4.6, 4.7, 4.9, 5.1, 5.2, 5.3, 5.4_
-  - [ ] 2.3 Add `ChannelRepository.takeTriggerJudgement` and `recordTriggerJudgement`, calling the two functions, scoped to the World like the repository's other calls.
+  - [x] 2.3 Add `ChannelRepository.takeTriggerJudgement` and `recordTriggerJudgement`, calling the two functions, scoped to the World like the repository's other calls.
     - _Requirements: 1.5, 1.6_
-  - [ ] 2.4 Update `packages/postgres/MIGRATIONS.md` with one entry. Update `packages/postgres/src/migrations.test.ts` only where it asserts the list, listing each change.
-  - [ ] 2.5 Write database integration tests with `POSTGRES_TEST_DATABASE_URL` set:
+  - [x] 2.4 Update `packages/postgres/MIGRATIONS.md` with one entry. Update `packages/postgres/src/migrations.test.ts` only where it asserts the list, listing each change.
+  - [x] 2.5 Write database integration tests with `POSTGRES_TEST_DATABASE_URL` set:
     - the registry check refuses each malformed form with its message, and every curated model passes;
     - the smoke alarm, plug, light, board, camera and Roomba models carry the corrected definitions;
     - `take_trigger_judgement` returns null at first and the recorded entry after; ignores other devices, other capabilities and other Worlds; a later `at` replaces the entry and an earlier one does not; a second transaction on the same device waits for the first;
@@ -62,12 +62,12 @@ Rules that hold for every group:
     - running the Down section in a rolled-back transaction restores every changed definition;
     - the existing row-level security and tenant-isolation tests pass.
     - _Requirements: 1.5, 1.6, 2.4, 4.3–4.7, 4.9, 5.1–5.4, 6.1_
-  - [ ] 2.6 Run the checks. Run the migration on a freshly recreated throwaway database as well as on the existing one, and say which was done. Ask the owner to drop a database; never run a drop from a shell.
+  - [x] 2.6 Run the checks. Run the migration on a freshly recreated throwaway database as well as on the existing one, and say which was done. Ask the owner to drop a database; never run a drop from a shell.
 
-- [ ] 3. The worker: pass on only what changed
-  - [ ] 3.1 In `apps/api/src/channel-work.ts`, the observation job takes the last judgement, only for `threshold` and `value` triggers, passes it to `evaluateTrigger`, and records the judgement it returns, all in the transaction it already runs in. The action outcome job reads the last judgement for each reading it evaluates and records nothing. Routing to a Mate or the Channel is unchanged, and so are the words of a Perception for a Mate's own Body. A failed take or record rolls back the transaction and the job retries.
+- [x] 3. The worker: pass on only what changed
+  - [x] 3.1 In `apps/api/src/channel-work.ts`, the observation job takes the last judgement, only for `threshold` and `value` triggers, passes it to `evaluateTrigger`, and records the judgement it returns, all in the transaction it already runs in. The action outcome job reads the last judgement for each reading it evaluates and records nothing. Routing to a Mate or the Channel is unchanged, and so are the words of a Perception for a Mate's own Body. A failed take or record rolls back the transaction and the job retries.
     - _Requirements: 1.1–1.6, 1.9, 3.5_
-  - [ ] 3.2 Write API tests with a fake repository:
+  - [x] 3.2 Write API tests with a fake repository:
     - a routine repeat posts no Card and gives no Perception;
     - a change posts one Card with the design's words and no device-time sentence;
     - Leaving posts one Card;
@@ -77,24 +77,24 @@ Rules that hold for every group:
     - an Event still posts every time;
     - the reading is stored in every case.
     - _Requirements: 1.1–1.9, 3.1–3.3, 3.5, 4.9, 6.1_
-  - [ ] 3.3 Check `apps/api/scripts/scene-test.ts` still runs with the new argument (`last: null` is a first reading), and say whether its fixtures needed a change.
-  - [ ] 3.4 Run the checks.
+  - [x] 3.3 Check `apps/api/scripts/scene-test.ts` still runs with the new argument (`last: null` is a first reading), and say whether its fixtures needed a change.
+  - [x] 3.4 Run the checks.
 
-- [ ] 4. The owner's settings: the API and the World view
-  - [ ] 4.1 Add `UserWorlds.setTriggerSetting` and `PUT /api/worlds/:environmentId/devices/:providerId/triggers/:capability`, following `setCapabilityUse`. The function's refusal becomes `invalid_input` with its message.
+- [x] 4. The owner's settings: the API and the World view
+  - [x] 4.1 Add `UserWorlds.setTriggerSetting` and `PUT /api/worlds/:environmentId/devices/:providerId/triggers/:capability`, following `setCapabilityUse`. The function's refusal becomes `invalid_input` with its message.
     - _Requirements: 4.3, 4.4, 4.5, 4.6, 4.7_
-  - [ ] 4.2 Add `triggers` to the member World view's device in `world-repository.ts`, with `label`, `kind`, the `watches` sentence, `default`, `yours`, `options` and `enabled`. Add nothing to the public World view.
+  - [x] 4.2 Add `triggers` to the member World view's device in `world-repository.ts`, with `label`, `kind`, the `watches` sentence, `default`, `yours`, `options` and `enabled`. Add nothing to the public World view.
     - _Requirements: 4.1, 4.4_
-  - [ ] 4.3 Write API tests:
+  - [x] 4.3 Write API tests:
     - the route saves, resets and returns the new view;
     - a member who is not the owner, and a signed-out visitor, are refused;
     - bad input gets the function's message;
     - the public view has no `triggers`.
     - _Requirements: 4.3–4.7, 6.1_
-  - [ ] 4.4 Run the checks.
+  - [x] 4.4 Run the checks.
 
-- [ ] 5. The page: When it tells the World
-  - [ ] 5.1 Add `WhenItTellsTheWorld` to `apps/mission-control/src/DevicePage.tsx`, rendered by `AdvancedFold` just after `SafetyLimits`. Include:
+- [x] 5. The page: When it tells the World
+  - [x] 5.1 Add `WhenItTellsTheWorld` to `apps/mission-control/src/DevicePage.tsx`, rendered by `AdvancedFold` just after `SafetyLimits`. Include:
     - the defaults line;
     - Change;
     - one row per trigger kind, using `LimitFields` for numbers, checkboxes from `options` or a short text list without them;
@@ -102,7 +102,7 @@ Rules that hold for every group:
     - no buttons for a non-owner.
     Wire it in `MakerPages.tsx` like `useReturnPolicy`. Update the Advanced fold's hint to mention it.
     - _Requirements: 4.1–4.7_
-  - [ ] 5.2 Write page tests:
+  - [x] 5.2 Write page tests:
     - nothing is shown for a device with no triggers;
     - the defaults line, and Change;
     - each row kind;
@@ -110,8 +110,8 @@ Rules that hold for every group:
     - the reset;
     - the non-owner view.
     - _Requirements: 4.1–4.7, 6.1_
-  - [ ] 5.3 Update `apps/docs` where it describes triggers or the device page's Advanced section, in the docs site's own voice. Update nothing else.
-  - [ ] 5.4 Run the checks.
+  - [x] 5.3 Update `apps/docs` where it describes triggers or the device page's Advanced section, in the docs site's own voice. Update nothing else.
+  - [x] 5.4 Run the checks.
 
 - [ ] 6. The owner's live check (needs the owner)
   - [ ] 6.1 After the deploy and the production migration, the owner opens the smoke alarm's device page. Advanced shows "When it tells the World", with the alarm state, smoke level, battery and battery percentage and their defaults.

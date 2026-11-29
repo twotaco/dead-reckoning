@@ -35,7 +35,7 @@ Gateway / board ──▶ POST observation ──▶ app.observation (stored, as
 |---|---|---|
 | `evaluateTrigger`, `TriggerDeclaration`, `TriggerSettings` | `packages/application/src/channel.ts` | Takes the last judgement and returns the next; adds the `value` kind; returns true reasons. |
 | The observation job | `apps/api/src/channel-work.ts`, `observation:` (about line 1150) | Takes the last judgement, passes it in, and records the new one. Routing to a Mate or the Channel is unchanged. |
-| The action outcome job | `apps/api/src/channel-work.ts` (about line 1110) | Calls `evaluateTrigger` on the readings an action brought back, only to ask whether the Mate was already told. It reads the last judgement and records nothing, because the observation job judges and records those same readings. |
+| The action outcome job | `apps/api/src/channel-work.ts` (about line 1110) | Calls `evaluateTrigger` on the readings an action brought back, only to ask whether the Mate was already told. It reads the last judgement and records nothing, because the observation job judges and records those same readings. When the reading's own job has already judged it (its id is in the recorded `recent`), it uses that `fired` instead of deciding again, so the Mate is not told the result twice whichever job runs first, even when a later reading of the same capability was judged in between. |
 | `cardText`, `observationSummary` | `apps/api/src/channel-work.ts` | `cardText` drops the device-time sentence. `observationSummary`, which a Mate is given for its own Body, is unchanged. |
 | `ChannelRepository.observation`, `.routing` | `packages/postgres/src/channel-repository.ts` | New `takeTriggerJudgement` and `recordTriggerJudgement` beside them, calling the two new functions. |
 | `app.installed_device.trigger_settings` | migration `...011` | Written for the first time, by the new owner function. Its shape grows a `values` list. |
@@ -54,7 +54,7 @@ Nothing changes in the Gateway, the board agent, `observation-ingest.ts`, the ro
 
 ```ts
 export type TriggerDeclaration =
-  | Readonly<{ kind: "event"; summary?: string }>
+  | Readonly<{ kind: "event"; summary?: string; sent?: "when-something-happens" }>
   | Readonly<{ kind: "threshold"; summary?: string; below?: number; above?: number }>
   | Readonly<{ kind: "value"; watch?: readonly string[]; options?: readonly string[]; summary?: string; cleared?: string }>;
 ```
@@ -76,7 +76,11 @@ export type TriggerSettings = Readonly<Record<string, Readonly<{ enabled?: boole
 ### The decision
 
 ```ts
-export type TriggerJudgement = Readonly<{ inCondition: boolean; value: string; at: string }>;
+export type TriggerJudgement = Readonly<{
+  inCondition: boolean; value: string; at: string; fired?: boolean;
+  id?: string;                                            // the observation judged
+  recent?: readonly Readonly<{ id: string; fired: boolean }>[];  // the last 20 judged, oldest first
+}>;
 
 export function evaluateTrigger(
   observation: Readonly<{ observationType: string; fact: unknown }> & ReadingTime,
@@ -93,7 +97,7 @@ In order:
 2. No declaration, or no trigger: nothing (as now).
 3. Turned off by the owner: nothing (as now), and no judgement. While a Trigger is off, nothing is judged.
 4. `event`: fires, with its `summary` (as now), and no judgement.
-5. A reading whose time (`at`, the time it reached Animates) is not after `last.at` arrived after a newer one was judged: nothing, and no judgement (Requirement 1.6).
+5. A reading whose time (`at`, the time it reached Animates) is before `last.at`, or equal to it with an id already in `last.recent`, arrived after a newer one was judged or was judged already: nothing, and no judgement (Requirement 1.6). An equal time with a new id is judged.
 6. `threshold` and `value`: work out `inNow = inCondition(reading)` with the settings in force now, return `judgement = { inCondition: inNow, value: normalise(value), at }`, and fire by this table, where `inBefore` is `last?.inCondition`:
 
 | `inBefore` | `inNow` | Result |
@@ -132,10 +136,10 @@ The registry's words are used only while the owner has not changed the watched v
 
 A new column, `app.installed_device.trigger_state jsonb NOT NULL DEFAULT '{}'`, keyed by capability name, each entry a `TriggerJudgement`. Two new functions, both `SECURITY DEFINER`, with `REVOKE ALL … FROM PUBLIC` and a grant to the runtime role only, each scoped to the caller's World like the repository's other reads:
 
-- `app.take_trigger_judgement(target_environment_id, target_provider_id, capability_name) RETURNS jsonb` locks the device's row (`FOR UPDATE`) and returns the entry, or null.
-- `app.record_trigger_judgement(target_environment_id, target_provider_id, capability_name, judgement jsonb) RETURNS void` writes the entry, but only when its `at` is after the stored one.
+- `app.take_trigger_judgement(target_environment_id, target_provider_id, capability_name) RETURNS jsonb` locks the device's row (`FOR NO KEY UPDATE`, so inserts that reference the device are not held up) and returns the entry, or null.
+- `app.record_trigger_judgement(target_environment_id, target_provider_id, capability_name, judgement jsonb) RETURNS void` writes the entry, but only when its `at` is after the stored one, or equal with a different `id`.
 
-The observation job calls both in the one transaction it already runs in, with the decision in between. So two jobs for the same device take turns, and each change is decided exactly once. The lock is taken only for `threshold` and `value` triggers, so Events and untriggered readings cost nothing new.
+The observation job calls both in the one transaction it already runs in, with the decision in between. It reads the owner's settings again after taking the lock, so a save that lands while the job runs is judged as Requirement 4.9 says. So two jobs for the same device take turns, and each change is decided exactly once. The lock is taken only for `threshold` and `value` triggers, so Events and untriggered readings cost nothing new.
 
 A Gateway that restarts forgets `_last_sent` and resends every value. Those values equal the recorded ones, so nothing fires (Requirement 1.5).
 
@@ -146,7 +150,7 @@ Nothing reads `trigger_state` but these two functions and the owner's function, 
 
 `cardText(observation, reason)` stays `{reading words}. {reason}`, with one change. When `fact.deviceTime === "unknown"`, the reading words drop the trailing sentence that Tuya devices through the gateway, Requirement 4.4, puts in the Observation. That sentence is one exported constant, `DEVICE_TIME_UNKNOWN = "The device's own time was not available."`, matched only at the very end. A test reads the Gateway's own assertion of that string (`packages/gateway/test_animates_gateway.py`) and fails if the two drift apart.
 
-What a Mate is given keeps the time information it has now, through `readingAge` ("reported 3 hours ago"). The Perception for a Mate's own Body uses `observationSummary` and is unchanged (Requirement 3.5): it is passed on less often, never with different words.
+What a Mate is given keeps the time information it has now, through `readingAge` ("reported 3 hours ago"). The Perception for a Mate's own Body uses `observationSummary` and is unchanged (Requirement 3.5): it is passed on less often, never with different words. One thing a Mate is given about its own Body does change, as a consequence: a plug's or light's power and an alarm's state are no longer Event triggers, so its brief shows them as a latest reading ("Latest: on (3 minutes ago)") instead of "last happened 3 minutes ago", and keeps showing them when they are old. That is what A Mate knows its Body, Requirement 1.7, asks for a State. Found in the build's review and accepted.
 
 Nothing in the Card claims safety (Tuya Requirement 8.7). The registry words for the alarm describe what the device reported.
 
@@ -157,7 +161,8 @@ Nothing in the Card claims safety (Tuya Requirement 8.7). The registry words for
 `catalog.check_trigger_entries()`, a `BEFORE INSERT OR UPDATE OF capability_definitions` trigger on `catalog.device_model`, written like `check_verb_entries`. A definition with no `trigger` passes. Otherwise it refuses, each with a plain message naming the capability:
 
 - a `trigger` that is not an object, or whose `kind` is not `event`, `threshold` or `value`;
-- an `event` trigger on a definition whose `reports` is not `"event"` (Requirement 2.4);
+- an `event` trigger on a definition whose `reports` is not `"event"`, unless the trigger says `"sent": "when-something-happens"` (Requirements 2.4, 2.5);
+- a `sent` with any other value, or on a trigger that is not `event`;
 - a `threshold` with neither `below` nor `above`, or with one that is not a number;
 - a `value` trigger whose `watch` or `options` is not a list of strings, whose `watch` names a value that is not in `options` (when `options` is given), whose `summary` or `cleared` is missing while `watch` names values, or present while it names none.
 
@@ -172,7 +177,8 @@ Nothing in the Card claims safety (Tuya Requirement 8.7). The registry words for
 | Tapo plug, Tapo light | `tapo.reading.power` | `event`, "turned on or off" | `value`, no `watch` (any change) |
 | Board (I2C) | `i2c.event.knocked`, `.lifted`, `.carried`, `.tipped` | `event` | `event`, plus `reports: "event"` |
 | Network cameras | `onvif.event-observation` | `event` | `event`, plus `reports: "event"` |
-| Roomba models | `local.telemetry.robot-state` | `event` | `event`, plus `reports: "event"` |
+| Roomba 960 | `local.telemetry.robot-state` | `event`, `reports: "state"` (set by `...075`) | `event` with `"sent": "when-something-happens"`; `reports: "state"` kept (owner, 28 November 2026) |
+| ReSpeaker HAT | `respeaker.microphone.transcript` | `event` | `event`, plus `reports: "event"` (found by the task 2.1 audit) |
 | Tuya door lock | `tuya.event.*` | `event`, `reports: "event"` | unchanged |
 
 Before writing the migration, the builder lists every capability definition in every model that has an `event` trigger and no `reports: "event"`, from a database with every migration applied. Any that this table does not name is stopped on and taken to the owner. This table was made by searching the migrations, not by querying a database.
@@ -183,7 +189,7 @@ Checked outside the migrations:
 
 - The Tuya driver in the Gateway (`animates_gateway.py`, about line 2228) reads it, but only for the features a Tuya model maps.
 - `ChannelRepository` copies it onto each capability and uses it for `is_event`. `is_event` only matters for a reading that carries `deviceTime`, and only Tuya and Tapo readings do. No Tapo capability is marked.
-- The Animates MCP's World setup view (`animates-world.ts`, about line 831) shows `event` or `state`. A board's knock, a camera's motion and the Roomba's state now show as `event`, which is true.
+- The Animates MCP's World setup view (`animates-world.ts`, about line 831) shows `event` or `state`. A board's knock, a camera's motion and what a board heard now show as `event`, which is true.
 
 `catalog.check_gateway_ways` (latest form in `...094`) validates `reports`, when present, on every definition of every model, not only on models reached by a Gateway.
 
