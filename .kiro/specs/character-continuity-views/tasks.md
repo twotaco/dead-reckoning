@@ -79,7 +79,8 @@ One spec branch; one PR per task group, stacked: Group 1's PR targets the spec b
     - _Requirements: 1.1, 1.2, 1.3, 1.4, 1.5_
   - Run `npm run build`, `npm run lint`, `npm test` (with `POSTGRES_TEST_DATABASE_URL` set). Confirm all pass and report the exact number of tests that ran. Confirm database tests ran (not skipped).
 
-- [ ] 3. Owner review — needs a live World (Tailscale)
+- [x] 3. Owner review — needs a live World (Tailscale)
+  - Reviewed by the owner on 29 November 2026. Body and Actions moved above Thinking, because ten long Thoughts pushed them out of sight.
   - Open the Channel on the live Dead Reckoning World.
   - Click each Mate in the crew list; confirm the panel opens with their name in the header.
   - For at least one Mate: confirm thoughts are shown, including kept thoughts (not spoken), with the Spoke / Kept label.

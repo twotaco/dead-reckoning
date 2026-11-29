@@ -57,6 +57,36 @@ export function MateMindPanelDisplay({ mateName, state, deviceHref, timeZone, on
       )}
       {typeof state === "object" && "thoughts" in state && (
         <div className="mmp-body">
+          <section className="mmp-section" aria-labelledby="mmp-body">
+            <h4 id="mmp-body">Body</h4>
+            <p>
+              <span className={`mmp-status mmp-status-${state.embodiment.status}`}>
+                {state.embodiment.label}
+              </span>
+              {" "}<span className="muted">{state.embodiment.reason}</span>
+            </p>
+            {deviceHref !== undefined && (
+              <a className="mmp-device-link" href={deviceHref}>Open device</a>
+            )}
+          </section>
+
+          <section className="mmp-section" aria-labelledby="mmp-actions">
+            <h4 id="mmp-actions">Actions</h4>
+            {state.actions.length === 0
+              ? <p className="muted mmp-empty">Nothing yet.</p>
+              : <ul className="mmp-action-list">
+                  {state.actions.map((action, index) => (
+                    <li key={index} className="mmp-action">
+                      <span className={`mmp-action-state mmp-action-${action.state}`}>{actionLabel(action.state, action.outcome)}</span>
+                      <span className="mmp-action-capability muted">{action.capability}</span>
+                      <span>{action.summary}</span>
+                      <span className="muted"><time dateTime={action.at}>{clockTime(action.at, timeZone)}</time></span>
+                    </li>
+                  ))}
+                </ul>
+            }
+          </section>
+
           <section className="mmp-section" aria-labelledby="mmp-thinking">
             <h4 id="mmp-thinking">Thinking</h4>
             {state.thoughts.length === 0
@@ -141,35 +171,6 @@ export function MateMindPanelDisplay({ mateName, state, deviceHref, timeZone, on
             }
           </section>
 
-          <section className="mmp-section" aria-labelledby="mmp-body">
-            <h4 id="mmp-body">Body</h4>
-            <p>
-              <span className={`mmp-status mmp-status-${state.embodiment.status}`}>
-                {state.embodiment.label}
-              </span>
-              {" "}<span className="muted">{state.embodiment.reason}</span>
-            </p>
-            {deviceHref !== undefined && (
-              <a className="mmp-device-link" href={deviceHref}>Open device</a>
-            )}
-          </section>
-
-          <section className="mmp-section" aria-labelledby="mmp-actions">
-            <h4 id="mmp-actions">Actions</h4>
-            {state.actions.length === 0
-              ? <p className="muted mmp-empty">Nothing yet.</p>
-              : <ul className="mmp-action-list">
-                  {state.actions.map((action, index) => (
-                    <li key={index} className="mmp-action">
-                      <span className={`mmp-action-state mmp-action-${action.state}`}>{actionLabel(action.state, action.outcome)}</span>
-                      <span className="mmp-action-capability muted">{action.capability}</span>
-                      <span>{action.summary}</span>
-                      <span className="muted"><time dateTime={action.at}>{clockTime(action.at, timeZone)}</time></span>
-                    </li>
-                  ))}
-                </ul>
-            }
-          </section>
         </div>
       )}
     </section>
