@@ -89,7 +89,7 @@ Replaces nothing.
 
 #### Acceptance Criteria
 
-1. A function (e.g. `worldWordsIn(text, words): string[]`) SHALL check for world-specific words. The word list SHALL be built from World names, Mate names and device names in `apps/api/scripts/scenes/*.json` and `workspaces/*.json`, plus the genre words already in the existing list. A new World or cast is covered without editing the test.
+1. A function (e.g. `worldWordsIn(text, words): string[]`) SHALL check for world-specific words using case-insensitive, whole-word matching. The word list SHALL be built from World names, Mate names and device names in `apps/api/scripts/scenes/*.json` and `workspaces/*.json`, plus the genre words already in the existing list. A new World or cast is covered without editing the test.
 2. THE existing test SHALL use it and expect an empty list for `THINK_SYSTEM` and `mateSystem(...)`.
 3. THE negative case SHALL call the same function on a string containing a known Mate name and expect that name back.
 4. THE test SHALL run as part of `npm test`.

@@ -127,9 +127,9 @@ New: a negative case in the same test.
 
 A `worldWordsIn` function takes a text and a word list, returning any matches. The word list is built from World names, Mate names and device names in `apps/api/scripts/scenes/*.json` and `workspaces/*.json`, plus the genre words. The existing generic-name test at `channel.test.ts` line 455 uses `worldWordsIn` and expects an empty list. A negative case calls `worldWordsIn` on a string containing a known Mate name and expects that name back.
 
-### Existing tests (unchanged)
+### Existing tests (refactored at line 455, others unchanged)
 
-- The generic-name tests at `channel.test.ts` lines 343–349, 402–408, 455 and `capability-brief.test.ts` line 225 continue to pass, proving the instructions remain generic.
+- The generic-name test at `channel.test.ts` line 455 is refactored to use `worldWordsIn`. The tests at lines 343–349, 402–408 and `capability-brief.test.ts` line 225 are unchanged. All continue to pass, proving the instructions remain generic.
 - All other tests in `npm test` continue to pass, proving the story adds no regression.
 
 ### Scene eval (at runtime, not in npm test)
@@ -147,7 +147,7 @@ When the skill runs, it produces the Before_Scorecard and After_Scorecard. These
 | Two casts per Slip_Scene | Source_Cast and Other_Cast (`house-watch.json`) | The story says "it improves every World, not one." Playing on a cast with different Mates and devices proves the fix is not tuned to one World. |
 | General-terms Slip_Scenes | No real Channel lines or person names | The story says "a scene holds no real Channel line" and nothing committed holds a person's words. |
 | Cost estimate from last Scorecard | Read `scene-results/` cost lines | The same approach as `crew-evals`. Avoids running a trial just to estimate cost. |
-| Negative-case test | In the existing test, not a new test file | The check already exists; the negative case proves it bites. Adding it beside the existing test keeps them together. |
+| Negative-case test and shared function | A `worldWordsIn` function used by both the existing test and its negative case, with a data-driven word list | One function, one word list, one place to break. Adding it beside the existing test keeps them together. |
 
 ## Cost
 
