@@ -19,8 +19,8 @@ Replaces nothing.
 - **Slip_Scene**: A new Scene_Fixture written in general terms from one Slip: the same kind of situation, described without naming the World's real cast, real people, or real Channel lines.
 - **Shared_Instructions**: The instruction text constants in `packages/application/src/channel.ts` that every World's Mates are given: `HONESTY`, `MATE_SYSTEM_ALWAYS`, `THINK_SYSTEM`, and the conditional sections assembled by `mateSystem()`. They do not include any Mate's profile, personality, or World-specific configuration.
 - **Source_World**: The live World whose day the skill reads to find Slips.
-- **Source_Cast**: The Source_World's Mates and devices, used to play each Slip_Scene and to check that the fix works for the World the slip came from.
-- **Other_Cast**: A World whose Mates and devices are not the Source_World's, such as the calm-home watching World the scene evals already have (`day-calm-home.json`), used to check that the fix works for other Worlds too.
+- **Source_Cast**: The Source_World's Mates and devices, used to play each Slip_Scene and to check that the fix works for the World the slip came from. Uses the seed profiles from the workspace file, not the owner's latest saves.
+- **Other_Cast**: A World whose Mates and devices are all different from the Source_World's: the house-watch World (`house-watch.json`, "Lakeside house": Porter, Pip, and a bathroom sensor), used to check that the fix works for other Worlds too.
 - **Before_Scorecard**: The Scorecard from running the Demo_Set and the Slip_Scenes on the commit before the instruction change.
 - **After_Scorecard**: The Scorecard from running the Demo_Set and the Slip_Scenes on the commit with the instruction change.
 
@@ -68,7 +68,7 @@ Replaces nothing.
 #### Acceptance Criteria
 
 1. FOR EACH chosen Slip, THE skill SHALL write a Slip_Scene as a Scene_Fixture in the format the scene evals use (`apps/api/scripts/scenes/`).
-2. EACH Slip_Scene SHALL describe the situation in general terms, such as "a Mate states a detail no one gave it", and SHALL NOT name the Source_World's real cast, real people, or real Channel lines.
+2. THE scene's own text (its `$comment`, steps and body) SHALL name no real cast, person or Channel line, while its `world` field may point at the existing workspace file.
 3. EACH Slip_Scene SHALL be played with the Source_Cast and with the Other_Cast.
 4. THE skill SHALL write each Slip_Scene to `apps/api/scripts/scenes/`.
 
@@ -89,9 +89,10 @@ Replaces nothing.
 
 #### Acceptance Criteria
 
-1. A test SHALL check that the Shared_Instructions assembled by `mateSystem()` and `THINK_SYSTEM` contain no word that names a specific Mate, device model, or World from the scene fixtures.
-2. THE test SHALL include a negative case that builds an instruction string containing a known name and asserts the check catches it, so the check is known to bite.
-3. THE test SHALL run as part of `npm test`.
+1. A function (e.g. `worldWordsIn(text, words): string[]`) SHALL check for world-specific words. The word list SHALL be built from World names, Mate names and device names in `apps/api/scripts/scenes/*.json` and `workspaces/*.json`, plus the genre words already in the existing list. A new World or cast is covered without editing the test.
+2. THE existing test SHALL use it and expect an empty list for `THINK_SYSTEM` and `mateSystem(...)`.
+3. THE negative case SHALL call the same function on a string containing a known Mate name and expect that name back.
+4. THE test SHALL run as part of `npm test`.
 
 ### Requirement 7: Measured Before and After
 
@@ -101,8 +102,9 @@ Replaces nothing.
 
 1. THE skill SHALL run the Demo_Set and the Slip_Scenes three times each on the commit before the instruction change, producing the Before_Scorecard.
 2. THE skill SHALL run the Demo_Set and the Slip_Scenes three times each on the commit with the instruction change, producing the After_Scorecard.
-3. THE change SHALL be kept only if every Demo_Set check that passed in the Before_Scorecard still passes in the After_Scorecard, and the Slip_Scenes do better in the After_Scorecard with both the Source_Cast and the Other_Cast.
+3. EACH Slip_Scene SHALL name, in its `$comment`, the one measure it is judged on: ungrounded details (`grounding-measures.ts`), repeated phrases (`repeatedPhrases` in `scene-measures.ts`), or a demo code check (`scene-demo-checks.ts`). No new measure. "Better" means: lower (or passing in more runs) in total across the three runs, and not worse in any single run, with both casts. The Judge's scores are reported but do not decide.
 4. IF the change does not meet criterion 3, THE skill SHALL report that it found no change worth making and SHALL NOT open a pull request. This is a valid result.
+5. EACH Scorecard SHALL record the commit id it was played on (`git rev-parse --short HEAD`), and the pull request SHALL show both ids.
 
 ### Requirement 8: The Owner Decides
 
@@ -144,6 +146,7 @@ Replaces nothing.
 1. THE skill SHALL learn from one World's day but change only the platform's baseline Shared_Instructions.
 2. A fix SHALL NOT name, suit, or assume a specific World's cast, devices, or people.
 3. THE Slip_Scenes SHALL be played with both the Source_Cast and the Other_Cast (Requirement 4.3), and the fix SHALL help with both (Requirement 7.3).
+4. THE Other_Cast's World, its Mates and its devices SHALL all be different from the Source_World's.
 
 ## Not in This Story
 

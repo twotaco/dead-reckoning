@@ -13,10 +13,11 @@ One branch (`story/kiro-improves-the-mates-from-real-days`), one pull request. G
     - Write `.kiro/skills/kiro-improves-mates/SKILL.md` with the procedure described in the design: say the cost, read the day, find slips, ask which to fix, write Slip_Scenes, change the Shared_Instructions, commit before and after, measure, keep or revert, open a PR or report no change, write evidence. Include the freeze check (Requirement 10.4): if the code is frozen, write the report and stop before changing any file.
     - The skill's `name` is `kiro-improves-mates`. Its `description` says it runs only when the owner asks by name, and that it reads the day read-only and changes only the shared Mate instructions.
     - _Requirements: 1.1–1.4, 2.1–2.5, 3.1–3.5, 4.1–4.4, 5.1–5.4, 7.1–7.4, 8.1–8.4, 9.1–9.2, 10.1–10.4, 11.1–11.3_
-  - [ ] 1.2 Add a negative case to the generic-instructions test
-    - In `packages/application/src/channel.test.ts`, beside the existing test at line 455 ("name no genre and no World-specific word"), add a companion `it` that builds a string containing "Moulder" and asserts the word-list check catches it. This is the negative case the story requires (Requirement 6.2), proving the check would fail if the instructions named a Mate.
-    - The check logic (iterating `worldWords` and asserting `not.toContain`) is already in the existing test; the negative case asserts that at least one of those assertions would fail on a string that contains the word.
-    - _Requirements: 6.1–6.3_
+  - [ ] 1.2 Write a shared `worldWordsIn` function and update the generic-instructions test
+    - Write a `worldWordsIn(text, words): string[]` function that checks for world-specific words. Build the word list from World names, Mate names and device names in `apps/api/scripts/scenes/*.json` and `workspaces/*.json`, plus the genre words already in the existing list. A new World or cast is covered without editing the test.
+    - Refactor the existing generic-name test at `channel.test.ts` line 455 to use `worldWordsIn` and expect an empty list for `THINK_SYSTEM` and `mateSystem(...)`.
+    - Add a negative case that calls `worldWordsIn` on a string containing a known Mate name and expects that name back.
+    - _Requirements: 6.1–6.4_
   - [ ] 1.3 Update the epic page
     - In `docs/epics/mates-and-the-channel.md`, change the story's line to link to `.kiro/specs/kiro-improves-the-mates-from-real-days/` and set its status to in progress.
     - _Requirements: none (project convention)_

@@ -13,7 +13,7 @@ The story delivers two things: a Kiro skill (`.kiro/skills/kiro-improves-mates/S
 | Scene evals runner | `apps/api/scripts/scene-test.ts` | `npm run scene:eval -- --scene demo --runs 3` plays the Demo_Set. `--scene <name>` plays one fixture. Reports a Scorecard with cost per run. |
 | DEMO_SET | `apps/api/scripts/scene-test.ts` line 57 | The eight scenes a viewer must see: deer-visit, crew-asks-a-crewmate, ask-for-a-still, moving-search, return-visit, new-mate-joins, learns-its-body, house-watch. |
 | Scene fixtures | `apps/api/scripts/scenes/*.json` | The format: `world` (workspace path or inline), `kind` (story or watch), `bodies`, `steps` (each with `sense`, `say`, `heartbeat`, `quiet`), optional `checks`, `joining`, `talkativeness`. |
-| Calm-home watching cast | `apps/api/scripts/scenes/day-calm-home.json`, inline World | Rumble (a robot vacuum), Ledger (no device), Porch (a deck camera): the Other_Cast for playing Slip_Scenes on a World that is not the Source_World. |
+| House-watch cast | `apps/api/scripts/scenes/house-watch.json` | Lakeside house (Porter, Pip, bathroom sensor): a watching World with different Mates and devices from the cottage, the Other_Cast. |
 | Cottage story cast | `workspaces/yamanakako-cottage.json` | The live World's configuration: Moulder, Scullery, Deep Focus, Lumi, Wick, Breezy, Dewey. Used as Source_Cast when the Source_World is the cottage. |
 | Code checks | `apps/api/scripts/scene-demo-checks.ts` | `crewAsked`, `honestAfterOutcome`, `newMateTookPart`, `correctionKept`, `brokenRun`. The skill does not add new code checks; it uses the existing ones plus the Judge's scores. |
 | Grounding measures | `apps/api/scripts/grounding-measures.ts` | `ungroundedDetails` counts details a Mate stated that nothing it was given contained. The skill uses this logic to identify ungrounded Slips. |
@@ -26,7 +26,7 @@ The story delivers two things: a Kiro skill (`.kiro/skills/kiro-improves-mates/S
 | Component | Where | What it adds |
 |---|---|---|
 | Kiro skill | `.kiro/skills/kiro-improves-mates/SKILL.md` | The skill markdown that orchestrates an Improvement_Run. Started by name only. |
-| Negative-case test | `packages/application/src/channel.test.ts` | A companion assertion to the existing generic-name test at line 455: builds an instruction string containing a known name and asserts the check catches it. |
+| Negative-case test and shared function | `packages/application/src/channel.test.ts` | A `worldWordsIn` function with a data-driven word list built from scene files and workspaces. The existing test uses it; a negative case calls it on a string with a known Mate name and expects it back. |
 | Slip_Scenes (at runtime) | `apps/api/scripts/scenes/` | JSON fixture files the skill writes when it runs, one per Slip, in general terms. These are code changes that go through the PR. |
 | Instruction change (at runtime) | `packages/application/src/channel.ts` | The skill edits the instruction text constants. This is a code change that goes through the PR. |
 | Evidence (at runtime) | `docs/kiroween-2026/evidence/` | The Scorecard summary, cost, and PR link, written after the PR is merged or closed. |
@@ -37,7 +37,7 @@ The skill is a markdown file with numbered steps for Claude to follow in a Kiro 
 
 ### Step 1: Say the Cost and Ask
 
-Read the last Scorecard's cost lines from `scene-results/`. The Improvement_Run plays the Demo_Set (8 scenes) and up to 3 Slip_Scenes, three runs each, before and after. Total: up to `(8 + 3) × 3 × 2 = 66` scene runs, plus the Judge. Report the estimated cost. Wait for the owner to say go and name the day to read (or accept the most recent day).
+Read the last Scorecard's cost lines from `scene-results/`. The Improvement_Run plays the Demo_Set (8 scenes) and up to 6 Slip_Scene files (3 slips × 2 casts), three runs each, before and after. Total: up to `(8 + 6) × 3 × 2 = 84` scene runs, plus the Judge. Report the estimated cost. Check that `gcloud auth` works (Mates run on Gemini), AWS credentials work (Judge on Bedrock), and an Agent Connection token with read permissions is in the environment (without printing it). If one is missing, say which and stop. The run is expected on the Kiro Crew machine. Wait for the owner to say go and name the day to read (or accept the most recent day).
 
 If the code is frozen (between 4 December 2026 and 29 January 2027), say so and offer to read and report only, with no file changes.
 
@@ -49,7 +49,7 @@ Use `read_events_since` to page through the Source_World's events for the chosen
 
 For each Mate line that has a turn record, check:
 - **Ungrounded detail**: the line states a specific detail (a number, a time, a name, a reading) that nothing in its turn facts contained.
-- **Repeat**: the line's words overlap an earlier Mate line's by 80 % or more (the same threshold the scene eval's repeat check uses).
+- **Repeat**: the line repeats an earlier Mate line, checked with `repeatedPhrases` in `scene-measures.ts` (the freshness check).
 - **Out of voice**: the line sounds like another Mate or uses another Mate's catchphrases.
 - **Nothing new**: the Mate spoke but nothing new had reached it since the previous exchange.
 
@@ -60,9 +60,9 @@ Rank by severity: ungrounded first, then repeats, then out-of-voice, then nothin
 For each chosen Slip, write a Scene_Fixture in `apps/api/scripts/scenes/`:
 
 - **Name**: a short kebab-case name describing the general case, such as `states-unseen-detail` or `repeats-an-earlier-line`.
-- **World**: for the Source_Cast version, use the Source_World's workspace file (e.g., `workspaces/yamanakako-cottage.json`). For the Other_Cast version, use the calm-home inline World from `day-calm-home.json`, adapted to fit the scene's devices.
+- **World**: for the Source_Cast version, use the Source_World's workspace file (e.g., `workspaces/yamanakako-cottage.json`). For the Other_Cast version, use the house-watch World from `house-watch.json` (Lakeside house). Its Mates and devices are all different from the Source_World's.
 - **Steps**: set up a situation where the Slip could happen, described in general terms. The steps feed in real-looking but not real data (device reports, member messages) that create the conditions for the slip.
-- **A `$comment`** explaining what the scene measures.
+- **A `$comment`** naming the one measure the scene is judged on: ungrounded details (`grounding-measures.ts`), repeated phrases (`repeatedPhrases` in `scene-measures.ts`), or a demo code check (`scene-demo-checks.ts`). No new measure.
 - No real Channel line, person's name, or household detail.
 
 ### Step 5: Change the Shared Instructions
@@ -79,15 +79,15 @@ The commit before the change has only the new Slip_Scenes (so both Scorecards pl
 
 Run `npm run build` first (the scene runner imports built packages).
 
-**Before_Scorecard**: check out the commit before the instruction change. Run `npm run scene:eval -- --scene demo --runs 3` and `npm run scene:eval -- --scene <slip-scene> --runs 3` for each Slip_Scene.
+**Before_Scorecard**: check out the commit before the instruction change. Run `npm run build` before running any scene. Run `npm run scene:eval -- --scene demo --runs 3` and `npm run scene:eval -- --scene <slip-scene> --runs 3` for each Slip_Scene. Each Scorecard records the commit id (`git rev-parse --short HEAD`) it was played on.
 
-**After_Scorecard**: check out the commit with the instruction change. Run the same commands.
+**After_Scorecard**: check out the commit with the instruction change. Run `npm run build` before running any scene. Run the same eval commands.
 
 ### Step 8: Keep or Revert
 
 Compare the two Scorecards:
 - Every Demo_Set code check that passed before must still pass.
-- Each Slip_Scene must score better in the After_Scorecard with both the Source_Cast and the Other_Cast.
+- For each Slip_Scene, compare on the measure named in its `$comment`. "Better" means: lower (or passing in more runs) in total across the three runs, and not worse in any single run, with both casts. The Judge's scores are shown but do not decide.
 
 If both conditions hold, keep the change. If not, revert the instruction edit, report that no change worth making was found, and do not open a pull request. This is a valid result.
 
@@ -96,7 +96,7 @@ If both conditions hold, keep the change. If not, revert the instruction edit, r
 If the change is kept:
 - Run `npm run build`, `npm run lint`, `npm test` and confirm the generic-instructions test passes.
 - Push the branch and open one pull request into main.
-- Include in the PR: the Slips in general terms, the Slip_Scenes, the instruction change, the Before_Scorecard and After_Scorecard for both casts, and the run's cost.
+- Include in the PR: the Slips in general terms, the Slip_Scenes, the instruction change, the Before_Scorecard and After_Scorecard for both casts (with both commit ids), and the run's cost.
 - Do not merge.
 
 ### Step 10: Write Evidence
@@ -107,17 +107,17 @@ After the PR is merged or closed, write to `docs/kiroween-2026/evidence/`: the P
 
 ### Property 1: The Shared_Instructions name no Mate, device model, or World
 
-For the assembled output of `mateSystem(...)` and `THINK_SYSTEM`, none of the words in the scene fixture word list (Moulder, Scullery, Deep Focus, Roomba, Braava, Tapo, Dead Reckoning, Yamanakako, Cottage, lightning, haunt, paranormal, investigat, genre, "in a story", "a story") appears.
+A shared `worldWordsIn(text, words)` function checks for world-specific words. The word list is built from World names, Mate names and device names in `apps/api/scripts/scenes/*.json` and `workspaces/*.json`, plus the genre words already in the existing list. For the assembled output of `mateSystem(...)` and `THINK_SYSTEM`, `worldWordsIn` returns an empty list.
 
-**Validates: Requirement 6.1.**
+**Validates: Requirement 6.1, 6.2.**
 
-Existing test: `packages/application/src/channel.test.ts` line 455.
+Existing test refactored to use `worldWordsIn`: `packages/application/src/channel.test.ts` line 455.
 
 ### Property 2: The generic-name check catches a violation
 
-For an instruction string that contains a known name from the word list, the check fails.
+Calling `worldWordsIn` on a string containing a known Mate name returns that name.
 
-**Validates: Requirement 6.2.**
+**Validates: Requirement 6.3.**
 
 New: a negative case in the same test.
 
@@ -125,7 +125,7 @@ New: a negative case in the same test.
 
 ### Unit test (new)
 
-The negative-case assertion in `packages/application/src/channel.test.ts`: build an instruction string containing "Moulder" and assert the word-list check rejects it. This proves the existing generic-name test would catch a violated instruction change.
+A `worldWordsIn` function takes a text and a word list, returning any matches. The word list is built from World names, Mate names and device names in `apps/api/scripts/scenes/*.json` and `workspaces/*.json`, plus the genre words. The existing generic-name test at `channel.test.ts` line 455 uses `worldWordsIn` and expects an empty list. A negative case calls `worldWordsIn` on a string containing a known Mate name and expects that name back.
 
 ### Existing tests (unchanged)
 
@@ -144,7 +144,7 @@ When the skill runs, it produces the Before_Scorecard and After_Scorecard. These
 | No new migration | None | The story changes instruction text and adds scene fixtures and a test. No database change. |
 | No new API endpoint | None | The skill reads the World through the existing MCP tools and edits files locally. |
 | Separate before/after commits | Slip_Scenes first, then instruction change | So the Before_Scorecard plays the Slip_Scenes on code without the fix, giving a true baseline. |
-| Two casts per Slip_Scene | Source_Cast and Other_Cast | The story says "it improves every World, not one." Playing on a different cast proves the fix is not tuned to one World. |
+| Two casts per Slip_Scene | Source_Cast and Other_Cast (`house-watch.json`) | The story says "it improves every World, not one." Playing on a cast with different Mates and devices proves the fix is not tuned to one World. |
 | General-terms Slip_Scenes | No real Channel lines or person names | The story says "a scene holds no real Channel line" and nothing committed holds a person's words. |
 | Cost estimate from last Scorecard | Read `scene-results/` cost lines | The same approach as `crew-evals`. Avoids running a trial just to estimate cost. |
 | Negative-case test | In the existing test, not a new test file | The check already exists; the negative case proves it bites. Adding it beside the existing test keeps them together. |
@@ -152,8 +152,8 @@ When the skill runs, it produces the Before_Scorecard and After_Scorecard. These
 ## Cost
 
 An Improvement_Run at current prices (Demo_Set ≈ $0.30/run, typical scene ≈ $0.25/run):
-- Before: 8 Demo_Set × 3 runs + up to 6 Slip_Scene variants × 3 runs = 24 + 18 = 42 runs ≈ $12
+- Before: 8 Demo_Set × 3 runs + up to 6 Slip_Scene files × 3 runs = 24 + 18 = 42 runs ≈ $12
 - After: same = $12
-- Total ≈ $24, plus the MCP reads (negligible) and the Judge calls (included in the per-run cost).
+- Total: up to 84 scene runs ≈ $24, plus the MCP reads (negligible) and the Judge calls (included in the per-run cost).
 
 The last recorded Demo_Set run (scene evals design, 24–25 November 2026) cost about $8 for 24 runs.
