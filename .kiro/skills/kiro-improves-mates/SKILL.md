@@ -54,8 +54,8 @@ Present each in general terms with turn fact ids, without quoting the Channel li
 For each chosen Slip, write a Scene_Fixture in `apps/api/scripts/scenes/`:
 
 - **Name**: short kebab-case for the general case (e.g., `states-unseen-detail`, `repeats-an-earlier-line`).
-- **Source_Cast version**: use `workspaces/yamanakako-cottage.json` (seed profiles, not the owner's latest saves).
-- **Other_Cast version**: use `house-watch.json` (Lakeside house: Porter, Pip, bathroom sensor). Its Mates and devices are all different from the cottage's.
+- **Source_Cast version**: use the Source_World's workspace file (for the cottage, `workspaces/yamanakako-cottage.json`). These are the seed profiles, not the owner's latest saves.
+- **Other_Cast version**: copy the World object and `bodies` from `apps/api/scripts/scenes/house-watch.json` into the new scene as an inline World. Its Mates and devices are all different from the Source_World's.
 - **Steps**: set up the situation in general terms. Feed in real-looking but not real data (device reports, member messages) that create the conditions for the slip.
 - **`$comment`**: name the one measure the scene is judged on — ungrounded details (`grounding-measures.ts`), repeated phrases (`repeatedPhrases` in `scene-measures.ts`), or a demo code check (`scene-demo-checks.ts`). No new measure.
 - No real Channel line, person's name, or household detail.
@@ -70,10 +70,12 @@ Change only `HONESTY`, `MATE_SYSTEM_ALWAYS`, `THINK_SYSTEM`, or the conditional 
 
 ## 6. Commit before and after
 
-Commit on the story branch as two separate commits:
+Create a branch from main named `improve/<the day it read>` (e.g., `improve/2026-11-28`). Commit as two separate commits:
 
 1. The Slip_Scenes only (the "before" commit — both Scorecards play them).
 2. The instruction change (the "after" commit).
+
+If step 8 keeps no change, leave this branch unpushed.
 
 ## 7. Measure
 

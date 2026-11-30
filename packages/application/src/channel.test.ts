@@ -455,6 +455,7 @@ describe("the instructions for a Thought and a line", () => {
     senses: [{ what: "Pictures", working: true, takesPictures: true }], actions: [{ what: "Go", working: true, id: "go" }], movement: {},
   });
   const GENRE_WORDS = ["lightning", "haunt", "paranormal", "investigat", "genre", "in a story", "a story"];
+  const FIXED_NAMES = ["Roomba", "Braava", "Tapo", "Yamanakako", "cottage"];
 
   function collectWorldWords(): string[] {
     const root = path.resolve(__dirname, "../../..");
@@ -491,24 +492,41 @@ describe("the instructions for a Thought and a line", () => {
     return [...words];
   }
 
-  function worldWordsIn(text: string, words: string[]): string[] {
+  /** Whole-word matching for names, substring matching for genre words / prefixes. */
+  function worldWordsIn(text: string, nameWords: string[], substringWords: string[]): string[] {
+    const found: string[] = [];
+    for (const word of nameWords) {
+      if (new RegExp(`\\b${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(text)) found.push(word);
+    }
     const lower = text.toLowerCase();
-    return words.filter(word => {
-      if (/\s/.test(word)) return lower.includes(word.toLowerCase());
-      return new RegExp(`\\b${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(text);
-    });
+    for (const word of substringWords) {
+      if (lower.includes(word.toLowerCase())) found.push(word);
+    }
+    return found;
   }
 
-  const allWords = [...collectWorldWords(), ...GENRE_WORDS];
+  const allNameWords = [...collectWorldWords(), ...FIXED_NAMES];
 
   it("name no genre and no World-specific word", () => {
     for (const [name, text] of [["THINK_SYSTEM", THINK_SYSTEM], ["mateSystem", everything]] as const) {
-      expect(worldWordsIn(text, allWords), `${name} contains world/genre words`).toEqual([]);
+      expect(worldWordsIn(text, allNameWords, GENRE_WORDS), `${name} contains world/genre words`).toEqual([]);
     }
   });
 
-  it("worldWordsIn matches a known Mate name as a whole word", () => {
-    expect(worldWordsIn("Moulder says hello", allWords)).toEqual(["Moulder"]);
+  it("worldWordsIn catches a whole-word name", () => {
+    expect(worldWordsIn("Moulder says hello", allNameWords, GENRE_WORDS)).toEqual(["Moulder"]);
+  });
+
+  it("worldWordsIn catches a genre prefix", () => {
+    expect(worldWordsIn("an investigation", allNameWords, GENRE_WORDS)).toEqual(["investigat"]);
+  });
+
+  it("the combined list covers every word the original test checked", () => {
+    const original = ["Moulder", "Scullery", "Deep Focus", "Roomba", "Braava", "Tapo",
+      "Dead Reckoning", "Yamanakako", "cottage", "lightning", "haunt", "paranormal",
+      "investigat", "genre", "in a story", "a story"];
+    const combined = new Set([...allNameWords.map(w => w.toLowerCase()), ...GENRE_WORDS.map(w => w.toLowerCase())]);
+    for (const word of original) expect(combined, `missing "${word}"`).toContain(word.toLowerCase());
   });
 
   it("carry the interpret, told, and nothing-invented rule, and take tone from the World's configuration", () => {

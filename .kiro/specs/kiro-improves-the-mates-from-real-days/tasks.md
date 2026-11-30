@@ -8,23 +8,24 @@ One branch (`story/kiro-improves-the-mates-from-real-days`), one pull request. G
 
 ## Tasks
 
-- [ ] 1. The skill, the test, and the epic page
-  - [ ] 1.1 Write the Kiro skill
+- [x] 1. The skill, the test, and the epic page
+  - [x] 1.1 Write the Kiro skill
     - Write `.kiro/skills/kiro-improves-mates/SKILL.md` with the procedure described in the design: say the cost, read the day, find slips, ask which to fix, write Slip_Scenes, change the Shared_Instructions, commit before and after, measure, keep or revert, open a PR or report no change, write evidence. Include the freeze check (Requirement 10.4): if the code is frozen, write the report and stop before changing any file.
     - The skill's `name` is `kiro-improves-mates`. Its `description` says it runs only when the owner asks by name, and that it reads the day read-only and changes only the shared Mate instructions.
     - _Requirements: 1.1–1.4, 2.1–2.5, 3.1–3.5, 4.1–4.4, 5.1–5.4, 7.1–7.5, 8.1–8.4, 9.1–9.2, 10.1–10.4, 11.1–11.4_
-  - [ ] 1.2 Write a shared `worldWordsIn` function and update the generic-instructions test
-    - Write a `worldWordsIn(text, words): string[]` function that checks for world-specific words using case-insensitive, whole-word matching. Build the word list from World names, Mate names and device names in `apps/api/scripts/scenes/*.json` and `workspaces/*.json`, plus the genre words already in the existing list. A new World or cast is covered without editing the test.
-    - Refactor the existing generic-name test at `channel.test.ts` line 455 to use `worldWordsIn` and expect an empty list for `THINK_SYSTEM` and `mateSystem(...)`.
-    - Add a negative case that calls `worldWordsIn` on a string containing a known Mate name and expects that name back.
+  - [x] 1.2 Write a shared `worldWordsIn` function and update the generic-instructions test
+    - Write a `worldWordsIn(text, nameWords, substringWords): string[]` function. Name words (World, Mate, device names) use case-insensitive whole-word matching. Substring words (genre prefixes and phrases) use case-insensitive substring matching. Build the name word list from `apps/api/scripts/scenes/*.json` and `workspaces/*.json`, plus fixed names (Roomba, Braava, Tapo, Yamanakako, cottage) that the data-driven scan does not reach. A new World or cast is covered without editing the test.
+    - Refactor the existing generic-name test at `channel.test.ts` to use `worldWordsIn` and expect an empty list for `THINK_SYSTEM` and `mateSystem(...)`.
+    - Add negative cases: one for a whole-word name ("Moulder says hello" → "Moulder") and one for a genre prefix ("an investigation" → "investigat").
+    - Add a coverage test that the combined list holds every word the old test had.
     - _Requirements: 6.1–6.4_
-  - [ ] 1.3 Update the epic page
+  - [x] 1.3 Update the epic page
     - In `docs/epics/mates-and-the-channel.md`, change the story's line to link to `.kiro/specs/kiro-improves-the-mates-from-real-days/` and set its status to in progress.
     - _Requirements: none (project convention)_
-  - [ ] 1.4 Checks
-    - Run `npm run build`, `npm run lint`, `npm test`. The skill is markdown, so only the new test assertion is exercised. The existing generic-name tests must still pass, and the negative case must pass (by asserting failure on a bad string). Report the number of tests that ran, passed, and were skipped.
-    - Tests that prove this group: the existing generic-name test at `channel.test.ts` line 455 still passes; the new negative-case test at the same location passes.
-    - _Requirements: 6.1–6.3_
+  - [x] 1.4 Checks
+    - Run `npm run build`, `npm run lint`, `npm test`. The skill is markdown, so only the new test assertion is exercised. The existing generic-name tests must still pass, and the negative cases must pass. Report the number of tests that ran, passed, and were skipped.
+    - Tests that prove this group: the existing generic-name test at `channel.test.ts` still passes; the negative-case tests pass; the coverage test passes.
+    - _Requirements: 6.1–6.4_
 
 - [ ] 2. The first Improvement_Run (needs the owner)
   - The owner starts the skill by name in a Kiro Crew session, chooses a day, and reviews the slips. This group is not built by the worker; it happens when the owner runs the skill after the spec and skill are merged. The skill's pull request (with Slip_Scenes, instruction change, Scorecards, and evidence) goes through the Release Gate.
