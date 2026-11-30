@@ -1,5 +1,7 @@
 import type { ConverseCommand } from "@aws-sdk/client-bedrock-runtime";
 import fc from "fast-check";
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -452,12 +454,79 @@ describe("the instructions for a Thought and a line", () => {
   const everything = mateSystem({
     senses: [{ what: "Pictures", working: true, takesPictures: true }], actions: [{ what: "Go", working: true, id: "go" }], movement: {},
   });
-  it("name no genre and no World-specific word", () => {
-    const worldWords = ["Moulder", "Scullery", "Deep Focus", "Roomba", "Braava", "Tapo", "Dead Reckoning", "Yamanakako", "cottage", "lightning",
-      "haunt", "paranormal", "investigat", "genre", "in a story", "a story"];
-    for (const [name, text] of [["THINK_SYSTEM", THINK_SYSTEM], ["mateSystem", everything]] as const) {
-      for (const word of worldWords) expect(text.toLowerCase(), `${name} names ${word}`).not.toContain(word.toLowerCase());
+  const GENRE_WORDS = ["lightning", "haunt", "paranormal", "investigat", "genre", "in a story", "a story"];
+  const FIXED_NAMES = ["Roomba", "Braava", "Tapo", "Yamanakako", "cottage"];
+
+  function collectWorldWords(): string[] {
+    const root = path.resolve(__dirname, "../../..");
+    const words = new Set<string>();
+    const addName = (v: unknown) => { if (typeof v === "string" && v.length > 0) words.add(v); };
+    const extractWorld = (world: Record<string, unknown>) => {
+      addName(world.name);
+      if (Array.isArray(world.mates)) {
+        for (const m of world.mates) {
+          addName(m.name);
+          addName(m.device);
+        }
+      }
+      if (Array.isArray(world.devices)) {
+        for (const d of world.devices) addName(d.alias);
+      }
+    };
+
+    const scenesDir = path.join(root, "apps/api/scripts/scenes");
+    for (const file of fs.readdirSync(scenesDir).filter(f => f.endsWith(".json"))) {
+      const scene = JSON.parse(fs.readFileSync(path.join(scenesDir, file), "utf-8"));
+      if (typeof scene.world === "string") {
+        const ws = JSON.parse(fs.readFileSync(path.join(root, scene.world), "utf-8"));
+        extractWorld(ws);
+      } else if (scene.world && typeof scene.world === "object") {
+        extractWorld(scene.world);
+      }
     }
+    const wsDir = path.join(root, "workspaces");
+    for (const file of fs.readdirSync(wsDir).filter(f => f.endsWith(".json"))) {
+      const ws = JSON.parse(fs.readFileSync(path.join(wsDir, file), "utf-8"));
+      extractWorld(ws);
+    }
+    return [...words];
+  }
+
+  /** Whole-word matching for names, substring matching for genre words / prefixes. */
+  function worldWordsIn(text: string, nameWords: string[], substringWords: string[]): string[] {
+    const found: string[] = [];
+    for (const word of nameWords) {
+      if (new RegExp(`\\b${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(text)) found.push(word);
+    }
+    const lower = text.toLowerCase();
+    for (const word of substringWords) {
+      if (lower.includes(word.toLowerCase())) found.push(word);
+    }
+    return found;
+  }
+
+  const allNameWords = [...collectWorldWords(), ...FIXED_NAMES];
+
+  it("name no genre and no World-specific word", () => {
+    for (const [name, text] of [["THINK_SYSTEM", THINK_SYSTEM], ["mateSystem", everything]] as const) {
+      expect(worldWordsIn(text, allNameWords, GENRE_WORDS), `${name} contains world/genre words`).toEqual([]);
+    }
+  });
+
+  it("worldWordsIn catches a whole-word name", () => {
+    expect(worldWordsIn("Moulder says hello", allNameWords, GENRE_WORDS)).toEqual(["Moulder"]);
+  });
+
+  it("worldWordsIn catches a genre prefix", () => {
+    expect(worldWordsIn("an investigation", allNameWords, GENRE_WORDS)).toEqual(["investigat"]);
+  });
+
+  it("the combined list covers every word the original test checked", () => {
+    const original = ["Moulder", "Scullery", "Deep Focus", "Roomba", "Braava", "Tapo",
+      "Dead Reckoning", "Yamanakako", "cottage", "lightning", "haunt", "paranormal",
+      "investigat", "genre", "in a story", "a story"];
+    const combined = new Set([...allNameWords.map(w => w.toLowerCase()), ...GENRE_WORDS.map(w => w.toLowerCase())]);
+    for (const word of original) expect(combined, `missing "${word}"`).toContain(word.toLowerCase());
   });
 
   it("carry the interpret, told, and nothing-invented rule, and take tone from the World's configuration", () => {
