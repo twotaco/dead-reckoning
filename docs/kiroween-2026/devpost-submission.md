@@ -132,7 +132,7 @@ Kiro also surprised me by talking me out of my own design. I questioned a plan t
 ## Challenges we ran into
 
 1. **The Roomba "couldn't" be driven.** Everything I read said the 960 has no serial interface.
-   → Its micro-USB port turned out to speak iRobot's Open Interface, with separate speed control for each wheel. On its first drive, Claude Code steered it by hand, photo by photo, to a stool shaped like a rhino. It drove "forward" and the rhino got smaller: the camera and roomba were facing backwards.
+   → Its micro-USB port turned out to speak iRobot's Open Interface, with separate speed control for each wheel. On its first drive, the CLI steered it by hand, photo by photo, to a stool shaped like a rhino. It drove "forward" and the rhino got smaller: the camera and roomba were facing backwards.
 2. **Mates talking in circles.** They sounded right but repeated themselves for hours.
    → Reading the World through my own MCP server showed why: each memory recorded how a Mate sounded, not what it learned. I rebuilt memory around facts, and measure "freshness", the share of lines that repeat nothing a Mate said before.
 3. **A silent World, two hours away.** One morning no Mate had spoken for 11 hours, while the camera's own app had sent me 5 to 10 animal alerts. All I told my coding agent was that nobody had spoken and the camera had seen animals.
@@ -170,8 +170,15 @@ Kiro also surprised me by talking me out of my own design. I questioned a plan t
 
 ## What's next for Animates
 
-- **Mates that learn their way around,** building a map of their home from what they see.
-- **The bug hunt:** Moulder finding where the bugs get in, so I can seal it.
-- **More devices** from a registry that fills itself from what devices report.
-- **More Worlds:** a practical one that keeps a house safe, a workshop sidekick, a garden wildlife crew.
-- **Daily Episodes** shared to more platforms.
+The next wave of AI is physical. When people picture AI robots, they picture humanoids in a lab, but most homes already have the bodies: a robot vacuum, a camera in the corner, a bulb, a plug, a sensor. Animates turns the devices people already own into the first AI robots they live with, without buying anything new.
+
+That puts AI robotics within reach of everyone. A kid can give the family Roomba a personality. A maker can strap a Raspberry Pi to anything and give it a mind. A family can have a deck camera that knows the deer by sight and calls out when a bear comes by. It starts with fun, and the fun makes it useful: characters you want to check in on are the ones that tell you about the deer, the open door or the room getting damp.
+
+Where Animates goes from here:
+
+- **Ride along.** Drop into Moulder's camera and see the cottage from a few centimetres off the floor, live, the way drone pilots fly in first person. Talk to him as he hunts, and take the wheel when he lets you. Scullery spots for him from the beams, Wick lights the way, and Breezy blows a moth into his path. Any home, from anywhere in the world, explored through the eyes of the devices that live there.
+- **A World for every home and purpose.** The same platform runs a cartoon cottage, a house sitter that keeps an eye on things while you're away, a workshop sidekick or a garden wildlife crew. Only the Scenario and the cast change.
+- **A registry that grows with every maker.** The device registry is shared by every World, so each new model someone connects is one every maker can add.
+- **Worlds worth following.** Owners will be able to share their World and its Daily Episodes, so anyone can find a crew they love and follow its story: a new kind of show, starring real devices in real homes.
+
+It started with an old Roomba that a little boy wanted to talk to. Every home has devices like that, and Animates gives them a life of their own.
