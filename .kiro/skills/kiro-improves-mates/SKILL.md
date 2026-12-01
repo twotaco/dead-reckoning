@@ -22,7 +22,7 @@ Read the last Scorecard's cost lines from `scene-results/`. The run plays the De
 
 Check credentials:
 
-- `gcloud auth` works (Mates run on Gemini).
+- `gcloud auth print-access-token` works (Mates run on Gemini via Vertex AI).
 - AWS credentials work (Judge on Bedrock).
 - `ANIMATES_AGENT_TOKEN` is in the environment for the read-only Agent Connection. Do not print the token.
 
