@@ -15,7 +15,8 @@ import {
   needsLogin, RemoteUnlockNote, REMOTE_UNLOCK, TapoSilentNote, TapoSteps, TuyaSteps, useGateways,
   type GatewaySummary,
 } from "./Gateways.js";
-import { apiRequest, sendSignInLink, signInWithPassword, type SessionState } from "./session.js";
+import { apiRequest, captchaSiteKey, sendSignInLink, signInWithPassword, type SessionState } from "./session.js";
+import { Turnstile } from "./turnstile.js";
 import { BoundedPermission, useBoundedMovement, type MovementCapabilityView } from "./BoundedMovement.js";
 import {
   AdvancedFold, useTriggerSettings, Connection, ConnectionTest, DeviceActivity, DeviceChannelFeed, DeviceTabBar, DeviceTabPanel, Fold, SafetyStatus,
@@ -108,22 +109,38 @@ export function SignIn({ session, navigate, initialSentTo, initialWithPassword =
   const [withPassword, setWithPassword] = useState(initialWithPassword);
   const [status, setStatus] = useState<"idle" | "sending" | "sent">(initialSentTo === undefined ? "idle" : "sent");
   const [error, setError] = useState<string>();
+  // With a site key, Supabase wants a fresh bot-check token for every sign-in attempt.
+  const [siteKey, setSiteKey] = useState<string>();
+  const [captchaToken, setCaptchaToken] = useState<string>();
+  const [captchaReset, setCaptchaReset] = useState(0);
+  const needsCaptcha = siteKey !== undefined && captchaToken === undefined;
+
+  useEffect(() => {
+    let active = true;
+    void captchaSiteKey().then((key) => { if (active) setSiteKey(key); });
+    return () => { active = false; };
+  }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (needsCaptcha) {
+      setError("Finish the bot check first.");
+      return;
+    }
     setError(undefined);
     setStatus("sending");
     try {
       if (withPassword) {
-        await signInWithPassword(email.trim(), password);
+        await signInWithPassword(email.trim(), password, captchaToken);
         window.location.assign("/my-worlds");
         return;
       }
-      await sendSignInLink(email.trim(), "/my-worlds");
+      await sendSignInLink(email.trim(), "/my-worlds", captchaToken);
       setStatus("sent");
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : withPassword ? "Couldn't sign in." : "Couldn't send the link.");
       setStatus("idle");
+      if (siteKey !== undefined) setCaptchaReset((count) => count + 1);
     }
   }
 
@@ -168,15 +185,18 @@ export function SignIn({ session, navigate, initialSentTo, initialWithPassword =
               <div>
                 <input id="sign-in-password" type="password" required autoComplete="current-password" value={password}
                   onChange={(event) => setPassword(event.target.value)} />
-                <button type="submit" disabled={status === "sending"} data-own-feedback="">{status === "sending" ? "Signing in…" : "Sign in"}</button>
+                <button type="submit" disabled={status === "sending" || needsCaptcha} data-own-feedback="">{status === "sending" ? "Signing in…" : "Sign in"}</button>
               </div>
             </>
           ) : (
             <div>
               <input id="sign-in-email" type="email" required autoComplete="email" value={email}
                 onChange={(event) => setEmail(event.target.value)} />
-              <button type="submit" disabled={status === "sending"} data-own-feedback="">{status === "sending" ? "Sending…" : "Email me a link"}</button>
+              <button type="submit" disabled={status === "sending" || needsCaptcha} data-own-feedback="">{status === "sending" ? "Sending…" : "Email me a link"}</button>
             </div>
+          )}
+          {siteKey !== undefined && (
+            <Turnstile siteKey={siteKey} resetKey={captchaReset} onToken={setCaptchaToken} onError={setError} />
           )}
           {error !== undefined && <p className="form-error" role="alert">{error}</p>}
           <button type="button" className="link-button pp-switch" onClick={switchMethod}>

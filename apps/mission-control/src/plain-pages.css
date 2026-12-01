@@ -63,6 +63,7 @@ body:has(.plain-page) { background: var(--pl-bg); }
 .pp-email > div { display: flex; flex-wrap: wrap; gap: var(--s3); }
 .pp-email input { flex: 1 1 16rem; min-width: 0; }
 .pp-email .pp-switch { align-self: flex-start; font-size: 0.875rem; }
+.pp-email .pp-captcha { min-height: 65px; }
 .pp-art { margin: 0; }
 .pp-art img {
   display: block;

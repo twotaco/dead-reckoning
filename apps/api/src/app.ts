@@ -86,8 +86,8 @@ export type CreateApiOptions = Readonly<{
   world?: WorldService;
   /** Signed-in makers and the worlds they own. */
   users?: UserWorldsService;
-  /** Public values the browser needs to sign in with Supabase. */
-  publicConfig?: Readonly<{ supabaseUrl: string; supabasePublishableKey: string }>;
+  /** Public values the browser needs to sign in with Supabase, and the Turnstile site key when sign-in asks for a bot check. */
+  publicConfig?: Readonly<{ supabaseUrl: string; supabasePublishableKey: string; captchaSiteKey?: string }>;
   /** With users configured, only this world's operators may send observations. */
   showcaseEnvironmentId?: string;
   authentication?: InteractiveAuthenticationBoundary;

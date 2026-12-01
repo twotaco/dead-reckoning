@@ -13,8 +13,9 @@ export type SessionState =
   | Readonly<{ kind: "signed_out" }>
   | Readonly<{ kind: "signed_in"; email: string }>;
 
-type AuthConfig = Readonly<{ supabaseUrl: string; supabasePublishableKey: string }>;
+type AuthConfig = Readonly<{ supabaseUrl: string; supabasePublishableKey: string; captchaSiteKey?: string }>;
 
+let config: Promise<AuthConfig | null> | undefined;
 let client: Promise<SupabaseClient | null> | undefined;
 let currentSession: Session | null = null;
 const listeners = new Set<() => void>();
@@ -23,13 +24,25 @@ function notify(): void {
   for (const listener of listeners) listener();
 }
 
-export function supabaseClient(): Promise<SupabaseClient | null> {
-  client ??= (async () => {
+function authConfig(): Promise<AuthConfig | null> {
+  config ??= (async () => {
     const response = await fetch("/api/config");
     if (!response.ok) return null;
-    const config = await response.json() as { auth: AuthConfig | null };
-    if (config.auth === null) return null;
-    const supabase = createClient(config.auth.supabaseUrl, config.auth.supabasePublishableKey, {
+    return (await response.json() as { auth: AuthConfig | null }).auth;
+  })().catch(() => null);
+  return config;
+}
+
+/** The Cloudflare Turnstile site key, when this server asks for a captcha before sign-in. */
+export async function captchaSiteKey(): Promise<string | undefined> {
+  return (await authConfig())?.captchaSiteKey;
+}
+
+export function supabaseClient(): Promise<SupabaseClient | null> {
+  client ??= (async () => {
+    const auth = await authConfig();
+    if (auth === null) return null;
+    const supabase = createClient(auth.supabaseUrl, auth.supabasePublishableKey, {
       auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
     });
     currentSession = (await supabase.auth.getSession()).data.session;
@@ -70,21 +83,28 @@ export function useSession(): SessionState {
   return state;
 }
 
-export async function sendSignInLink(email: string, returnPath: string): Promise<void> {
+export async function sendSignInLink(email: string, returnPath: string, captchaToken?: string): Promise<void> {
   const supabase = await supabaseClient();
   if (supabase === null) throw new Error("Sign-in isn't available on this server.");
   const { error } = await supabase.auth.signInWithOtp({
     email,
-    options: { emailRedirectTo: new URL(returnPath, window.location.origin).href },
+    options: {
+      emailRedirectTo: new URL(returnPath, window.location.origin).href,
+      ...(captchaToken === undefined ? {} : { captchaToken }),
+    },
   });
   if (error) throw new Error(error.message);
 }
 
 /** Signs in an account that was given a password, such as one made for a judge or a tester. */
-export async function signInWithPassword(email: string, password: string): Promise<void> {
+export async function signInWithPassword(email: string, password: string, captchaToken?: string): Promise<void> {
   const supabase = await supabaseClient();
   if (supabase === null) throw new Error("Sign-in isn't available on this server.");
-  const { error } = await supabase.auth.signInWithPassword({ email, password });
+  const { error } = await supabase.auth.signInWithPassword({
+    email,
+    password,
+    ...(captchaToken === undefined ? {} : { options: { captchaToken } }),
+  });
   if (error) throw new Error(error.message === "Invalid login credentials" ? "That email and password don't match." : error.message);
 }
 

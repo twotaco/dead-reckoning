@@ -111,6 +111,8 @@ const missionControl = new LocalMissionControlService({
 const supabaseUrl = process.env.SUPABASE_URL;
 const supabaseIssuer = process.env.SUPABASE_AUTH_ISSUER;
 const supabasePublishableKey = process.env.SUPABASE_PUBLISHABLE_KEY;
+// Public Cloudflare Turnstile key; set it when Supabase Auth has captcha protection on.
+const captchaSiteKey = process.env.TURNSTILE_SITE_KEY;
 const users = pool && runner && supabaseUrl && supabaseIssuer && supabasePublishableKey
   ? new UserWorldsService(
       SignedTokenVerifier.fromRemoteJwks({
@@ -304,7 +306,7 @@ const api = createApi({
   ...(users && supabaseUrl && supabasePublishableKey
     ? {
         users,
-        publicConfig: { supabaseUrl, supabasePublishableKey },
+        publicConfig: { supabaseUrl, supabasePublishableKey, ...(captchaSiteKey ? { captchaSiteKey } : {}) },
         ...(publicViewer ? { showcaseEnvironmentId: publicViewer.environmentId } : {}),
       }
     : {}),
