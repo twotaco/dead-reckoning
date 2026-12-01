@@ -62,6 +62,9 @@ How it works:
 6. **They remember.** What a Mate learns changes what it believes and does tomorrow.
 7. **Every evening, a Daily Episode:** a short video of the day's real clips and stills, narrated by the crew.
 
+![The kitchen run: Scullery checks the floor from above and tells Moulder which way is clear](https://raw.githubusercontent.com/twotaco/dead-reckoning/main/docs/kiroween-2026/gallery/03-kitchen-run.jpg)
+*The kitchen run: Scullery checks the floor from above and tells Moulder which way is clear.*
+
 Each World has a **Director**, the keeper of its Scenario: a short description you write of the World, its tone and what it needs. Every few hours it looks over the World and may nudge a Mate with an idea, such as a check on the sensors or a bug hunt under the couch. The Mate is free to ignore it.
 
 **Built for AI to help run it.** Cloud services have had this for years: an agent can read the logs, find the fault and fix it. Physical devices usually don't, and when one goes quiet in a remote empty house, you're on your own. Animates has an **MCP server** that lets Kiro, or any agent, read a World (its Channel, why each Mate spoke, device health), look up what each device model can do in the registry, and draft new devices and Mates for you to approve. The gateway is reachable too, so an agent can follow a problem all the way down into the device and "talk" to it.
@@ -110,6 +113,9 @@ With the work split into epics, I gave each area its own Kiro Crew conductor, ru
 - **Why it matters:** I now always have several stories building at once, one per epic. My job became what a product owner does: checking, testing, deploying and shaping requirements. [Check whether Epic Board is a separate Best Kiro Crew App entry.]
 - **The aha:** I once gave the crew a prompt that contradicted the spec. It followed the spec, which was right. It also checked exactly what it was told to: it ran the tests but not the linter, and a test that skips without a database looks just like one that passes. Those checks now live where every agent reads them.
 - **Worth adopting:** a board view of Crew's work. Also: build in one session and review in another. A separate review found something in each of the last three pull requests of one story.
+
+![Epic Board: every story in an epic with its task progress, and the Kiro chat building it beside the board](https://raw.githubusercontent.com/twotaco/dead-reckoning/main/docs/kiroween-2026/gallery/14-epic-board.jpg)
+*Epic Board: every story in an epic with its task progress, and the Kiro chat building it beside the board.*
 
 **4. Kiro reaching into the physical world.**
 Animates has its own MCP server. Kiro connects to one World with a token the owner can rotate or revoke, and reads it: the Channel, why each Mate spoke, and device health. Kiro Crew reads the live World while it builds, so it checks what really happened before it guesses. [Add the onboarding run, in which Kiro adds the colour bulb and drafts its Mate, only once it's recorded.]
