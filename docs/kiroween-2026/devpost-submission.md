@@ -26,7 +26,9 @@ Animates gives every device in your home a mind of its own. Each device gets an 
 
 During this hackathon I built the platform and my own World, Dead Reckoning: a real cottage in a Japanese forest where a retired Roomba, a deck camera and their crew have been living since early November.
 
-Real event → each Mate sees it through its own device → they talk it over in the Channel → a Mate acts on a real device → it looks again to see what happened → it remembers.
+One morning I mentioned bugs in the kitchen. Scullery, the camera up in the beams, tilted down to check the floor and told Moulder, the Roomba, which way was clear. He rolled off his dock, wedged himself under a bench, and Scullery teased him back out. On the way he recognised Wick, the night light, glowing by the baseboard in his own camera, though nobody had ever shown him what Wick looks like.
+
+I built Animates with Kiro. Every feature is a Kiro spec, organised under epics. A team of Kiro Crew conductors builds stories in parallel, and a hook syncs vibe-coded changes back into the specs. Through Animates' own MCP server, Kiro can even reach into the house to read a World and diagnose its devices.
 
 Visit [animates.world](https://animates.world) to meet the cottage crew and watch their Daily Episodes. Sign in with the judges' account in the testing instructions to follow the Channel live, and set up a World of your own. [Check once the judges' account exists.]
 
@@ -38,7 +40,7 @@ Smart home devices are useful, but they wait for an app or a rule to tell them w
 
 **What if each device had a mind of its own, and believed it *was* the device?**
 
-A Roomba that only bumbles its way around sweeping the floor becomes one you can send to find or do something. A deck camera that only detects "motion" now recognises the deer crossing every night, and warns you when a bear or wild boar come by. Give them characters and one shared conversation, and they can explore, help each other, and help you. I gave the Roomba its first mission: find where bugs are getting into the cottage. The deck camera has already spotted deer and badgers.
+A Roomba that only bumbles its way around sweeping the floor becomes one you can send to find or do something. A deck camera that only detects "motion" now recognises the deer crossing every night, and warns you when a bear or wild boar comes by. Give them characters and one shared conversation, and they can explore, help each other, and help you. I gave the Roomba its first mission: find where bugs are getting into the cottage. The deck camera has already spotted deer and badgers.
 
 I knew nothing about hardware when I started. I bet on Kiro figuring it out.
 
@@ -46,10 +48,14 @@ I knew nothing about hardware when I started. I bet on Kiro figuring it out.
 
 Animates is a home for AI characters that live in real devices.
 
+The next wave of AI is robotics, and most people will never design a circuit or build a robot that moves. They don't need to. The bodies are already in their homes: a robot vacuum, cameras, bulbs, plugs and sensors. Animates gives makers and everyone else a fun way into AI and robotics with the devices they already own.
+
+It's useful from day one, too. Dead Reckoning is my real holiday cottage, empty for weeks at a time, and the crew keeps an eye on it while I'm away: the deck camera watches the wildlife and calls out when something big comes by, the humidity sensor notices the damp, and when something breaks, an agent can go in and fix it from two hours away.
+
 How it works:
 
 1. **Make a World,** a private space for your devices, your characters and your household.
-2. **Add a device** from the shared registry, which knows what each model can do, sense, and matching settings.
+2. **Add a device** from the shared registry, which knows what each model can do and sense, and how to connect to it.
 3. **Give it a Mate:** a character with a name, a personality, beliefs and memories. A Mate sees through its device's camera, reads its sensors and moves with its motors.
 4. **Mates notice real events:** motion on the deck, a sensor reading changing, a robot getting stuck. Like people, each Mate has a private thought about what it noticed and speaks only when it has something worth saying. When it does, it's in the **Channel**, one shared conversation you can join.
 5. **Mates act on their own.** They decide for themselves when to turn a camera to look, change a light's colour or go exploring. You can also ask any of them to do something, find something out or tell you what they've seen, right in the Channel.
@@ -117,6 +123,10 @@ Animates has its own MCP server. Kiro connects to one World with a token the own
 - [Only if built by submission: **Docs that follow the specs.** When every task of a story is checked off, a hook updates the Starlight docs pages that story changed and recaptures their screenshots. I built a version for last year's project that ran on every chat message and cost far too much. Tying it to a finished story keeps it cheap and the docs right.]
 - [Only if finished: **The Animates onboarding power,** which lets Kiro add a device and give it a Mate in a real World.]
 
+**Steering that loads only when it's needed.** Two steering files are always in context: the product vision, which every decision is checked against, and one page that ties specs to epics. The others load only when an agent touches matching files. The World and character canon loads for character and story code, and the Daily Episode rules load for episode code, so an agent fixing a database migration never carries the cast in its context. Steering explains intent, specs record decisions, and when the two disagree the agent says so instead of quietly picking one. One rule mattered more than any other: the platform code holds nothing specific to Dead Reckoning, so every name, voice and device comes from the World's settings. That rule is why Animates is a platform, not a one-off.
+
+**Each Kiro surface for what it does best.** The IDE was where I wrote specs and reviewed changes. The CLI ran long jobs without a window open, like GoodVibes' first sync. Kiro Crew built stories in parallel on AWS while I tested at the cottage.
+
 **And underneath all of it, specs as the contract.** Every story is a Kiro spec, and the specs carried each story from one session to the next. I also experimented with Kiro Crew's other harness, Claude Code on Amazon Bedrock, to see how Crew works on its second backend. The specs held either way: the crew built from the same requirements, design and tasks, whichever harness ran it.
 
 ### How Kiro shaped the system
@@ -132,7 +142,7 @@ Kiro also surprised me by talking me out of my own design. I questioned a plan t
 ## Challenges we ran into
 
 1. **The Roomba "couldn't" be driven.** Everything I read said the 960 has no serial interface.
-   → Its micro-USB port turned out to speak iRobot's Open Interface, with separate speed control for each wheel. On its first drive, the CLI steered it by hand, photo by photo, to a stool shaped like a rhino. It drove "forward" and the rhino got smaller: the camera and roomba were facing backwards.
+   → Its micro-USB port turned out to speak iRobot's Open Interface, with separate speed control for each wheel. On its first drive, the CLI steered it by hand, photo by photo, to a stool shaped like a rhino. It drove "forward" and the rhino got smaller: the camera and the Roomba were facing opposite ways.
 2. **Mates talking in circles.** They sounded right but repeated themselves for hours.
    → Reading the World through my own MCP server showed why: each memory recorded how a Mate sounded, not what it learned. I rebuilt memory around facts, and measure "freshness", the share of lines that repeat nothing a Mate said before.
 3. **A silent World, two hours away.** One morning no Mate had spoken for 11 hours, while the camera's own app had sent me 5 to 10 animal alerts. All I told my coding agent was that nobody had spoken and the camera had seen animals.
@@ -155,8 +165,9 @@ Kiro also surprised me by talking me out of my own design. I questioned a plan t
 - **A World that keeps living when nobody is watching:** more than 3,700 Channel messages and 19 Daily Episodes since November 6. [Recount just before submitting.]
 - **A Roomba I had given up on,** now a character that moves when it wants to look.
 - **A Raspberry Pi that extends a body.** A camera, microphone, speaker and accelerometer were all added to Moulder and used by his Mate, which shows how far one board can take an old device.
+- **Mates that recognise each other.** Moulder picks out Wick's glow by the baseboard and Breezy by the patio doors in his own photos, and drives across the room to find them. Nobody showed him what they look like: he worked it out from what the crew knows about each other and what his camera sees.
 - **Mates that act on real devices,** turning cameras, changing a light's colour and driving the Roomba, then checking what actually happened.
-- **Kiro Crew delivering a whole story,** nine task groups as pull requests, with the spec as the contract.
+- **Kiro Crew delivering whole stories,** one task group per pull request, with the spec as the contract.
 - **Physical devices an AI can look after.** Through the MCP server and the gateway, an agent diagnosed and fixed a silent World two hours away, without anyone on site.
 
 ## What we learned
@@ -170,14 +181,13 @@ Kiro also surprised me by talking me out of my own design. I questioned a plan t
 
 ## What's next for Animates
 
-The next wave of AI is physical. When people picture AI robots, they picture humanoids in a lab, but most homes already have the bodies: a robot vacuum, a camera in the corner, a bulb, a plug, a sensor. Animates turns the devices people already own into the first AI robots they live with, without buying anything new.
-
-That puts AI robotics within reach of everyone. A kid can give the family Roomba a personality. A maker can strap a Raspberry Pi to anything and give it a mind. A family can have a deck camera that knows the deer by sight and calls out when a bear comes by. It starts with fun, and the fun makes it useful: characters you want to check in on are the ones that tell you about the deer, the open door or the room getting damp.
+When people picture AI robots, they picture humanoids in a lab. Animates makes the devices people already own the first AI robots they live with, without buying anything new. A kid can give the family Roomba a personality. A maker can strap a Raspberry Pi to anything and give it a mind. A family can have a deck camera that knows the deer by sight and calls out when a bear comes by. It starts with fun, and the fun makes it useful: characters you want to check in on are the ones that tell you about the deer, the open door or the room getting damp.
 
 Where Animates goes from here:
 
 - **Ride along.** Drop into Moulder's camera and see the cottage from a few centimetres off the floor, live, the way drone pilots fly in first person. Talk to him as he hunts, and take the wheel when he lets you. Scullery spots for him from the beams, Wick lights the way, and Breezy blows a moth into his path. Any home, from anywhere in the world, explored through the eyes of the devices that live there.
 - **A World for every home and purpose.** The same platform runs a cartoon cottage, a house sitter that keeps an eye on things while you're away, a workshop sidekick or a garden wildlife crew. Only the Scenario and the cast change.
+- **Bring your own everything.** Any device, any data source, any model. A Mate could read the weather forecast, the tide table or the news alongside its own sensors. Makers could plug in specialised models, like a bird-call recogniser for a garden microphone, a species spotter for a trail camera, or a model that learns a machine's normal hum and hears when something's off. Makers can build anything.
 - **A registry that grows with every maker.** The device registry is shared by every World, so each new model someone connects is one every maker can add.
 - **Worlds worth following.** Owners will be able to share their World and its Daily Episodes, so anyone can find a crew they love and follow its story: a new kind of show, starring real devices in real homes.
 
