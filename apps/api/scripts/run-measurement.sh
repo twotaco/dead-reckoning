@@ -1,63 +1,55 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Improvement_Run measurement for improve/2026-11-28.
-# Runs scene evals at two commits (scenes-only, then with instruction change)
-# so the before/after scorecards can be compared.
+# Improvement_Run measurement: plays the Demo_Set and the Slip_Scenes at two commits, three runs each,
+# so the before and after scorecards can be compared.
+#
+# Usage: bash apps/api/scripts/run-measurement.sh <before-commit> <after-commit> <out-dir> [slip-scene ...]
+#   before-commit  the Slip_Scenes without the instruction change
+#   after-commit   the same, with the instruction change
+#   out-dir        where before-scorecard/ and after-scorecard/ are written
+#   slip-scene     scene names in apps/api/scripts/scenes (without .json)
+#
+# Each commit is played in its own temporary checkout, so the current checkout's branch and files are
+# never switched. Each scorecard folder records the commit it was played on in commit-id.txt.
+# Needs `gcloud auth print-access-token` (the Mates run on Gemini) and AWS credentials (the Judge is on Bedrock).
 
-BEFORE_COMMIT="6552913"   # Slip_Scene fixtures only
-AFTER_COMMIT="b360d38"    # + shared-instruction change
-BRANCH="improve/2026-11-28"
+if [ $# -lt 3 ]; then
+  sed -n 7,11p "$0"
+  exit 1
+fi
 
-SLIP_SCENES="reports-already-reported reports-already-reported-other narrates-every-update narrates-every-update-other"
+BEFORE_COMMIT="$1"
+AFTER_COMMIT="$2"
+OUT="$(mkdir -p "$3" && cd "$3" && pwd)"
+shift 3
+SLIP_SCENES="$*"
 RUNS=3
+REPO="$(git rev-parse --show-toplevel)"
 
-OUT="${1:-scene-measurement}"
-BEFORE_DIR="$OUT/before-scorecard"
-AFTER_DIR="$OUT/after-scorecard"
+measure() {
+  local label="$1" commit="$2"
+  local dir="$OUT/$label-scorecard"
+  local tree
+  tree="$(mktemp -d)"
+  mkdir -p "$dir"
+  git -C "$REPO" worktree add --detach "$tree" "$commit"
+  (
+    cd "$tree"
+    git rev-parse --short HEAD > "$dir/commit-id.txt"
+    echo "=== $label: $(cat "$dir/commit-id.txt") ==="
+    npm ci --prefer-offline --no-audit --no-fund
+    npm run build
+    npm run scene:eval -- --scene demo --runs "$RUNS" --out "$dir"
+    for scene in $SLIP_SCENES; do
+      npm run scene:eval -- --scene "$scene" --runs "$RUNS" --out "$dir"
+    done
+  )
+  git -C "$REPO" worktree remove --force "$tree"
+}
 
-mkdir -p "$BEFORE_DIR" "$AFTER_DIR"
+measure before "$BEFORE_COMMIT"
+measure after "$AFTER_COMMIT"
 
-echo "=== BEFORE SCORECARD (commit $BEFORE_COMMIT) ==="
-git checkout "$BEFORE_COMMIT"
-SHA=$(git rev-parse --short HEAD)
-echo "$SHA" > "$BEFORE_DIR/commit-id.txt"
-echo "Checked out $SHA"
-
-npm run build
-
-echo "Running demo set (8 scenes × $RUNS runs)..."
-npm run scene:eval -- --scene demo --runs "$RUNS" --out "$BEFORE_DIR"
-
-for scene in $SLIP_SCENES; do
-  echo "Running $scene ($RUNS runs)..."
-  npm run scene:eval -- --scene "$scene" --runs "$RUNS" --out "$BEFORE_DIR"
-done
-
-echo "Before scorecard complete. Commit: $SHA"
-
-echo ""
-echo "=== AFTER SCORECARD (commit $AFTER_COMMIT) ==="
-git checkout "$AFTER_COMMIT"
-SHA=$(git rev-parse --short HEAD)
-echo "$SHA" > "$AFTER_DIR/commit-id.txt"
-echo "Checked out $SHA"
-
-npm run build
-
-echo "Running demo set (8 scenes × $RUNS runs)..."
-npm run scene:eval -- --scene demo --runs "$RUNS" --out "$AFTER_DIR"
-
-for scene in $SLIP_SCENES; do
-  echo "Running $scene ($RUNS runs)..."
-  npm run scene:eval -- --scene "$scene" --runs "$RUNS" --out "$AFTER_DIR"
-done
-
-echo "After scorecard complete. Commit: $SHA"
-
-git checkout "$BRANCH"
-
-echo ""
-echo "=== MEASUREMENT COMPLETE ==="
-echo "Before: $BEFORE_DIR (commit $(cat "$BEFORE_DIR/commit-id.txt"))"
-echo "After:  $AFTER_DIR (commit $(cat "$AFTER_DIR/commit-id.txt"))"
+echo "Before: $OUT/before-scorecard (commit $(cat "$OUT/before-scorecard/commit-id.txt"))"
+echo "After:  $OUT/after-scorecard (commit $(cat "$OUT/after-scorecard/commit-id.txt"))"
