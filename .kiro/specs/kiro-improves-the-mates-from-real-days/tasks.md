@@ -27,7 +27,7 @@ One branch (`story/kiro-improves-the-mates-from-real-days`), one pull request. G
     - Tests that prove this group: the existing generic-name test at `channel.test.ts` still passes; the negative-case tests pass; the coverage test passes.
     - _Requirements: 6.1–6.4_
 
-- [ ] 2. The first Improvement_Run (needs the owner)
+- [x] 2. The first Improvement_Run (needs the owner)
   - The owner starts the skill by name in a Kiro Crew session, chooses a day, and reviews the slips. This group is not built by the worker; it happens when the owner runs the skill after the spec and skill are merged. The skill's pull request (with Slip_Scenes, instruction change, Scorecards, and evidence) goes through the Release Gate.
   - If the first day finds nothing worth fixing, the owner may choose a second day (at most two, Requirement 10.1).
   - _Requirements: 1.1, 3.5, 7.1–7.4, 8.1–8.4, 9.1–9.2, 10.1–10.3_
