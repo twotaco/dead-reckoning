@@ -14,7 +14,7 @@ How the public address `animates.world` reaches the `animates-web` service. Set 
 | Listener rule | priority 44990 | Forwards to the service's two weighted target groups. Its host-header condition lists the Express address and `animates.world`. |
 | Alias record | Route 53 | `animates.world` A, alias to the load balancer |
 
-Records in the zone: the A alias; the ACM validation CNAME; the root `MX 1 smtp.google.com` (Google mail); and three CNAMEs `*._domainkey` to `*.dkim.amazonses.com` (Amazon SES DKIM for the verified identity `animates.world` in us-east-1). The mail and SES records came from the old DNS and must stay.
+Records in the zone: the A alias; the ACM validation CNAME; the root `MX 1 smtp.google.com` (Google mail); and three CNAMEs `*._domainkey` to `*.dkim.amazonses.com` (Amazon SES DKIM for the verified identity `animates.world` in us-east-1). The mail and SES records came from the old DNS and must stay. On 1 December 2026 two TXT records were added: SPF at the root (`v=spf1 include:_spf.google.com include:amazonses.com ~all`) and DMARC at `_dmarc` (`v=DMARC1; p=none; rua=mailto:hello@animates.world`).
 
 ## Why the rule is edited and not copied
 
