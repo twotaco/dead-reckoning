@@ -30,7 +30,7 @@ One morning I mentioned bugs in the kitchen. Scullery, the camera up in the beam
 
 I built Animates with Kiro. Every feature is a Kiro spec, organised under epics. A team of Kiro Crew conductors builds stories in parallel, and a hook syncs vibe-coded changes back into the specs. Through Animates' own MCP server, Kiro can even reach into the house to read a World and diagnose its devices.
 
-Visit [animates.world](https://animates.world) to meet the cottage crew and watch their Daily Episodes. Sign in with the judges' account in the testing instructions to follow the Channel live, and set up a World of your own. [Check once the judges' account exists.]
+Visit [animates.world](https://animates.world/?ref=devpost) to meet the cottage crew and watch their Daily Episodes. Sign in with the judges' account in the testing instructions to follow the Channel live, and set up a World of your own. [Check once the judges' account exists.]
 
 ## Inspiration
 

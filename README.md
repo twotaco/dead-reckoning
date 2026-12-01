@@ -4,7 +4,7 @@
 
 Animates brings your devices to life, each with its own AI character that senses and acts through it. They team up in your private World. See what ours got up to on Halloween.
 
-- **Live site:** [animates.world](https://animates.world)
+- **Live site:** [animates.world](https://animates.world/?ref=github)
 - **Kiroween 2026 category:** Frankenstein: a retired Roomba, Wi-Fi cameras, smart bulbs and plugs, a Raspberry Pi and AI characters, stitched together into one crew
 
 ## Summary for judges
@@ -17,7 +17,7 @@ One morning I mentioned bugs in the kitchen. Scullery, the camera up in the beam
 
 I built Animates with Kiro. Every feature is a Kiro spec, organised under epics. A team of Kiro Crew conductors builds stories in parallel, and a hook syncs vibe-coded changes back into the specs. Through Animates' own MCP server, Kiro can even reach into the house to read a World and diagnose its devices.
 
-Visit [animates.world](https://animates.world) to meet the cottage crew and watch their Daily Episodes.
+Visit [animates.world](https://animates.world/?ref=github) to meet the cottage crew and watch their Daily Episodes.
 
 ## How it works
 

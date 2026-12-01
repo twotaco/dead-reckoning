@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { track } from "./analytics.js";
 import { apiRequest } from "./session.js";
 import {
   AccountsSection, confirmedStep, hashtagsFrom, PostLines, postsLine,
@@ -68,6 +69,7 @@ function EpisodePlayer({ link }: Readonly<{ link: (download: boolean) => Promise
     setError(undefined);
     try {
       const result = await link(download);
+      track(download ? "episode_downloaded" : "episode_watched");
       if (download) window.location.assign(result.url);
       else setUrl(result.url);
     } catch (failure) {

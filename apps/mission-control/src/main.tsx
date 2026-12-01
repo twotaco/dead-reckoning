@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 
 import { Platform } from "./Platform.js";
 import { installPressFeedback } from "./press-feedback.js";
+import { startAnalytics } from "./analytics.js";
 import "./styles.css";
 import "./platform-look.css";
 import "./world-template.css";
@@ -15,6 +16,7 @@ if (rootElement === null) {
 }
 
 installPressFeedback();
+startAnalytics();
 
 createRoot(rootElement).render(
   <StrictMode>

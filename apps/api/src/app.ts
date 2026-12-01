@@ -88,6 +88,8 @@ export type CreateApiOptions = Readonly<{
   users?: UserWorldsService;
   /** Public values the browser needs to sign in with Supabase, and the Turnstile site key when sign-in asks for a bot check. */
   publicConfig?: Readonly<{ supabaseUrl: string; supabasePublishableKey: string; captchaSiteKey?: string }>;
+  /** The CloudWatch RUM app monitor the browser reports page views and a few product steps to. Absent, the browser sends nothing. */
+  analytics?: Readonly<{ appMonitorId: string; region: string }>;
   /** With users configured, only this world's operators may send observations. */
   showcaseEnvironmentId?: string;
   authentication?: InteractiveAuthenticationBoundary;
@@ -262,6 +264,7 @@ export function createApi(options: CreateApiOptions = {}): FastifyInstance {
 
   api.get("/api/config", async () => ({
     auth: options.publicConfig ?? null,
+    ...(options.analytics ? { analytics: options.analytics } : {}),
     // Said only when the fixture flow is reachable, so anyone checking a deploy can see fixture data is being served.
     ...(fixtureReachable ? { fixtureMode: true as const } : {}),
   }));

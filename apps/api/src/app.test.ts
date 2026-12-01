@@ -787,6 +787,8 @@ describe("fixture mode", () => {
     const users = { canOperate: async () => false } as unknown as UserWorldsService;
     expect((await apiWith({ fixtureMode: true, users, showcaseEnvironmentId: LOCAL_MISSION_CONTROL_SCOPE.environmentId })
       .inject({ method: "GET", url: "/api/config" })).json()).toEqual({ auth: null });
+    const analytics = { appMonitorId: "monitor-1", region: "us-east-1" };
+    expect((await apiWith({ analytics }).inject({ method: "GET", url: "/api/config" })).json()).toEqual({ auth: null, analytics });
     const health = { status: "ok", service: "dead-reckoning-api", execution: "bounded-request" };
     expect((await off.inject({ method: "GET", url: "/health" })).json()).toEqual(health);
     expect((await on.inject({ method: "GET", url: "/health" })).json()).toEqual(health);

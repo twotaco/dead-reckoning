@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { ApiError, apiRequest } from "./session.js";
+import { track } from "./analytics.js";
 
 /**
  * Agent access: name an MCP agent, give it one World and the permissions you
@@ -257,6 +258,7 @@ function SetupFlow({ base, onCreated }: Readonly<{ base: string; onCreated: (res
           credentialExpiresAt: confirmation.summary.credentialExpiresAt,
         },
       });
+      track("agent_connected");
       setConfirmation(undefined);
       setName("");
       setGranted([]);

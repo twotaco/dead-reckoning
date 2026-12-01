@@ -5,6 +5,7 @@ import { Composer, NameFirst, type Outgoing } from "./Composer.js";
 import type { MemberWorldView } from "./MakerPages.js";
 import { MateMindPanel } from "./MateMindPanel.js";
 import { useOwnProfile } from "./own-profile.js";
+import { track } from "./analytics.js";
 import { OwnEntry } from "./People.js";
 import { Channel, CrewList, EarlierTurns, type ChannelPage, type PendingLine, type WorldView } from "./Platform.js";
 import { ApiError, apiRequest, apiUpload } from "./session.js";
@@ -273,6 +274,7 @@ export function ChannelTab({ view, member, environmentId, change, setView, portr
       const page = await apiRequest<ChannelPage>(`${url}/channel`, {
         method: "POST", body: { text: line.text, ...(mediaId === undefined ? {} : { mediaId }), clientId: line.id, after: line.afterSequence ?? 0 },
       });
+      track("channel_message_sent");
       const channel = addLines(page.entries) ?? page.entries;
       if (!settled.current.has(line.id)) settle(line, channel as WorldView["smallWorld"]["channel"]);
       setSending((lines) => lines.filter((item) => item.id !== line.id));

@@ -11,6 +11,7 @@
   "dependencies": {
     "@dead-reckoning/domain": "^0.1.0",
     "@supabase/supabase-js": "2.118.0",
+    "aws-rum-web": "3.2.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

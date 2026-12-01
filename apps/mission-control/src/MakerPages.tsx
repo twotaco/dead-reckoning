@@ -28,6 +28,7 @@ import { VoiceAndHearing } from "./VoiceAndHearing.js";
 import { DeviceAlerts, useReturnPolicy, type ReturnPolicyView } from "./ReturnSafety.js";
 import { cardSummary, useOf } from "./device-summary.js";
 import { VERBS } from "./registry-find.js";
+import { track } from "./analytics.js";
 import { Avatar } from "./ui/Avatar.js";
 import { ConfirmDialog, Dialog } from "./ui/Dialog.js";
 import { PortraitDialog } from "./ui/Portrait.js";
@@ -301,6 +302,7 @@ export function MyWorlds({ session, navigate, initialWorlds, initialCreating = f
         method: "POST",
         body: { name, description, timeZone, ...(typed === "" ? {} : { slug: typed }) },
       });
+      track("world_created");
       window.history.pushState({}, "", `/worlds/${world.slug}`);
       window.dispatchEvent(new PopStateEvent("popstate"));
     } catch (failure) {
@@ -469,6 +471,8 @@ export function WorldPage({ session, navigate, address, initialWorld, deviceId }
     setError(undefined);
     try {
       setLoaded({ mode: "member", id: environmentId, view: await apiRequest<MemberWorldView>(`/api/worlds/${environmentId}${path}`, { method, body }) });
+      if (method === "POST" && path === "/devices") track("device_added");
+      if (method === "POST" && path === "/mates") track("mate_created");
       return true;
     } catch (failure) {
       setError(messageOf(failure));

@@ -52,6 +52,8 @@ PUBLIC_ORIGIN="${PUBLIC_ORIGIN:-https://animates.world}"
 ALSO_ACCEPTED_ORIGINS="${ALSO_ACCEPTED_ORIGINS:-https://an-ba0f4766fd634602b6984d2e49017130.ecs.us-east-1.on.aws}"
 # Public Cloudflare Turnstile site key for the sign-in bot check (the secret key lives only in Supabase).
 TURNSTILE_SITE_KEY="${TURNSTILE_SITE_KEY-0x4AAAAAAGbOKlQ8NO2SJJEY}"
+# CloudWatch RUM app monitor for page views and product steps (from infra/aws/analytics.sh). Not secret.
+RUM_APP_MONITOR_ID="${RUM_APP_MONITOR_ID:-07f23168-7e94-4045-8d57-4b4b9d71d564}"
 export AWS_REGION="$REGION" AWS_PAGER=""
 
 WEB_SECRET="$(aws secretsmanager describe-secret --secret-id animates/web --query ARN --output text)"
@@ -141,7 +143,8 @@ CONTAINER=$(cat <<JSON
   {"name":"ANIMATES_PUBLIC_ORIGIN","value":"$PUBLIC_ORIGIN"},
   {"name":"ANIMATES_ALSO_ACCEPTED_ORIGINS","value":"$ALSO_ACCEPTED_ORIGINS"},
   {"name":"ANIMATES_TRUST_FORWARDED_PROTO","value":"1"},
-  {"name":"TURNSTILE_SITE_KEY","value":"$TURNSTILE_SITE_KEY"}],
+  {"name":"TURNSTILE_SITE_KEY","value":"$TURNSTILE_SITE_KEY"},
+  {"name":"ANIMATES_RUM_APP_MONITOR_ID","value":"$RUM_APP_MONITOR_ID"}],
  "secrets":[
   {"name":"SUPABASE_RUNTIME_DATABASE_URL","valueFrom":"$WEB_SECRET:SUPABASE_RUNTIME_DATABASE_URL::"},
   {"name":"SUPABASE_URL","valueFrom":"$WEB_SECRET:SUPABASE_URL::"},

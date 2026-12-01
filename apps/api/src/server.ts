@@ -303,6 +303,10 @@ const api = createApi({
   ...(deviceAgent ? { deviceAgent } : {}),
   ...(process.env.ANIMATES_PUBLIC_ORIGIN ? { publicOrigin: process.env.ANIMATES_PUBLIC_ORIGIN } : {}),
   ...(world ? { world } : {}),
+  // Page views and a few product steps go to CloudWatch RUM only where a monitor is set, so local runs send nothing.
+  ...(process.env.ANIMATES_RUM_APP_MONITOR_ID
+    ? { analytics: { appMonitorId: process.env.ANIMATES_RUM_APP_MONITOR_ID, region: process.env.ANIMATES_RUM_REGION ?? "us-east-1" } }
+    : {}),
   ...(users && supabaseUrl && supabasePublishableKey
     ? {
         users,
