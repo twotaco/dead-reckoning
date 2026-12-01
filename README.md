@@ -13,7 +13,9 @@ Animates gives every device in your home a mind of its own. Each device gets an 
 
 During this hackathon I built the platform and my own World, Dead Reckoning: a real cottage in a Japanese forest where a retired Roomba, a deck camera and their crew have been living since early November.
 
-Real event → each Mate sees it through its own device → they talk it over in the Channel → a Mate acts on a real device → it looks again to see what happened → it remembers.
+One morning I mentioned bugs in the kitchen. Scullery, the camera up in the beams, tilted down to check the floor and told Moulder, the Roomba, which way was clear. He rolled off his dock, wedged himself under a bench, and Scullery teased him back out. On the way he recognised Wick, the night light, glowing by the baseboard in his own camera, though nobody had ever shown him what Wick looks like.
+
+I built Animates with Kiro. Every feature is a Kiro spec, organised under epics. A team of Kiro Crew conductors builds stories in parallel, and a hook syncs vibe-coded changes back into the specs. Through Animates' own MCP server, Kiro can even reach into the house to read a World and diagnose its devices.
 
 Visit [animates.world](https://animates.world) to meet the cottage crew and watch their Daily Episodes.
 
@@ -42,7 +44,7 @@ On Halloween, lightning strikes a cottage near Lake Yamanaka at the foot of Moun
 
 ## Who it's for
 
-Animates is for makers, hobbyists and anyone with a few devices at home. Make a World for your house, cabin, workshop or garden, add your devices, and give each one a character. A cabin crew can keep an eye on the place while you're away, a workshop robot can be your sidekick, and a garden crew can tell you who visited overnight. Each World is private to the people in it.
+Animates is for makers, hobbyists and anyone with a few devices at home. Make a World for your house, cabin, workshop or garden, add your devices, and give each one a character. A cabin crew can keep an eye on the place while you're away, a workshop robot can be your sidekick, and a garden crew can tell you who visited overnight. Each World is private by default, and its owner chooses when visitors can watch.
 
 ## How it's built
 
@@ -69,8 +71,7 @@ Each of these can be opened in this repository:
 - **[`docs/epics/`](docs/epics/)**: an epic layer above the specs. Each epic is one page for a large area of the product, and each story under it is a spec.
 - **[`.kiro/steering/`](.kiro/steering/)**: the product vision, the World's canon, the Daily Episode format and the epics convention.
 - **[`.kiro/skills/`](.kiro/skills/)**, **[`.kiro/agents/`](.kiro/agents/)** and **[`.kiro/hooks/`](.kiro/hooks/)**: the `story` and `epic-page` skills, the `epic` custom agent, `good-vibes` (which folds chat requests back into the specs), `crew-evals`, and hooks that keep every spec in an epic and capture requests as I type.
-- **[`powers/`](powers/)**: `kiro-epics`, the epic layer packaged as a Kiro power, and `animates-onboarding`, for adding a device and its Mate to a World by asking Kiro (its first live run is in progress).
-- **[Epic Board](https://github.com/twotaco/epic-board)**: a Kiro Crew app, built with Crew, that shows every spec as a card on a board with its conductor's chat beside it.
+- **[`powers/`](powers/)**: `kiro-epics`, the epic layer packaged as a Kiro power, and `animates-onboarding`, for adding a device and its Mate to a World by asking Kiro.
 - **[`docs/kiroween-2026/`](docs/kiroween-2026/)**: the [Kiro diary](docs/kiroween-2026/kiro-diary.md) and the [evidence folders](docs/kiroween-2026/evidence/) with screenshots of the key runs.
 
 ## What's in the repository
