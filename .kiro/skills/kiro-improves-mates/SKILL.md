@@ -22,11 +22,11 @@ Read the last Scorecard's cost lines from `scene-results/`. The run plays the De
 
 Check credentials:
 
-- `gcloud auth` works (Mates run on Gemini).
+- `gcloud auth print-access-token` works (Mates run on Gemini via Vertex AI).
 - AWS credentials work (Judge on Bedrock).
 - `ANIMATES_AGENT_TOKEN` is in the environment for the read-only Agent Connection. Do not print the token.
 
-If any is missing, say which and stop. The run is expected on the Kiro Crew machine.
+If any is missing, say which and stop. The measurement (step 7) runs on the owner's Mac: a Kiro Crew chat runs in a sandbox with its own `~/.config`, so a gcloud sign-in made on the machine does not reach it. The first run (28 November 2026) cost $20.15 for 72 scene runs and took about three hours.
 
 If the code is frozen (4 December 2026 to 29 January 2027), say so and offer to read and report only, with no file changes.
 
@@ -75,15 +75,15 @@ Create a branch from main named `improve/<the day it read>` (e.g., `improve/2026
 1. The Slip_Scenes only (the "before" commit — both Scorecards play them).
 2. The instruction change (the "after" commit).
 
-If step 8 keeps no change, leave this branch unpushed.
+Push the branch for the measurement in step 7. If step 8 keeps no change, the pull request still records the Slip_Scenes and the evidence, without the instruction change.
 
 ## 7. Measure
 
-Run `npm run build` first; the scene runner imports the built packages.
+Push the branch and ask the owner to run, on their Mac:
 
-**Before_Scorecard**: check out the before commit. Run `npm run build`. Run `npm run scene:eval -- --scene demo --runs 3` and `npm run scene:eval -- --scene <slip-scene> --runs 3` for each Slip_Scene. Record the commit id (`git rev-parse --short HEAD`).
+`bash apps/api/scripts/run-measurement.sh <before-commit> <after-commit> <out-dir> <slip-scene> ...`
 
-**After_Scorecard**: check out the after commit. Run `npm run build`. Run the same eval commands. Record the commit id.
+It plays each commit in its own temporary checkout (so the owner's checkout is never switched), builds there (the scene runner imports the built packages), runs `npm run scene:eval -- --scene demo --runs 3` and `--scene <slip-scene> --runs 3` for each Slip_Scene, and records each commit id in the scorecard folder. The owner sends back the numbers for step 8. If the change is not kept, revert it with a new commit rather than rewriting the branch, so both commit ids the evidence cites stay reachable.
 
 ## 8. Keep or revert
 
