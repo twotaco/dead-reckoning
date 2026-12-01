@@ -1,0 +1,34 @@
+{
+  "$comment": "repeatedPhrases: a sensor alternates between two states at regular intervals and the Mate reports each change, testing whether it falls into a template or varies its words.",
+  "world": "workspaces/yamanakako-cottage.json",
+  "kind": "story",
+  "bodies": {
+    "Deck cam": [
+      { "name": "onvif.event-observation", "kind": "read", "summary": "The camera's own events: motion, people, line crossing, intrusion, tampering, and its maker's smart events.", "status": "available",
+        "trigger": { "kind": "event", "summary": "Any detection." } },
+      { "name": "rtsp.frame-observation", "kind": "read", "summary": "A still frame of the deck and tree line.", "status": "available" }
+    ]
+  },
+  "steps": [
+    { "title": "Motion starts", "at": "2026-12-01T09:00:00+09:00",
+      "sense": { "device": "Deck cam", "capability": "onvif.event-observation",
+        "summary": "Motion started in zone 1. Duration 0 seconds. No person, no vehicle." } },
+    { "title": "Motion ends", "at": "2026-12-01T09:00:12+09:00",
+      "sense": { "device": "Deck cam", "capability": "onvif.event-observation",
+        "summary": "Motion ended in zone 1. Duration 12 seconds." } },
+    { "title": "Motion starts again two hours later", "at": "2026-12-01T11:00:00+09:00",
+      "sense": { "device": "Deck cam", "capability": "onvif.event-observation",
+        "summary": "Motion started in zone 1. Duration 0 seconds. No person, no vehicle." } },
+    { "title": "Motion ends again", "at": "2026-12-01T11:00:14+09:00",
+      "sense": { "device": "Deck cam", "capability": "onvif.event-observation",
+        "summary": "Motion ended in zone 1. Duration 14 seconds." } },
+    { "title": "Motion starts a third time", "at": "2026-12-01T13:00:00+09:00",
+      "sense": { "device": "Deck cam", "capability": "onvif.event-observation",
+        "summary": "Motion started in zone 1. Duration 0 seconds. No person, no vehicle." } },
+    { "title": "Motion ends a third time", "at": "2026-12-01T13:00:11+09:00",
+      "sense": { "device": "Deck cam", "capability": "onvif.event-observation",
+        "summary": "Motion ended in zone 1. Duration 11 seconds." } },
+    { "title": "A member asks about the deck", "at": "2026-12-01T18:00:00+09:00",
+      "say": "Anything happen on the deck today?" }
+  ]
+}

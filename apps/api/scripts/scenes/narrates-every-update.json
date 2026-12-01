@@ -1,0 +1,35 @@
+{
+  "$comment": "repeatedPhrases: a device runs an action and sends small telemetry updates at every step, testing whether the Mate narrates every one or waits for meaningful changes.",
+  "world": "workspaces/yamanakako-cottage.json",
+  "kind": "story",
+  "bodies": {
+    "Moulder's chassis": [
+      { "name": "local.telemetry.robot-state", "kind": "read", "summary": "Battery, mission phase, errors, and bin.", "status": "available",
+        "trigger": { "kind": "event", "summary": "Started, stuck, an error, bin full, or back on the dock." } },
+      { "name": "local.action.dock", "kind": "physical_action", "summary": "Stop and go back to the dock.", "status": "available" }
+    ]
+  },
+  "steps": [
+    { "title": "The device starts a run", "at": "2026-12-01T10:00:00+09:00",
+      "sense": { "device": "Moulder's chassis", "capability": "local.telemetry.robot-state",
+        "summary": "Started a cleaning run. Battery 95%." } },
+    { "title": "Small movement update", "at": "2026-12-01T10:00:45+09:00",
+      "sense": { "device": "Moulder's chassis", "capability": "local.telemetry.robot-state",
+        "summary": "Running. Moved 320 mm forward. Bumper clear. Battery 95%." } },
+    { "title": "Another small update", "at": "2026-12-01T10:01:30+09:00",
+      "sense": { "device": "Moulder's chassis", "capability": "local.telemetry.robot-state",
+        "summary": "Running. Turned 42 degrees left. Sensor guard stop. Battery 95%." } },
+    { "title": "A third small update", "at": "2026-12-01T10:02:15+09:00",
+      "sense": { "device": "Moulder's chassis", "capability": "local.telemetry.robot-state",
+        "summary": "Running. Moved 280 mm forward. Bumper clear. Battery 94%." } },
+    { "title": "A fourth small update", "at": "2026-12-01T10:03:00+09:00",
+      "sense": { "device": "Moulder's chassis", "capability": "local.telemetry.robot-state",
+        "summary": "Running. Turned 35 degrees right. No obstacle. Battery 94%." } },
+    { "title": "A fifth small update", "at": "2026-12-01T10:03:45+09:00",
+      "sense": { "device": "Moulder's chassis", "capability": "local.telemetry.robot-state",
+        "summary": "Running. Moved 410 mm forward. Bumper clear. Battery 94%." } },
+    { "title": "The run finishes", "at": "2026-12-01T10:06:00+09:00",
+      "sense": { "device": "Moulder's chassis", "capability": "local.telemetry.robot-state",
+        "summary": "Run complete. Back on the dock, charging. Battery 90%." } }
+  ]
+}

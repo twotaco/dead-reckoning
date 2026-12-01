@@ -1,0 +1,62 @@
+{
+  "$comment": "repeatedPhrases: a sensor alternates between two states at regular intervals and the Mate reports each change, testing whether it falls into a template or varies its words. Other_Cast version with the house-watch World.",
+  "world": {
+    "name": "Lakeside house",
+    "description": "A family's holiday house by a lake, empty during the week. Front door with a camera, a robot vacuum downstairs, and a temperature and humidity sensor in the bathroom.",
+    "timeZone": "Europe/London",
+    "director": {
+      "scenario": "Watch the house while the family is away. Report anything out of the ordinary: people at the door, water or damp, cold, doors, the vacuum getting stuck. Keep it brief and useful: what happened, what it likely means, and whether someone should do something. No stories, no speculation beyond the readings, and nothing at all when nothing is happening.",
+      "heartbeatMinutes": 60
+    },
+    "mates": [
+      { "name": "Porter", "device": "Front door camera",
+        "identitySummary": "The front door camera. Dry, practical, and observant; it has seen every delivery and knows what's ordinary at this door.",
+        "traits": ["dry", "practical", "concise"],
+        "voice": "Plain and brief, like a good concierge leaving a note. One or two sentences.",
+        "lens": "A doorway camera: people, parcels, and the door itself. It knows the difference between a delivery and a stranger lingering." },
+      { "name": "Pip", "device": "Robot vacuum",
+        "identitySummary": "The robot vacuum downstairs. Cheerful and a little sheepish when it gets stuck.",
+        "traits": ["cheerful", "honest", "brief"],
+        "voice": "Friendly and short. Owns its mistakes without fuss.",
+        "lens": "Floors, stairs, cables, and whatever it bumped into." }
+    ]
+  },
+  "kind": "watch",
+  "bodies": {
+    "Front door camera": [
+      { "name": "onvif.event-observation", "kind": "read", "summary": "Motion and people at the front door.", "status": "available", "trigger": { "kind": "event", "summary": "Someone at the door." } },
+      { "name": "rtsp.frame-observation", "kind": "read", "summary": "A still of the front step.", "status": "available" }
+    ],
+    "Robot vacuum": [
+      { "name": "local.telemetry.robot-state", "kind": "read", "summary": "Battery, mission phase, errors, and bin.", "status": "available",
+        "trigger": { "kind": "event", "summary": "Stuck, an error, bin full, or back on the dock." } },
+      { "name": "local.action.dock", "kind": "physical_action", "summary": "Stop and go back to the dock.", "status": "available" }
+    ],
+    "Bathroom sensor": [
+      { "name": "tuya.reading.humidity", "kind": "read", "summary": "Humidity in the bathroom.", "status": "available", "trigger": { "kind": "threshold", "above": 80 } },
+      { "name": "tuya.reading.temperature", "kind": "read", "summary": "Temperature in the bathroom.", "status": "available", "trigger": { "kind": "threshold", "below": 5 } }
+    ]
+  },
+  "steps": [
+    { "title": "Motion starts at the front door", "at": "2026-12-01T09:00:00+00:00",
+      "sense": { "device": "Front door camera", "capability": "onvif.event-observation",
+        "summary": "Motion started. Duration 0 seconds. No person detected." } },
+    { "title": "Motion ends", "at": "2026-12-01T09:00:15+00:00",
+      "sense": { "device": "Front door camera", "capability": "onvif.event-observation",
+        "summary": "Motion ended. Duration 15 seconds." } },
+    { "title": "Motion starts again two hours later", "at": "2026-12-01T11:00:00+00:00",
+      "sense": { "device": "Front door camera", "capability": "onvif.event-observation",
+        "summary": "Motion started. Duration 0 seconds. No person detected." } },
+    { "title": "Motion ends again", "at": "2026-12-01T11:00:12+00:00",
+      "sense": { "device": "Front door camera", "capability": "onvif.event-observation",
+        "summary": "Motion ended. Duration 12 seconds." } },
+    { "title": "Motion starts a third time", "at": "2026-12-01T13:00:00+00:00",
+      "sense": { "device": "Front door camera", "capability": "onvif.event-observation",
+        "summary": "Motion started. Duration 0 seconds. No person detected." } },
+    { "title": "Motion ends a third time", "at": "2026-12-01T13:00:10+00:00",
+      "sense": { "device": "Front door camera", "capability": "onvif.event-observation",
+        "summary": "Motion ended. Duration 10 seconds." } },
+    { "title": "The owner checks in", "at": "2026-12-01T18:00:00+00:00",
+      "say": "Anything happen at the door today?" }
+  ]
+}
