@@ -72,7 +72,7 @@ Frontmatter: `name: add-device-and-mate`, and a `description` that says when to 
 1. **Check the connection.** `animates_access_manifest`. Name the World. Stop with a plain message when a needed tool is missing, unavailable or denied (Requirements 1.5, 2).
 2. **Look.** `inspect_world_setup`, then `inspect_registry`. Ask when several models match. If none: the registry-miss message and stop (Requirements 3, 5).
 3. **Propose the device.** `draft_device_setup`. Tell the maker where to approve. Wait for the maker to say it is approved. Confirm with `inspect_world_setup` (Requirement 4).
-4. **Propose the Mate.** Ask for name, who they are and traits. `draft_mate_onboarding` with the device identifier read in step 3. Say that a Mate can be renamed or detached but not removed. Wait. Confirm with `inspect_world_setup` (Requirement 6).
+4. **Propose the Mate.** Ask for name, who they are and traits. `draft_mate_onboarding` with the device identifier read in step 3. Say that the maker can rename, detach or remove a Mate later in Animates, and that Kiro cannot. Wait. Confirm with `inspect_world_setup` (Requirement 6).
 5. **Hand over.** Verify on the device page, in the words recorded by the owner's run; board connection in Animates; stop (Requirement 7).
 6. **When a draft is refused.** A table from each refusal message to what Kiro tells the maker and does next. Only a mechanical fix (a field over its length limit) is resubmitted as a fresh draft, with a note of what changed; any other correction is asked of the maker first (Requirement 4.5, 4.6).
 

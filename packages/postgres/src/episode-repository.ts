@@ -366,15 +366,15 @@ export class PgEpisodeRepository implements EpisodeRepository {
       resultObservationId: optionalString(row.result_observation_id),
     }));
 
-    // The Crew: every Mate of the World, with its live Body as `ChannelRepository.crew` reads it.
+    // The Crew: every Mate of the World, and any since removed that spoke that day, with its live Body as `ChannelRepository.crew` reads it.
     const mates = (await this.client.query<Row>(`
       SELECT DISTINCT ON (m.display_name, m.id) m.id, m.display_name, m.profile, m.continuity, p.id AS provider_id, p.display_alias
       FROM app.mate AS m
       LEFT JOIN app.embodiment AS e ON e.mate_id = m.id AND e.organization_id = m.organization_id AND e.environment_id = m.environment_id
       LEFT JOIN app.provider AS p ON p.id = e.provider_id AND p.organization_id = m.organization_id AND p.removed_at IS NULL
-      WHERE m.organization_id = $1 AND m.environment_id = $2
+      WHERE m.organization_id = $1 AND m.environment_id = $2 AND (m.removed_at IS NULL OR m.id::text = ANY($3::text[]))
       ORDER BY m.display_name, m.id, p.id NULLS LAST
-    `, [org, environmentId])).rows;
+    `, [org, environmentId, lines.flatMap((line) => (line.mateId === null ? [] : [line.mateId]))])).rows;
     const providerIds = mates.flatMap((row) => (row.provider_id === null ? [] : [String(row.provider_id)]));
     const capabilities = providerIds.length === 0 ? [] : (await this.client.query<Row>(`
       SELECT c.provider_id, c.name, c.kind, found.definition->>'summary' AS summary

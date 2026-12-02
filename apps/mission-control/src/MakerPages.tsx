@@ -1884,7 +1884,7 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
   const [tab, setTab] = useDeviceTab(owner, readOnly);
   // Saving or cancelling the edit form starts it again from the device as it now is.
   const [formKey, setFormKey] = useState(0);
-  const [confirming, setConfirming] = useState<"remove" | "detach" | null>(null);
+  const [confirming, setConfirming] = useState<"remove" | "detach" | "remove-mate" | null>(null);
   const [portraitOpen, setPortraitOpen] = useState(false);
   const [command, setCommand] = useState<string | null>(null);
   const [connectError, setConnectError] = useState<string>();
@@ -1985,6 +1985,11 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
                     {mate && (
                       <button type="button" title={`${mate.name} keeps their memories and waits for a device`} onClick={() => setConfirming("detach")}>
                         Detach {mate.name}
+                      </button>
+                    )}
+                    {mate && (
+                      <button type="button" title={`Take ${mate.name} out of this world; ${device.alias} stays`} onClick={() => setConfirming("remove-mate")}>
+                        Remove {mate.name}
                       </button>
                     )}
                   </div>
@@ -2106,7 +2111,26 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
           body={`${mate.name} keeps their memories and waits for a device; you can put them back or in another one later. ${device.alias} becomes a shared tool.`}
           onConfirm={() => { void change(`/mates/${mate.id}/body`, "PUT", { deviceId: null }); }} />
       )}
+      {owner && mate && (
+        <RemoveMateDialog mate={mate} deviceAlias={device.alias} change={change} open={confirming === "remove-mate"} onClose={() => setConfirming(null)} />
+      )}
     </div>
+  );
+}
+
+/** Asks before a Mate leaves the World for good, naming what goes and what stays. */
+function RemoveMateDialog({ mate, deviceAlias, change, open, onClose }: Readonly<{
+  mate: Mate;
+  /** The device it is in, if any. */
+  deviceAlias?: string;
+  change: Change;
+  open: boolean;
+  onClose: () => void;
+}>) {
+  return (
+    <ConfirmDialog open={open} onClose={onClose} title={`Remove ${mate.name}?`} confirmLabel={`Remove ${mate.name}`}
+      body={`${mate.name} leaves this world for good, and their memories go with them. What they said in the Channel stays.${deviceAlias === undefined ? "" : ` ${deviceAlias} stays and becomes a shared tool.`}`}
+      onConfirm={() => { void change(`/mates/${mate.id}`, "DELETE"); }} />
   );
 }
 
@@ -2301,6 +2325,8 @@ export function WorldSetup({ view, change, open }: Readonly<{
   const editing = waiting.find((mate) => mate.id === editingMate);
   const [portraitFor, setPortraitFor] = useState<string | null>(null);
   const portraitMate = waiting.find((mate) => mate.id === portraitFor);
+  const [removingMate, setRemovingMate] = useState<string | null>(null);
+  const leaving = waiting.find((mate) => mate.id === removingMate);
   // The new-device form opens at the end of the list, so take the owner there and put them in its first field.
   const newDevice = useRef<HTMLLIElement>(null);
   const showNewDevice = () => {
@@ -2364,6 +2390,7 @@ export function WorldSetup({ view, change, open }: Readonly<{
                   <button type="button" className="link-button" onClick={() => setPortraitFor(mate.id)}>
                     {mate.portraitUrl ? "Change portrait" : "Make a portrait"}
                   </button>
+                  <button type="button" className="link-button" onClick={() => setRemovingMate(mate.id)}>Remove {mate.name}</button>
                   {freeDevices.length > 0 && (
                     <select aria-label={`Put ${mate.name} in a device`} value=""
                       onChange={(event) => {
@@ -2394,6 +2421,7 @@ export function WorldSetup({ view, change, open }: Readonly<{
       {portraitMate && (
         <PortraitDialog worldId={view.world.id} mate={portraitMate} change={change} open onClose={() => setPortraitFor(null)} />
       )}
+      {leaving && <RemoveMateDialog mate={leaving} change={change} open onClose={() => setRemovingMate(null)} />}
       <Dialog title="Add a Mate" open={adding === "mate"} onClose={() => setAdding(null)}>
         {adding === "mate" && (
           <MateForm id="new-mate" initial={EMPTY_MATE} submitLabel="Add Mate" worldId={view.world.id}

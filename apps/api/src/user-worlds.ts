@@ -1187,6 +1187,15 @@ export class UserWorldsService {
     return this.getWorld(accessToken, environmentId);
   }
 
+  /** Takes a Mate out of the World, then deletes its portrait if nothing else shows it. Its owner only. */
+  async removeMate(accessToken: string | undefined, environmentId: string, mateId: string): Promise<MemberWorldView> {
+    const membership = await this.#owner(accessToken, environmentId);
+    const portrait = await this.runner.run(contextFor(membership, "tenant_admin"), (repositories) =>
+      repositories.worldSetup.removeMate(environmentId, mateId));
+    if (portrait !== null) await this.#removeUnshown(membership, portrait);
+    return this.getWorld(accessToken, environmentId);
+  }
+
   /** Skin designs and portraits share one hourly limit per person: each is a paid model call. */
   #countDesign(userId: string): void {
     const now = Date.now();

@@ -91,7 +91,7 @@ export function ProposalCard({ request, busy, message, onDecide }: Readonly<{
         <Values title="Proposed" values={request.proposedValues} />
       </div>
       {request.operation === "draft_mate_onboarding" && (
-        <p className="muted">You can rename or detach this Mate later; it can't be removed.</p>
+        <p className="muted">You can rename, detach or remove this Mate later.</p>
       )}
       {message !== undefined && <p className="form-error" role="alert">{message}</p>}
       <div className="agent-proposal-actions">

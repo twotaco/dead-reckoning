@@ -264,7 +264,7 @@ export interface ChannelRepository {
   /** Up to `limit` lines after a sequence, oldest first; `more` says whether newer lines remain (A quick Channel). */
   channelAfter(environmentId: string, after: number, limit?: number): Promise<ChannelPage>;
   crew(environmentId: string): Promise<readonly ChannelMate[]>;
-  /** A single Mate by ID, including those whose device is paused; null if not found in this World. */
+  /** A single Mate by ID, including those whose device is paused; null if not found in this World, or removed from it. */
   mateById(environmentId: string, mateId: string): Promise<ChannelMate | null>;
   /**
    * A Mate learns its own Body (Requirement 5.5): what the registry says of each named capability of one device, removed or
@@ -870,7 +870,7 @@ export class PgChannelRepository implements ChannelRepository {
       FROM app.mate AS m
       LEFT JOIN app.embodiment AS e ON e.mate_id = m.id
       LEFT JOIN app.provider AS p ON p.id = e.provider_id AND p.removed_at IS NULL
-      WHERE m.organization_id = $1 AND m.environment_id = $2
+      WHERE m.organization_id = $1 AND m.environment_id = $2 AND m.removed_at IS NULL
         -- A Mate whose device is paused sleeps: it is not part of the conversation.
         AND (p.id IS NULL OR p.paused_at IS NULL)
       ORDER BY m.display_name
@@ -906,7 +906,7 @@ export class PgChannelRepository implements ChannelRepository {
       FROM app.mate AS m
       LEFT JOIN app.embodiment AS e ON e.mate_id = m.id
       LEFT JOIN app.provider AS p ON p.id = e.provider_id AND p.removed_at IS NULL
-      WHERE m.organization_id = $1 AND m.environment_id = $2 AND m.id = $3
+      WHERE m.organization_id = $1 AND m.environment_id = $2 AND m.id = $3 AND m.removed_at IS NULL
     `, [this.context.organizationId, environmentId, mateId]);
     if (result.rows.length === 0) return null;
     const row = result.rows[0]!;

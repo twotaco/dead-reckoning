@@ -193,7 +193,7 @@ try {
   for (const mate of config.mates) {
     const existing = await client.query<{ id: string }>(`
       UPDATE app.mate SET environment_id = $3, updated_at = now()
-      WHERE organization_id = $1 AND display_name = $2
+      WHERE organization_id = $1 AND display_name = $2 AND removed_at IS NULL
       RETURNING id
     `, [org, mate.name, env]);
     let mateId = existing.rows[0]?.id;

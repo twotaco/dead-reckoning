@@ -50,7 +50,7 @@ Kiro does not use `draft_device_model` or `request_device_check`. If the maker n
 1. If the maker wants the device to stay a plain tool, skip this step. Say a device with no Mate is a shared tool every Mate in the World can read. Go to step 5.
 2. Ask who the Mate is: a name, who they are, and up to six traits, in the maker's own words. If the maker has no preference, offer a short suggestion to accept or change.
 3. Call `draft_mate_onboarding` with the device identifier you read from `inspect_world_setup`, in step 3 or in the branch above. Never use an identifier you did not read there.
-4. When you ask the maker to approve, say that a Mate is tied to the device it was proposed for, and that they can rename or detach it later but not remove it.
+4. When you ask the maker to approve, say that a Mate is tied to the device it was proposed for, and that they can rename, detach or remove it later in Animates. You cannot do any of these for them.
 5. Wait. When the maker says it is approved, call `inspect_world_setup` and check the Mate is listed in that device.
 
 ## 5. Hand over

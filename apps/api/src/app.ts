@@ -751,6 +751,12 @@ function registerUserWorldRoutes(api: FastifyInstance, users: UserWorldsService,
       setup.setMateBody(request.params.environmentId, request.params.mateId, stringField(request.body?.deviceId) || null))),
   );
 
+  // Takes a Mate out of the World for good; what it said and did stays.
+  api.delete<{ Params: WorldParams & { mateId: string } }>(
+    "/api/worlds/:environmentId/mates/:mateId",
+    (request, reply) => send(reply, () => users.removeMate(bearerToken(request), request.params.environmentId, request.params.mateId)),
+  );
+
   // A Mate's inner life: thoughts, continuity, embodiment, and recent actions.
   api.get<{ Params: WorldParams & { mateId: string } }>(
     "/api/worlds/:environmentId/mates/:mateId/continuity",

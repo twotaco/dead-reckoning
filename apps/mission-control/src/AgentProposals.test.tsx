@@ -45,11 +45,11 @@ describe("the proposals panel", () => {
     expect(source).not.toMatch(/markdown|innerHTML|<a |<img/iu);
   });
 
-  it("offers Approve and Decline, and says a new Mate can be renamed or detached but not removed", () => {
+  it("offers Approve and Decline, and says a new Mate can be renamed, detached or removed", () => {
     const html = renderToStaticMarkup(<ProposalCard request={request({ agentName: "Kiro" })} busy={false} message={undefined} onDecide={noop} />);
     expect(html).toContain(">Approve<");
     expect(html).toContain(">Decline<");
-    expect(html).toContain("rename or detach this Mate later; it can&#x27;t be removed.");
+    expect(html).toContain("rename, detach or remove this Mate later.");
   });
 
   it("labels a revoked or expired connection, hides Approve and keeps Decline", () => {

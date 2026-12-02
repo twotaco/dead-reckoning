@@ -121,6 +121,11 @@ export interface WorldSetupRepository {
   updateMate(environmentId: string, mateId: string, input: MateEdit): Promise<void>;
   /** Sets or clears a Mate's portrait (a picture id in the World's image store); returns the one it replaced. */
   setMatePortrait(environmentId: string, mateId: string, imageId: string | null): Promise<string | null>;
+  /**
+   * Takes a Mate out of the World for good: its device is free, its name can be used again, and what it said and did
+   * stays. Returns the portrait it had, for the caller to delete.
+   */
+  removeMate(environmentId: string, mateId: string): Promise<string | null>;
   addDevice(environmentId: string, input: NewDeviceInput): Promise<string>;
   /** Renames, moves, or changes what a device is built from. */
   updateDevice(environmentId: string, providerId: string, input: NewDeviceInput): Promise<void>;
@@ -233,7 +238,7 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
     }
     const org = this.context.organizationId;
     const mate = await this.client.query(
-      `SELECT 1 FROM app.mate WHERE organization_id = $1 AND environment_id = $2 AND id = $3`,
+      `SELECT 1 FROM app.mate WHERE organization_id = $1 AND environment_id = $2 AND id = $3 AND removed_at IS NULL FOR UPDATE`,
       [org, environmentId, mateId],
     );
     if (mate.rowCount !== 1) throw new WorldSetupError("not_found", "Mate not found.");
@@ -285,7 +290,7 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
             - CASE WHEN $10::jsonb IS NULL OR $10::jsonb ? 'background' THEN '' ELSE 'background' END
             - CASE WHEN $10::jsonb IS NULL OR $10::jsonb ? 'sampleLines' THEN '' ELSE 'sampleLines' END,
           version = version + 1, updated_at = now()
-      WHERE organization_id = $1 AND environment_id = $2 AND id = $3
+      WHERE organization_id = $1 AND environment_id = $2 AND id = $3 AND removed_at IS NULL
     `, [this.context.organizationId, environmentId, mateId, name, identitySummary, JSON.stringify(traits), talkativeness,
         typeof input.speechVoice === "string" ? input.speechVoice : null, input.speechVoice === null,
         character === null ? null : JSON.stringify(character)],
@@ -301,7 +306,7 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
     const result = await this.#query(`
       WITH previous AS (
         SELECT id, portrait_image_id FROM app.mate
-        WHERE organization_id = $1 AND environment_id = $2 AND id = $3
+        WHERE organization_id = $1 AND environment_id = $2 AND id = $3 AND removed_at IS NULL
         FOR UPDATE
       )
       UPDATE app.mate AS m
@@ -312,6 +317,30 @@ export class PgWorldSetupRepository implements WorldSetupRepository {
     `, [this.context.organizationId, environmentId, mateId, imageId]);
     const row = result.rows[0] as { previous_image_id?: unknown } | undefined;
     if (row === undefined) throw new WorldSetupError("not_found", "Mate not found.");
+    return row.previous_image_id === null || row.previous_image_id === undefined ? null : String(row.previous_image_id);
+  }
+
+  async removeMate(environmentId: string, mateId: string): Promise<string | null> {
+    this.#assertScope(environmentId);
+    if (!isUuid(mateId)) throw new WorldSetupError("not_found", "Mate not found.");
+    const scope = [this.context.organizationId, environmentId, mateId];
+    // The row stays so history keeps its references. The new version makes a save already under way for this Mate fail.
+    const result = await this.#query(`
+      WITH previous AS (
+        SELECT id, portrait_image_id FROM app.mate
+        WHERE organization_id = $1 AND environment_id = $2 AND id = $3 AND removed_at IS NULL
+        FOR UPDATE
+      )
+      UPDATE app.mate AS m
+      SET removed_at = now(), portrait_image_id = NULL, version = m.version + 1, updated_at = now()
+      FROM previous
+      WHERE m.id = previous.id
+      RETURNING previous.portrait_image_id AS previous_image_id
+    `, scope);
+    const row = result.rows[0];
+    if (row === undefined) throw new WorldSetupError("not_found", "Mate not found.");
+    // Its device, if any, stays in the world as a shared tool.
+    await this.#query(`DELETE FROM app.embodiment WHERE organization_id = $1 AND environment_id = $2 AND mate_id = $3`, scope);
     return row.previous_image_id === null || row.previous_image_id === undefined ? null : String(row.previous_image_id);
   }
 

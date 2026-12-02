@@ -445,7 +445,7 @@ export class PgWorldRepository implements WorldRepository {
         SELECT m.id, m.display_name, m.profile, m.portrait_image_id, e.provider_id AS body_provider_id
         FROM app.mate AS m
         LEFT JOIN app.embodiment AS e ON e.mate_id = m.id
-        WHERE m.organization_id = $1 AND m.environment_id = $2 ORDER BY m.display_name, m.id
+        WHERE m.organization_id = $1 AND m.environment_id = $2 AND m.removed_at IS NULL ORDER BY m.display_name, m.id
       `, scope);
     const devices = await this.client.query<Row>(`
         SELECT p.id, p.display_alias, p.placement, p.status, p.paused_at, d.device_model_id,

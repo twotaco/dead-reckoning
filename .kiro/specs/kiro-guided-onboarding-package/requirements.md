@@ -105,7 +105,7 @@ This story excludes:
 
 1. WHEN the device is listed with no Mate, THE skill SHALL have Kiro ask the Maker who the Mate is, using the Maker's own words for name, who they are and up to six traits. WHEN the Maker has no preference, Kiro MAY offer a short suggestion for the Maker to accept or change.
 2. THE skill SHALL have Kiro call `draft_mate_onboarding` with the device's identifier from `inspect_world_setup`, never with an identifier it did not read from there.
-3. THE skill SHALL tell Kiro that a Mate is tied to the device it was proposed for, that the Maker can rename or detach it later but not remove it, and that Kiro SHALL say this when it asks the Maker to approve.
+3. THE skill SHALL tell Kiro that a Mate is tied to the device it was proposed for, that the Maker can rename, detach or remove it later in Animates, that Kiro cannot do any of these, and that Kiro SHALL say this when it asks the Maker to approve. (Changed 2026-12-02, owner: the owner can now remove a Mate on the page, by Remove a Mate in the World Management epic. It read: "can rename or detach it later but not remove it".)
 4. WHEN the Maker wants a device to stay a plain tool, THE skill SHALL have Kiro skip the Mate and say that the device is a shared tool every Mate in the World can read.
 5. AFTER the Maker says the Mate was approved, THE skill SHALL have Kiro call `inspect_world_setup` and confirm the Mate is listed in that device before going on.
 6. WHEN a Maker asks for a Mate for a device that is already in the World, THE skill SHALL have Kiro call `inspect_world_setup` first, ask which device when several could match, tell the Maker and stop when that device already has a Mate, and otherwise go to the Mate proposal using the identifier read from `inspect_world_setup`.

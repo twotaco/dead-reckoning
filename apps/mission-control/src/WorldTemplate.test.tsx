@@ -52,6 +52,7 @@ describe("the World template's pages", () => {
     const html = renderToStaticMarkup(<WorldSetup view={view} change={async () => true} />);
     expect(html).toMatch(/<div class="wt-pair"><section class="wt-panel" aria-labelledby="waiting-title">/u);
     expect(html).toContain("Edit Gizmo");
+    expect(html).toContain("Remove Gizmo");
   });
 
   it("groups the Director's settings into Story, Mode, Rhythm and Limits, with Mode as two cards and save off until a change", () => {

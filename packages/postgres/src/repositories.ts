@@ -742,7 +742,7 @@ class PgMateRepository implements MateRepository {
     const result = await this.client.query<MateRow>(`
       SELECT id, organization_id, display_name, profile, continuity, version
       FROM app.mate
-      WHERE organization_id = $1
+      WHERE organization_id = $1 AND removed_at IS NULL
       ORDER BY display_name, id
     `, [this.organizationId]);
     return result.rows.map(mapMate);
@@ -753,7 +753,7 @@ class PgMateRepository implements MateRepository {
       SELECT id, organization_id, display_name, profile, continuity, version
       FROM app.mate
       WHERE organization_id = $1
-        AND id = $2
+        AND id = $2 AND removed_at IS NULL
     `, [this.organizationId, id]);
     const row = result.rows[0];
     return row ? mapMate(row) : null;
@@ -817,7 +817,7 @@ class PgActionProposalRepository implements ActionProposalRepository {
     const mate = await this.client.query<Pick<MateRow, "id" | "organization_id">>(`
       SELECT id, organization_id
       FROM app.mate
-      WHERE organization_id = $1 AND environment_id = $2 AND id = $3
+      WHERE organization_id = $1 AND environment_id = $2 AND id = $3 AND removed_at IS NULL
     `, [this.context.organizationId, investigationRow.environment_id, input.mateId]);
     const mateRow = mate.rows[0];
     if (mateRow === undefined) {

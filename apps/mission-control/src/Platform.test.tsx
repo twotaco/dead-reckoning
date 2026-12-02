@@ -310,7 +310,7 @@ describe("Platform", () => {
     expect(html).toContain("Devices and Mates");
     expect(html).toContain("<strong>Deep Focus</strong>");
     expect(html).toContain("The device and Deep Focus");
-    for (const label of ["Try it", "Make a portrait of Deep Focus", ">Pause<", "Detach Deep Focus", ">Remove<", "Add a device", "Waiting for a device", "Edit Gizmo"]) {
+    for (const label of ["Try it", "Make a portrait of Deep Focus", ">Pause<", "Detach Deep Focus", "Remove Deep Focus", ">Remove<", "Add a device", "Waiting for a device", "Edit Gizmo"]) {
       expect(html).toContain(label);
     }
     expect(html).not.toContain("Register a device");

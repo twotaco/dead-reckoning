@@ -123,7 +123,7 @@ The list route returns each row with `connectionState` (`active`, `revoked`, `ex
 
 #### Web page
 
-`apps/mission-control/src/AgentProposals.tsx`, shown by `OwnedWorld` to Administrators next to `AgentAccess`. Each card shows the agent name, what it proposes in words ("Add device: Tapo C520WS, called Deck cam, on Gateway Garage"), the current values and proposed values side by side, and Approve and Decline. Every agent-written value, including the agent name, names, identity summaries, traits, placements and messages, is rendered as plain text through React text nodes, with no `dangerouslySetInnerHTML`, markdown renderer, link or image. The card for a Mate says it can be renamed or detached later but not removed. A request whose connection is revoked or expired shows its label and no Approve button. Read the host component props from source before use. A badge on the World page shows the open count.
+`apps/mission-control/src/AgentProposals.tsx`, shown by `OwnedWorld` to Administrators next to `AgentAccess`. Each card shows the agent name, what it proposes in words ("Add device: Tapo C520WS, called Deck cam, on Gateway Garage"), the current values and proposed values side by side, and Approve and Decline. Every agent-written value, including the agent name, names, identity summaries, traits, placements and messages, is rendered as plain text through React text nodes, with no `dangerouslySetInnerHTML`, markdown renderer, link or image. The card for a Mate says it can be renamed, detached or removed later. A request whose connection is revoked or expired shows its label and no Approve button. Read the host component props from source before use. A badge on the World page shows the open count.
 
 ### Managing a connection (Requirements 12 to 14, added 24 November 2026)
 
@@ -244,7 +244,7 @@ Settled with the owner on 2026-11-17.
 
 1. **Scope.** `draft_device_model` and `request_device_check` stay out, as the epic says. They stay Unavailable with the reason `not_built`.
 2. **Placement.** A placement such as "deck" is fine to share with the agent. It is in the inspect field list and in the draft input.
-3. **Mates are reviewable and detachable, not removable.** A Mate added through this flow can be renamed and detached from its device (`updateMate`, `setMateBody(null)`). This story adds no remove-Mate action. The review page says "You can rename or detach this Mate later; it can't be removed." The epic wording is "reviewable and detachable", not "reversible".
+3. **Mates are reviewable and detachable, not removable.** A Mate added through this flow can be renamed and detached from its device (`updateMate`, `setMateBody(null)`). This story adds no remove-Mate action. The review page says "You can rename or detach this Mate later; it can't be removed." The epic wording is "reviewable and detachable", not "reversible". (Changed 2026-12-02, owner: the owner can now remove a Mate on the page, by Remove a Mate in the World Management epic. The review page now says "You can rename, detach or remove this Mate later." The Setup_Tools still offer no removal.)
 4. **Roles.** Observer for the two inspect tools. Task 2.1 checks the field list against what the web page shows an Observer, and the role is raised only if the list shows more.
 5. **Pending_Limit.** 10 open proposals per connection, a constant in code.
 6. **One proposal, one change.** A device and its Mate are two proposals. The Mate draft names a device that exists.

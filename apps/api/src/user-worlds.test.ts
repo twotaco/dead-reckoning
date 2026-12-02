@@ -82,6 +82,7 @@ function setupHarness(
     decideHeldBoard: vi.fn(async () => undefined),
     confirmFound: vi.fn(async () => undefined),
     removeDevice: vi.fn(async () => undefined),
+    removeMate: vi.fn(async () => null),
     setMateBody: vi.fn(async () => undefined),
     setDirector: vi.fn(async () => undefined),
     spendWarning: vi.fn(async () => spend.warning ?? null),
@@ -310,6 +311,13 @@ describe("signed-in makers", () => {
     });
     expect(viewerAttempt.statusCode).toBe(403);
     expect(setup.setMateBody).toHaveBeenCalledTimes(1);
+
+    const removed = await api.inject({ method: "DELETE", url: `/api/worlds/${OWNED}/mates/mate-id`, headers: auth });
+    expect(removed.statusCode).toBe(200);
+    expect(setup.removeMate).toHaveBeenCalledWith(OWNED, "mate-id");
+    const viewerRemoval = await api.inject({ method: "DELETE", url: `/api/worlds/${SHARED}/mates/mate-id`, headers: auth });
+    expect(viewerRemoval.statusCode).toBe(403);
+    expect(setup.removeMate).toHaveBeenCalledTimes(1);
     await api.close();
   });
 

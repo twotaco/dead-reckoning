@@ -135,7 +135,7 @@ This story excludes:
 4. WHEN the named device already holds a Mate at the time of the request, THE Setup_Tools_System SHALL reject the request and say so.
 5. THE Setup_Tools_System SHALL NOT change any existing Mate's personality, memories, beliefs or Body.
 6. THE Setup_Tools_System SHALL return the Review Request identifier, its revision and its status, and a plain statement that nothing changes until the maker approves it in Animates.
-7. THE Setup_Tools_System SHALL describe a new Mate as one the maker can rename and detach later, and SHALL NOT offer or promise removing a Mate.
+7. THE Setup_Tools_System SHALL describe a new Mate as one the maker can rename and detach later. The review page SHALL also say the maker can remove it later. The Setup_Tools SHALL NOT offer removing a Mate. (Changed 2026-12-02, owner: the owner can now remove a Mate on the page, by Remove a Mate in the World Management epic. It read: "SHALL NOT offer or promise removing a Mate.")
 
 ### Requirement 7: Store Proposals as Immutable Review Requests
 
