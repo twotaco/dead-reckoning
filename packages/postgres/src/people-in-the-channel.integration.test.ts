@@ -123,11 +123,16 @@ describeDatabase("People in the Channel: the database", () => {
     expect(names.map((profile) => profile.displayName)).toEqual(["Captain", "Robin"]);
   });
 
-  it("lets an observer name themselves, though they can't speak", async () => {
+  it("lets an observer name themselves and speak, as themselves only", async () => {
     const saved = await runner.run(as("observer", "member_profile"), (repositories) => repositories.people.saveProfile(ids.world, "Kit"));
     expect(saved.displayName).toBe("Kit");
-    await expect(runner.run(as("observer", "channel_speak"), (repositories) => repositories.channel.post({
+    // Every member may speak, an observer too (World Management, Judges' account).
+    await runner.run(as("observer", "channel_speak"), (repositories) => repositories.channel.post({
       environmentId: ids.world, senderKind: "member", senderUserId: ids.observer, senderLabel: "Kit", wakeReason: "member", body: "Hello?",
+    }));
+    // Never as someone else.
+    await expect(runner.run(as("observer", "channel_speak"), (repositories) => repositories.channel.post({
+      environmentId: ids.world, senderKind: "member", senderUserId: ids.owner, senderLabel: "Kit", wakeReason: "member", body: "Hello?",
     }))).rejects.toThrow();
   });
 
@@ -162,11 +167,13 @@ describeDatabase("People in the Channel: the database", () => {
     }))).rejects.toThrow(/channel_message_body_check/u);
   });
 
-  it("stores a member's still, refuses an observer's and one in another World, and keeps who showed it", async () => {
+  it("stores a member's still, an observer's too, refuses one in another World, and keeps who showed it", async () => {
     const mediaId = await still("operator");
     const row = await pool.query("SELECT uploaded_by_user_id, media_kind, status FROM app.media_object WHERE id = $1", [mediaId]);
     expect(row.rows).toEqual([{ uploaded_by_user_id: ids.operator, media_kind: "still", status: "available" }]);
-    await expect(still("observer")).rejects.toThrow(/row-level security/u);
+    // Every member may show a picture, an observer too (World Management, Judges' account).
+    const observed = await still("observer");
+    expect((await pool.query("SELECT uploaded_by_user_id FROM app.media_object WHERE id = $1", [observed])).rows).toEqual([{ uploaded_by_user_id: ids.observer }]);
     // In another World: outside the session, and refused by row security when asked directly.
     await asRuntime(as("owner", "channel_speak"), async (client) => {
       await expect(client.query(`INSERT INTO app.media_object (id, organization_id, environment_id, object_key, media_kind, mime_type, status, uploaded_by_user_id)

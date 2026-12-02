@@ -390,21 +390,21 @@ export function deviceTabs(owner: boolean): readonly (typeof DEVICE_TABS)[number
   return DEVICE_TABS.filter((tab) => owner || tab.id !== "test");
 }
 
-/** The tab an address asks for (its #hash), or the first this viewer has. */
-export function deviceTabOf(hash: string, owner: boolean): DeviceTab {
+/** The tab an address asks for (its #hash), or the first this viewer has: What it can do for one who may not edit. */
+export function deviceTabOf(hash: string, owner: boolean, readOnly = false): DeviceTab {
   const tabs = deviceTabs(owner);
-  return tabs.find((tab) => tab.id === hash.replace(/^#/u, ""))?.id ?? tabs[0]!.id;
+  return tabs.find((tab) => tab.id === hash.replace(/^#/u, ""))?.id ?? (readOnly ? "can-do" : tabs[0]!.id);
 }
 
 /** The open tab lives in the address (#setup), so it survives a reload and can be linked to. */
-export function useDeviceTab(owner: boolean): [DeviceTab, (tab: DeviceTab) => void] {
-  const read = () => deviceTabOf(typeof window === "undefined" ? "" : window.location.hash, owner);
+export function useDeviceTab(owner: boolean, readOnly = false): [DeviceTab, (tab: DeviceTab) => void] {
+  const read = () => deviceTabOf(typeof window === "undefined" ? "" : window.location.hash, owner, readOnly);
   const [tab, setTab] = useState<DeviceTab>(read);
   useEffect(() => {
-    const follow = () => setTab(deviceTabOf(window.location.hash, owner));
+    const follow = () => setTab(deviceTabOf(window.location.hash, owner, readOnly));
     window.addEventListener("hashchange", follow);
     return () => window.removeEventListener("hashchange", follow);
-  }, [owner]);
+  }, [owner, readOnly]);
   return [tab, (next) => {
     window.history.replaceState(window.history.state, "", `${window.location.pathname}${window.location.search}#${next}`);
     setTab(next);

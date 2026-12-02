@@ -378,6 +378,30 @@ export function spendWarningOf(view: MemberWorldView | undefined): SpendWarningV
 export const warningForAddress = (kept: { address: string; warning: SpendWarningView } | undefined, address: string) =>
   kept?.address === address ? kept.warning : undefined;
 
+/**
+ * The owner's screens for a member who may not edit the World: shown as they are, with every control that would change
+ * something greyed out. A disabled fieldset turns off its buttons, inputs and menus, but not links or folds, so a reader
+ * can still open each section and move between tabs. The server refuses each change anyway.
+ */
+export function ReadOnly({ when, quiet = false, children }: Readonly<{
+  when: boolean;
+  /** Leaves out the note, for a part of a page that says it once at the top. */
+  quiet?: boolean;
+  children: ReactNode;
+}>) {
+  if (!when) return <>{children}</>;
+  return (
+    <fieldset className="read-only" disabled>
+      {!quiet && <ReadOnlyNote />}
+      {children}
+    </fieldset>
+  );
+}
+
+export function ReadOnlyNote() {
+  return <p className="read-only-note" role="note">You're seeing this World read-only. Only its owner can change it.</p>;
+}
+
 export function SpendWarning({ warning, onClose }: Readonly<{ warning: SpendWarningView; onClose: () => void }>) {
   return (
     <div className="notice" role="status">
@@ -499,9 +523,9 @@ export function WorldPage({ session, navigate, address, initialWorld, deviceId }
   const portraits = new Map(view.smallWorld.mates.map((mate) => [mate.id, mate.portraitUrl ?? null]));
   // Choose when the Channel is public: a visitor sees the Channel, read-only, only while the owner has made it public.
   const starting = startShown(member);
-  const tabs = WORLD_TABS.filter((item) => ((item.id !== "settings" && item.id !== "access") || member?.world.canEdit === true)
-    && (item.id !== "channel" || member !== undefined || view.smallWorld.channelPublic === true)
-    && (item.id !== "start" || starting));
+  // Every member sees the owner's screens; one who may not edit sees them read-only.
+  const readOnly = member !== undefined && !member.world.canEdit;
+  const tabs = worldTabsFor(member !== undefined, member?.world.canEdit === true, view.smallWorld.channelPublic === true, starting);
   // Get a new World started: an Editor's World with no Mates opens on Get started; any other opens on the Channel.
   const shown = openingTab(tab, tabs.map((item) => item.id), starting && view.smallWorld.mates.length === 0);
   return (
@@ -511,7 +535,7 @@ export function WorldPage({ session, navigate, address, initialWorld, deviceId }
         {member !== undefined && (
           <p className="world-status">
             <a href="#settings" className={`mode-badge mode-${member.world.mode ?? "setup"}`}
-              onClick={(event) => { if (member.world.canEdit) { event.preventDefault(); setTab("settings"); } }}>
+              onClick={(event) => { event.preventDefault(); setTab("settings"); }}>
               {modeLine(member.world)}
             </a>
           </p>
@@ -527,7 +551,7 @@ export function WorldPage({ session, navigate, address, initialWorld, deviceId }
       {member?.world.canEdit === true && warning !== undefined && <SpendWarning warning={warning} onClose={() => setKept(undefined)} />}
 
       {deviceId !== undefined && (member !== undefined
-        ? <DevicePage view={member} deviceId={deviceId} change={change} setView={setView} owner={member.world.canEdit} goBack={() => goTab("crew")} />
+        ? <DevicePage view={member} deviceId={deviceId} change={change} setView={setView} owner readOnly={readOnly} goBack={() => goTab("crew")} />
         : <DeviceNotFound href={`/worlds/${view.worldSlug}`} label="Back to the World" onGo={() => goTab("channel")} />)}
       {deviceId === undefined && shown === "channel" && (
         <ChannelTab view={view} member={member} environmentId={environmentId} change={change} setView={setView} portraits={portraits}
@@ -536,22 +560,14 @@ export function WorldPage({ session, navigate, address, initialWorld, deviceId }
       {deviceId === undefined && shown === "start" && member !== undefined && (
         <GetStarted view={member} goTab={goTab} setView={setView} />
       )}
-      {deviceId === undefined && shown === "crew" && (member?.world.canEdit ? <WorldSetup view={member} change={change} open={openDevice} /> : (
-        <>
-          <section aria-label="Mates"><MateCards world={view} /></section>
-          <section aria-label="Devices">
-            {member === undefined ? <DeviceCards world={view} /> : (
-              <ul className="setup-list">
-                {view.smallWorld.devices.map((device) => (
-                  <DeviceCard key={device.id} worldId={member.world.id} slug={view.worldSlug} device={device} owner={false}
-                    mate={device.mateId === null ? undefined : view.smallWorld.mates.find((item) => item.id === device.mateId)}
-                    registry={view.registry} change={change} open={openDevice} />
-                ))}
-              </ul>
-            )}
-          </section>
-        </>
-      ))}
+      {deviceId === undefined && shown === "crew" && (member !== undefined
+        ? <ReadOnly when={readOnly}><WorldSetup view={member} change={change} open={openDevice} /></ReadOnly>
+        : (
+          <>
+            <section aria-label="Mates"><MateCards world={view} /></section>
+            <section aria-label="Devices"><DeviceCards world={view} /></section>
+          </>
+        ))}
       {deviceId === undefined && shown === "episodes" && (
         <section aria-label="Episodes">
           {member !== undefined
@@ -565,8 +581,8 @@ export function WorldPage({ session, navigate, address, initialWorld, deviceId }
           <AgentAccess environmentId={environmentId} />
         </>
       )}
-      {deviceId === undefined && shown === "settings" && member?.world.canEdit && (
-        <>
+      {deviceId === undefined && shown === "settings" && member !== undefined && (
+        <ReadOnly when={readOnly}>
           <WorldSettings view={member} change={change} />
           <SkinDesigner
             view={member}
@@ -575,13 +591,24 @@ export function WorldPage({ session, navigate, address, initialWorld, deviceId }
             onSaved={(next) => { setView(next); setPreview(undefined); }}
             environmentId={environmentId}
           />
-        </>
+        </ReadOnly>
       )}
     </Skinned>
   );
 }
 
 type WorldTab = "start" | "channel" | "crew" | "episodes" | "access" | "settings";
+
+/**
+ * The tabs a reader sees. Every member sees Settings, read-only unless they may edit. Agent access is the editor's
+ * alone: a member who may not edit is shown only the connections they made themselves, so the tab would be empty. A
+ * visitor sees neither, and sees the Channel only while it is public.
+ */
+export function worldTabsFor(member: boolean, canEdit: boolean, channelPublic: boolean, starting: boolean): readonly (typeof WORLD_TABS)[number][] {
+  return WORLD_TABS.filter((item) => (item.id !== "settings" || member) && (item.id !== "access" || canEdit)
+    && (item.id !== "channel" || member || channelPublic)
+    && (item.id !== "start" || starting));
+}
 export const WORLD_TABS: readonly Readonly<{ id: WorldTab; label: string }>[] = [
   { id: "start", label: "Get started" },
   { id: "channel", label: "Channel" },
@@ -1810,13 +1837,15 @@ export function DeviceNotFound({ href, label, onGo }: Readonly<{ href: string; l
  * One device's page: the way back, its summary, What it can do, Activity and checks, Connection and Advanced. Every
  * device gets the same layout from its registry entry and the owner's choices.
  */
-export function DevicePage({ view, deviceId, change, setView, owner, goBack }: Readonly<{
+export function DevicePage({ view, deviceId, change, setView, owner, readOnly = false, goBack }: Readonly<{
   view: MemberWorldView;
   deviceId: string;
   change: Change;
   /** Shows the World view a save answered with; without it the page reads the World again. */
   setView?: (next: MemberWorldView) => void;
   owner: boolean;
+  /** Shows the owner's page with every control greyed out, for a member who may not edit. */
+  readOnly?: boolean;
   /** Goes back to the World's Mates and devices tab. */
   goBack: () => void;
 }>) {
@@ -1830,11 +1859,11 @@ export function DevicePage({ view, deviceId, change, setView, owner, goBack }: R
   return (
     <DevicePageBody key={device.id} worldId={worldId} slug={view.worldSlug} device={device} mate={mate}
       waiting={view.smallWorld.mates.filter((item) => item.bodyDeviceId === null)} registry={view.registry}
-      gateways={gateways.gateways} change={change} setView={setView} owner={owner} goBack={goBack} voices={view.speechVoices ?? []} />
+      gateways={gateways.gateways} change={change} setView={setView} owner={owner} readOnly={readOnly} goBack={goBack} voices={view.speechVoices ?? []} />
   );
 }
 
-function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gateways, change, setView, owner, goBack, voices = [] }: Readonly<{
+function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gateways, change, setView, owner, readOnly, goBack, voices = [] }: Readonly<{
   worldId: string;
   setView?: ((next: MemberWorldView) => void) | undefined;
   /** A board's voice: the voices a Mate's lines may be said aloud in. */
@@ -1847,10 +1876,12 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
   registry: readonly DeviceModel[];
   change: Change;
   owner: boolean;
+  readOnly: boolean;
   goBack: () => void;
 }>) {
   const [mode, setMode] = useState<"view" | "new-mate">("view");
-  const [tab, setTab] = useDeviceTab(owner);
+  // A reader who may not edit starts on what it can do, not on a greyed-out Test it.
+  const [tab, setTab] = useDeviceTab(owner, readOnly);
   // Saving or cancelling the edit form starts it again from the device as it now is.
   const [formKey, setFormKey] = useState(0);
   const [confirming, setConfirming] = useState<"remove" | "detach" | null>(null);
@@ -1928,6 +1959,9 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
   return (
     <div className="device-page">
       {back}
+      {readOnly && <ReadOnlyNote />}
+      {/* Read-only parts are each greyed out; Activity is left as it is, since its pictures and clips open with buttons. */}
+      <ReadOnly when={readOnly} quiet>
       <ul className="setup-list">
         <DeviceCard worldId={worldId} slug={slug} device={device} mate={mate} registry={registry} change={change} owner={owner} onPage
           {...(owner && mate ? { onPortrait: () => setPortraitOpen(true) } : {})}
@@ -1962,27 +1996,33 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
             </div>
           ) : undefined} />
       </ul>
+      </ReadOnly>
       {owner && mate && <PortraitDialog worldId={worldId} mate={mate} change={change} open={portraitOpen} onClose={() => setPortraitOpen(false)} />}
 
       <DeviceTabBar alias={device.alias} owner={owner} tab={tab} onTab={setTab} />
       {owner && (
         <DeviceTabPanel id="test" tab={tab} label="Test it">
-          <TestIt device={device} registry={registry} change={change} returnView={returnState.view} movementView={movementState.view} />
+          <ReadOnly when={readOnly} quiet>
+            <TestIt device={device} registry={registry} change={change} returnView={returnState.view} movementView={movementState.view} />
+          </ReadOnly>
         </DeviceTabPanel>
       )}
       <DeviceTabPanel id="can-do" tab={tab} label="What it can do">
+        <ReadOnly when={readOnly} quiet>
         <WhatItCanDo device={device} showAges={tuya} {...(owner ? { setUse } : {})} permission={permission} />
         <ViewsSection device={device} owner={owner} change={change} />
         <BodyKnowledge device={device} mateName={mate?.name} owner={owner} change={change} />
         <WhereItMayLook device={device} owner={owner} change={change} />
         <VoiceAndHearing device={device} mate={mate} voices={voices} owner={owner} change={change} />
         {device.capabilities.some((capability) => capability.name === REMOTE_UNLOCK) && <RemoteUnlockNote />}
+        </ReadOnly>
       </DeviceTabPanel>
       <DeviceTabPanel id="activity" tab={tab} label="Activity">
         <DeviceActivity device={device} feed={<DeviceChannelFeed worldId={worldId} deviceId={device.id} />} />
       </DeviceTabPanel>
 
       <DeviceTabPanel id="setup" tab={tab} label="Setup">
+      <ReadOnly when={readOnly} quiet>
       {owner && (
         <Fold title={mate ? `The device and ${mate.name}` : "The device"} label="Edit the device"
           hint={mate ? `Its name, model and place, and ${mate.name}'s character` : "Its name, model and place, and giving it a character"}>
@@ -2052,6 +2092,7 @@ function DevicePageBody({ worldId, slug, device, mate, waiting, registry, gatewa
       </Connection>
 
       <AdvancedFold device={device} owner={owner} {...(owner ? { setUse, triggerState } : {})} returnState={returnState} movementState={movementState} />
+      </ReadOnly>
       </DeviceTabPanel>
       {back}
 

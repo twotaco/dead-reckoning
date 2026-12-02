@@ -375,7 +375,8 @@ export class UserWorldsService {
         id: environmentId,
         role: membership.role,
         canEdit: membership.role === "administrator",
-        canSpeak: membership.role !== "observer",
+        // Every member may speak, an Observer too; approving stays with those who may operate the World.
+        canSpeak: true,
         canApprove: membership.role !== "observer",
         themePrompt: snapshot.environment.themePrompt,
         scenario: snapshot.environment.scenario,
@@ -693,7 +694,6 @@ export class UserWorldsService {
    */
   async addChannelPicture(accessToken: string | undefined, environmentId: string, jpeg: unknown): Promise<Readonly<{ mediaId: string }>> {
     const membership = await this.#membership(accessToken, environmentId);
-    if (membership.role === "observer") throw new UserWorldsError("forbidden", "Observers can watch this world but not speak in it.");
     const images = this.skins?.images;
     if (images?.putStill === undefined) throw new UserWorldsError("forbidden", "This server doesn't keep pictures.");
     const picture = jpegOf(jpeg);
@@ -971,8 +971,9 @@ export class UserWorldsService {
   }
 
   /** A World's Gateways with their devices, for its owner. */
+  /** The World's Gateways, for every member: an Observer sees the owner's setup read-only. */
   async listGateways(accessToken: string | undefined, environmentId: string): Promise<Readonly<{ gateways: readonly GatewayView[] }>> {
-    const membership = await this.#owner(accessToken, environmentId);
+    const membership = await this.#membership(accessToken, environmentId);
     const records = await this.runner.run(contextFor(membership, "tenant_read"), (repositories) =>
       repositories.gateways.list(environmentId));
     const now = Date.now();
@@ -1306,9 +1307,8 @@ export class UserWorldsService {
       return records.map((record) => {
         const mine = posts.filter((post) => post.episodeId === record.id)
           .map((post) => projectPost(post, post.accountId === null ? undefined : accounts.get(post.accountId)));
-        // The Day_Story is for reviewers: an observer sees the episode without it.
-        const reviews = membership.role === "administrator" || membership.role === "operator";
-        const view = reviews ? projectEpisode(record) : { ...projectEpisode(record), story: null };
+        // Every member sees the Day_Story; only reviewers act on it.
+        const view = projectEpisode(record);
         // An episode with no post shows none, so the list is as it was for a World with no account.
         return mine.length === 0 ? view : { ...view, posts: mine };
       });
@@ -1584,9 +1584,6 @@ export class UserWorldsService {
 
   async #speak(membership: MemberWorld, environmentId: string,
     input: Readonly<{ text?: unknown; mediaId?: unknown; clientId?: unknown }>): Promise<void> {
-    if (membership.role === "observer") {
-      throw new UserWorldsError("forbidden", "Observers can watch this world but not speak in it.");
-    }
     const words = typeof input.text === "string" ? input.text.trim() : "";
     const mediaId = input.mediaId === undefined || input.mediaId === null || input.mediaId === "" ? null : input.mediaId;
     if (mediaId !== null && typeof mediaId !== "string") throw new UserWorldsError("invalid_input", PICTURE_REFUSED.not_found);

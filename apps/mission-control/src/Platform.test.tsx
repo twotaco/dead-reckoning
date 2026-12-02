@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  ActionStatus, ConnectedNote, ConnectLine, DeviceForm, DirectorSettings, draftOfMate, EMPTY_MATE, MateForm, mateBody, modeLine, SkinDesigner, SpendWarning, TryPanel, WorldSettings,
+  ActionStatus, ConnectedNote, ConnectLine, DeviceForm, DirectorSettings, draftOfMate, EMPTY_MATE, MateForm, mateBody, modeLine, ReadOnly, SkinDesigner, SpendWarning, TryPanel, WorldSettings, worldTabsFor,
   spendWarningOf, warningForAddress, sshLine, suggestSlug, type MemberWorldView, detailsBody, instantIn, wallClockIn,
 } from "./MakerPages.js";
 import { Composer, enterSends } from "./Composer.js";
@@ -10,6 +10,7 @@ import { briefly, MateCards } from "./Platform.js";
 import { WorldSetup } from "./setup-with-device-manage.js";
 import { ActionCard, ADDED_AT_SETUP, canonicalPath, Channel, deviceAddress, deviceOf, Platform, routeFor, type ChannelEntry, type WorldView } from "./Platform.js";
 import { setKiroween } from "./kiroween.js";
+import { deviceTabOf } from "./DevicePage.js";
 
 const world: WorldView = {
   worldId: "6f1c2a4e-9b7d-4c3a-8e21-5d0f3b9a7c11",
@@ -806,5 +807,49 @@ describe("Choose when the Channel is public: the web app", () => {
     expect(start).toBe("2026-11-20T09:00");
     expect(detailsBody(off, { ...off, channelPublic: true, publicFrom: start }, "Asia/Tokyo"))
       .toMatchObject({ channelPublicFrom: "2026-11-20T09:00:00+09:00" });
+  });
+});
+
+describe("a member who may not edit sees the owner's screens read-only (World Management, Judges' account)", () => {
+  const member = (role: "administrator" | "operator" | "observer"): MemberWorldView => ({
+    ...world,
+    world: { id: "w1", role, canEdit: role === "administrator", canSpeak: role !== "observer", themePrompt: null, scenario: "A quiet cottage.",
+      heartbeatMinutes: null, mode: "live", hours: null, timeZone: "UTC" },
+  });
+
+  it("shows every member Settings, only an editor Agent access, and a visitor neither", () => {
+    const ids = (tabs: readonly { id: string }[]) => tabs.map((tab) => tab.id);
+    expect(ids(worldTabsFor(true, true, false, false))).toEqual(["channel", "crew", "episodes", "access", "settings"]);
+    expect(ids(worldTabsFor(true, false, false, false))).toEqual(["channel", "crew", "episodes", "settings"]);
+    expect(ids(worldTabsFor(false, false, true, false))).toEqual(["channel", "crew", "episodes"]);
+    expect(ids(worldTabsFor(false, false, false, false))).toEqual(["crew", "episodes"]);
+  });
+
+  it("opens a read-only device page on What it can do, and keeps an asked-for tab", () => {
+    expect(deviceTabOf("", true, true)).toBe("can-do");
+    expect(deviceTabOf("#activity", true, true)).toBe("activity");
+    expect(deviceTabOf("", true)).toBe("test");
+  });
+
+  it("puts the owner's screens in a disabled fieldset with a note, and leaves the owner's as they are", () => {
+    const view = member("observer");
+    const read = renderToStaticMarkup(<ReadOnly when><WorldSettings view={view} change={async () => true} /></ReadOnly>);
+    expect(read.startsWith('<fieldset class="read-only" disabled="">')).toBe(true);
+    expect(read).toContain("You&#x27;re seeing this World read-only. Only its owner can change it.");
+    // The settings are all there to read: the Scenario, the name, the clock.
+    expect(read).toContain("A quiet cottage.");
+    expect(read).toContain('id="setup-name"');
+    expect(read).toContain('id="setup-time-zone"');
+
+    const own = renderToStaticMarkup(<ReadOnly when={false}><WorldSettings view={member("administrator")} change={async () => true} /></ReadOnly>);
+    expect(own).not.toContain('class="read-only"');
+    expect(own).not.toContain("read-only-note");
+  });
+
+  it("shows an observer the full setup, with each device's Open link still a link", () => {
+    const html = renderToStaticMarkup(<ReadOnly when><WorldSetup view={member("observer")} change={async () => true} /></ReadOnly>);
+    expect(html.startsWith('<fieldset class="read-only" disabled="">')).toBe(true);
+    // Opening a device's page is a link, which a disabled fieldset leaves working.
+    expect(html).toMatch(/<a class="button-link device-open"/u);
   });
 });
