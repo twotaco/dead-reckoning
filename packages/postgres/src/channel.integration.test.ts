@@ -86,14 +86,19 @@ describeDatabase("PostgreSQL Channel", () => {
       repositories.channel.post({
         environmentId: seed.environment, senderKind: "mate", senderMateId: seed.moulder, senderLabel: "Moulder", body: "Spoofed.",
       }))).rejects.toThrow();
-    await expect(runner.run(context("interactive_user", ids.observer, "channel_speak", "observer"), (repositories) =>
+    // An observer speaks too, as themselves (World Management, Judges' account), and never as a Mate.
+    await runner.run(context("interactive_user", ids.observer, "channel_speak", "observer"), (repositories) =>
       repositories.channel.post({
         environmentId: seed.environment, senderKind: "member", senderUserId: ids.observer, senderLabel: "Member", body: "Hello?",
+      }));
+    await expect(runner.run(context("interactive_user", ids.observer, "channel_speak", "observer"), (repositories) =>
+      repositories.channel.post({
+        environmentId: seed.environment, senderKind: "mate", senderMateId: seed.moulder, senderLabel: "Moulder", body: "Spoofed.",
       }))).rejects.toThrow();
 
     const lines = await runner.run(context("interactive_user", ids.observer, "tenant_read", "observer"), (repositories) =>
       repositories.channel.recent(seed.environment));
-    expect(lines.map((line) => line.body)).toEqual(["Something moved under the couch.", "Moulder, it is a sock."]);
+    expect(lines.map((line) => line.body)).toEqual(["Something moved under the couch.", "Moulder, it is a sock.", "Hello?"]);
   });
 
   it("queues routing work in the same commit as a new Observation, once", async () => {

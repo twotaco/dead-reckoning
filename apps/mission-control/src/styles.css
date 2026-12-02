@@ -298,6 +298,18 @@ textarea, select { font: inherit; }
   text-transform: uppercase;
 }
 .mode-badge.mode-live { color: var(--positive); border-color: var(--positive); }
+
+/* A member who may not edit sees the owner's screens with their controls greyed out. */
+fieldset.read-only { min-width: 0; margin: 0; padding: 0; border: 0; }
+.read-only-note {
+  margin: 1rem 0;
+  padding: 0.6rem 0.85rem;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  color: var(--text-soft);
+  font-size: 0.9rem;
+}
+fieldset.read-only :is(button, input, select, textarea):disabled { cursor: not-allowed; }
 .world-tabs {
   position: sticky;
   top: 0;

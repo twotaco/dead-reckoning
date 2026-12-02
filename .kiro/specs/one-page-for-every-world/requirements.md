@@ -18,6 +18,12 @@ Dead Reckoning requirement 22.4 is replaced by Requirement 1 of this story. Requ
 
 The other criteria that task 17.6 of the frozen spec lists (8.5 to 8.7, 9.1, 9.12, 22.2, 22.5, 22.8 and 22.10) already hold on the owner's page. This story keeps them true on the merged page and does not restate them.
 
+Requirements here that later work has taken over. The place named in a row is the only place that requirement is now edited.
+
+| Requirement | Replaced by | Date |
+|---|---|---|
+| 1.3 (the Settings tab only for a Member who may edit) | [World Management](../../../docs/epics/world-management.md), Judges' account: every Member sees the owner's screens, read-only unless they may edit; Agent access stays the editor's | 2026-12-01 |
+
 ## Scope
 
 This story includes:

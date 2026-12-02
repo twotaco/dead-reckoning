@@ -290,9 +290,11 @@ describe("People in the Channel: the API", () => {
     const large = await api.inject({ method: "POST", url, headers: { ...auth(), "content-type": "image/jpeg" }, payload: jpeg(MAX_STILL_BYTES + 1) });
     expect(large.statusCode).toBe(400);
     expect(large.json().message).toBe("That picture is too large. Pictures are at most 1.5 MB.");
-    const observer = await api.inject({ method: "POST", url, headers: { ...auth("observer"), "content-type": "image/jpeg" }, payload: jpeg() });
-    expect(observer.statusCode).toBe(403);
     expect(stored).toEqual([]);
+    // An observer may show a picture too (World Management, Judges' account: every member may speak).
+    const observer = await api.inject({ method: "POST", url, headers: { ...auth("observer"), "content-type": "image/jpeg" }, payload: jpeg() });
+    expect(observer.statusCode).toBe(200);
+    expect(stored).toHaveLength(1);
   });
 
   it("paints a portrait draft, saves it, replaces it with a photo, and removes it", async () => {

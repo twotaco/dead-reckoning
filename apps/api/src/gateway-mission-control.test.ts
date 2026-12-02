@@ -108,7 +108,7 @@ describe("the owner's list of Gateways", () => {
     return { api, list, directory, contexts };
   }
 
-  it("lists the World's Gateways for its owner, with no token, hash or code", async () => {
+  it("lists the World's Gateways for every member, with no token, hash or code", async () => {
     const { api, list, contexts } = harness();
     const listed = await api.inject({ method: "GET", url: `/api/worlds/${OWNED}/gateways`, headers: auth });
     expect(listed.statusCode).toBe(200);
@@ -118,7 +118,12 @@ describe("the owner's list of Gateways", () => {
     expect(list).toHaveBeenCalledWith(OWNED);
     expect(contexts[0]).toMatchObject({ operation: "tenant_read", organizationRole: "administrator" });
 
-    expect((await api.inject({ method: "GET", url: `/api/worlds/${SHARED}/gateways`, headers: auth })).statusCode).toBe(403);
+    // An observer reads the list too, read-only, and still can't add, reconnect or remove a Gateway.
+    const observed = await api.inject({ method: "GET", url: `/api/worlds/${SHARED}/gateways`, headers: auth });
+    expect(observed.statusCode).toBe(200);
+    expect(contexts.at(-1)).toMatchObject({ operation: "tenant_read", organizationRole: "observer" });
+    expect((await api.inject({ method: "POST", url: `/api/worlds/${SHARED}/gateways`, headers: auth, payload: { name: "Den" } })).statusCode).toBe(403);
+    expect((await api.inject({ method: "DELETE", url: `/api/worlds/${SHARED}/gateways/g1`, headers: auth })).statusCode).toBe(403);
     expect((await api.inject({ method: "GET", url: `/api/worlds/${OWNED}/gateways` })).statusCode).toBe(401);
     await api.close();
   });

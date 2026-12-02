@@ -10,6 +10,12 @@ The story is in the epic [Mates and the Channel](../../../docs/epics/mates-and-t
 
 Replaces no Dead Reckoning requirements.
 
+Requirements here that later work has taken over. The place named in a row is the only place that requirement is now edited.
+
+| Requirement | Replaced by | Date |
+|---|---|---|
+| 3.8 (an observer can't upload a picture or send a line) and the scope line "an observer still can't" | [World Management](../../../docs/epics/world-management.md), Judges' account: every member may speak and show a picture, an observer too; a public visitor still can't | 2026-12-01 |
+
 A World has one member today, its owner, and the hackathon keeps it that way. Everything here works for any number of members, because the database already allows many: `app.membership` links any number of people to a World, and each Channel line records the person who sent it.
 
 ## Scope

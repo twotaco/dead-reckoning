@@ -501,6 +501,7 @@ describeDatabase("PostgreSQL bounded movement (group 3)", () => {
 
   it("applies the existing Ask and Auto rules to movement with no path of its own", async () => {
     await clearOpen();
+    const observer = randomUUID();
     const setDirector = (director: object) => pool.query("UPDATE app.environment SET director = $2::jsonb WHERE id = $1", [seed.environment, JSON.stringify(director)]);
     const status = async (id: string) => (await pool.query("SELECT approval_status FROM app.action_record WHERE id = $1", [id])).rows[0].approval_status;
     try {
@@ -527,7 +528,19 @@ describeDatabase("PostgreSQL bounded movement (group 3)", () => {
       const answered = await propose(ids.mateA, SEQUENCE, asked.rows[0]!.id);
       if (!("stored" in answered)) throw new Error("must be stored");
       expect(await status(answered.actionId)).toBe("approved");
+      // An observer may speak, but their asking approves nothing: that stays with owners and operators.
+      await clearOpen();
+      await pool.query("INSERT INTO app.app_user (id, auth_subject) VALUES ($1, $2)", [observer, `movement-observer-${observer}`]);
+      await pool.query("INSERT INTO app.membership (organization_id, user_id, role) VALUES ($1, $2, 'observer')", [seed.organization, observer]);
+      const observerAsked = await pool.query<{ id: string }>(`
+        INSERT INTO app.channel_message (organization_id, environment_id, sender_kind, sender_user_id, sender_label, body)
+        VALUES ($1, $2, 'member', $3, 'Judge', 'Take a small step.') RETURNING id
+      `, [seed.organization, seed.environment, observer]);
+      const unapproved = await propose(ids.mateA, SEQUENCE, observerAsked.rows[0]!.id);
+      if (!("stored" in unapproved)) throw new Error("must be stored");
+      expect(await status(unapproved.actionId)).toBe("pending");
     } finally {
+      await pool.query("DELETE FROM app.membership WHERE organization_id = $1 AND user_id = $2", [seed.organization, observer]);
       await setDirector({});
       await pool.query("UPDATE app.provider_capability SET status = 'unverified' WHERE provider_id = $1 AND name = $2", [ids.bodyA, MOVE]);
       await clearOpen();

@@ -361,8 +361,10 @@ describe("signed-in makers", () => {
     await api.inject({ method: "POST", url: `/api/worlds/${OWNED}/channel`, headers: auth, payload: { text: "Anyone there?" } });
     expect(queued[1]).toMatchObject({ kind: "perceive", payload: { perception: { summary: "Anyone there?" } } });
 
+    // An observer speaks too (World Management, Judges' account): every member may speak; approving stays with operators.
     const observer = await api.inject({ method: "POST", url: `/api/worlds/${SHARED}/channel`, headers: auth, payload: { text: "Hello" } });
-    expect(observer.statusCode).toBe(403);
+    expect(observer.statusCode).toBe(200);
+    expect(posted.at(-1)).toMatchObject({ environmentId: SHARED, senderKind: "member", body: "Hello" });
     const empty = await api.inject({ method: "POST", url: `/api/worlds/${OWNED}/channel`, headers: auth, payload: { text: " " } });
     expect(empty.statusCode).toBe(400);
 
@@ -455,9 +457,9 @@ describe("signed-in makers", () => {
     const listed = await api.inject({ method: "GET", url: `/api/worlds/${OWNED}/episodes`, headers: auth });
     expect(listed.json().episodes[0]).toMatchObject({ id: "ep-1", status: "draft", hasVideo: true,
       story: { throughline: "A deer came to the gate.", noThroughline: false, openQuestions: ["Will it come back?"] } });
-    // The Day_Story is for reviewers: an observer of a World sees the episode without it.
+    // An observer sees the Day_Story too, read-only: the owner's screens are shown to every member.
     const observed = await api.inject({ method: "GET", url: `/api/worlds/${SHARED}/episodes`, headers: auth });
-    expect(observed.json().episodes[0]).toMatchObject({ id: "ep-1", story: null });
+    expect(observed.json().episodes[0]).toMatchObject({ id: "ep-1", story: { throughline: "A deer came to the gate." } });
     expect(JSON.stringify(listed.json())).not.toContain("episode.mp4");
 
     const video = await api.inject({ method: "GET", url: `/api/worlds/${SHARED}/episodes/ep-1/video?download=1`, headers: auth });
